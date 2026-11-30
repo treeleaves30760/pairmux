@@ -168,6 +168,9 @@ func TestToolCallsBuildExactArgv(t *testing.T) {
 		{"pairmux_new", map[string]any{"name": "build", "cwd": "/tmp/work tree", "command": "python -q"}, []string{"new", "--name", "build", "--cwd", "/tmp/work tree", "--cmd", "python -q"}},
 		{"pairmux_run", map[string]any{"terminal": "build", "command": "make test", "timeout": "30s", "head": 2, "tail": 3}, []string{"run", "build", "--timeout", "30s", "--head", "2", "--tail", "3", "--", "make test"}},
 		{"pairmux_peek", map[string]any{"terminal": "build", "screen": true}, []string{"peek", "build", "--screen"}},
+		{"pairmux_peek", map[string]any{"terminal": "build", "diff": true}, []string{"peek", "build", "--diff"}},
+		{"pairmux_peek", map[string]any{"terminal": "build", "diff": true, "screen": true, "as": "reviewer"}, []string{"peek", "build", "--diff", "--as", "reviewer"}},
+		{"pairmux_wait", map[string]any{"terminal": "a,b", "stable_ms": 1500, "ignore_rows": "-1", "ignore": "[0-9]+", "pattern": "error", "timeout": "1m"}, []string{"wait", "a,b", "--stable", "1500", "--ignore-rows", "-1", "--ignore", "[0-9]+", "--pattern", "error", "--timeout", "1m"}},
 		{"pairmux_wait", map[string]any{"terminal": "build", "idle_ms": 900, "pattern": "ready|done", "human": true, "notify": true, "timeout": "2m"}, []string{"wait", "build", "--idle", "900", "--pattern", "ready|done", "--human", "--notify", "--timeout", "2m"}},
 		{"pairmux_send", map[string]any{"terminal": "build", "text": "", "keys": []string{"C-c", "Enter"}, "enter": true}, []string{"send", "build", "--text", "", "--key", "C-c", "--key", "Enter", "--enter"}},
 		{"pairmux_log", map[string]any{"terminal": "build", "command_id": 7}, []string{"log", "build", "--cmd", "7"}},
@@ -1053,5 +1056,33 @@ func TestFlagLikeTerminalArgumentsAreRejected(t *testing.T) {
 	}
 	if calls := fake.callsSnapshot(); len(calls) != 0 {
 		t.Errorf("flag-like terminal arguments reached a child argv: %#v", calls)
+	}
+}
+
+func TestScreenToolArgumentsRejected(t *testing.T) {
+	fake := &fakeExecutor{}
+	messages := []string{
+		request(1, "initialize", initializeParams(ProtocolVersion)),
+		notification("notifications/initialized", map[string]any{}),
+	}
+	tests := []map[string]any{
+		{"name": "pairmux_peek", "arguments": map[string]any{"terminal": "build", "as": "x"}},
+		{"name": "pairmux_peek", "arguments": map[string]any{"terminal": "build", "diff": true, "tail": 5}},
+		{"name": "pairmux_wait", "arguments": map[string]any{"terminal": "build", "ignore_rows": "-1"}},
+		{"name": "pairmux_wait", "arguments": map[string]any{"terminal": "build", "ignore": "[0-9]"}},
+		{"name": "pairmux_wait", "arguments": map[string]any{"terminal": "build", "stable_ms": 0}},
+	}
+	for i, test := range tests {
+		messages = append(messages, request(i+2, "tools/call", test))
+	}
+	responses, _ := serveMessages(t, fake, messages...)
+	for i, test := range tests {
+		result := resultMap(t, responseByIntegerID(t, responses, i+2))
+		if result["isError"] != true {
+			t.Errorf("%v: result = %#v", test, result)
+		}
+	}
+	if calls := fake.callsSnapshot(); len(calls) != 0 {
+		t.Errorf("rejected arguments executed child argv: %#v", calls)
 	}
 }

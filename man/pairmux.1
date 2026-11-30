@@ -58,14 +58,45 @@ Send a command and block until it finishes, a quiet interactive prompt is
 detected, or it times out, returning a structured result. A timeout is not a
 failure: the reply tells the agent how to keep waiting.
 .TP
-.BR peek " \fINAME\fR [\fB\-\-screen\fR | \fB\-\-tail\fR \fIN\fR]"
+.BR peek " \fINAME\fR [\fB\-\-screen\fR | \fB\-\-diff\fR [\fB\-\-as\fR \fIID\fR] | \fB\-\-tail\fR \fIN\fR]"
 Show recent output and current status immediately, without waiting.
+.B \-\-screen
+shows the rendered screen instead of the journal tail.
+.B \-\-diff
+shows only the screen rows that changed since this caller's previous
+.B \-\-diff
+of the terminal, as numbered
+.I N|text
+lines under a one\-line summary that also names a detected scroll. The first
+look, a resized or cleared screen, a mostly new screen, and a previous look that
+is stale or unreadable return the full screen and say why. The caller is
+.B \-\-as
+.IR ID ,
+else
+.BR PAIRMUX_PEEK_AS ,
+else the pairmux terminal the caller runs in, else
+.IR default ;
+agents sharing a terminal from outside pairmux terminals need distinct IDs.
 .TP
-.BR wait " \fINAME\fR [\fB\-\-idle\fR \fIMS\fR] [\fB\-\-pattern\fR \fIRE\fR] [\fB\-\-done\fR] [\fB\-\-human\fR] [\fB\-\-notify\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
+.BR wait " \fINAME\fR [\fB\-\-idle\fR \fIMS\fR] [\fB\-\-stable\fR \fIMS\fR [\fB\-\-ignore\-rows\fR \fIROWS\fR] [\fB\-\-ignore\fR \fIRE\fR]] [\fB\-\-pattern\fR \fIRE\fR] [\fB\-\-done\fR] [\fB\-\-human\fR] [\fB\-\-notify\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
 Block until a condition is met. The default idle condition waits for output
 silence, refreshes liveness and completion state, and returns only when the
 shell is truly idle; a quiet running command keeps waiting. A pattern examines
 only output appended after this wait starts, never existing journal content.
+The stable condition samples the rendered screen and returns
+.I stable
+once its text has been identical for
+.I MS
+milliseconds, for full\-screen programs that keep writing bytes while nothing
+visibly changes. Any character change counts, so a spinner keeps it waiting;
+cursor movement and colour never count.
+.B \-\-ignore\-rows
+(1\-based, negative from the bottom, ranges as
+.IR A..B )
+and
+.B \-\-ignore
+(an RE2 pattern deleted from every row) exclude rows that change while the
+program is idle.
 The done condition resolves when the running command finishes, or when the next
 one does if the terminal is idle, reporting its exit code; it needs a shell
 terminal. Because
@@ -124,7 +155,9 @@ owns it. It is the one command a scoped process may aim above its own layer; see
 .BR "AGENT HIERARCHY" .
 .TP
 .BR kill " \fINAME\fR | \fB\-\-all\fR"
-Kill one or all terminals while keeping their journals on disk.
+Kill one or all terminals while keeping their journals on disk. The screens
+.B "peek \-\-diff"
+kept for comparison are deleted.
 .TP
 .BR attach " [\fINAME\fR]"
 Hand control to a human. Standard input and output must be an interactive
@@ -297,6 +330,7 @@ returns
 .IR idle ,
 .IR awaiting-input ,
 .IR pattern-found ,
+.IR stable ,
 .IR human-done ,
 .IR dead ,
 or
@@ -617,6 +651,15 @@ flag). Socket labels are validated before the backend runs.
 .B PAIRMUX_SCOPE
 Set inside every terminal: the highest endpoint its processes may address.
 .TP
+.B PAIRMUX_PEEK_AS
+The caller identity
+.B "peek \-\-diff"
+keeps its baseline under when
+.B \-\-as
+is not given;
+.B "mcp serve"
+sets one per server process.
+.TP
 .B PAIRMUX_NO_TUI
 When non\-empty, a bare
 .B ls
@@ -709,6 +752,13 @@ notes. Native tmux attachment is deliberately not an event.
 .TP
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/meta.json
 Terminal name, pane id, shell, completion mode, socket label, and creation time.
+.TP
+.I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/peek/
+The screen each caller of
+.B "peek \-\-diff"
+last saw (files mode 0600; at most 16 callers and 256 KiB each; older than 30
+minutes counts as absent). Removed by
+.BR kill " and " prune .
 .TP
 .I <runtime-dir>/<socket>.sock
 The built\-in server's socket; see

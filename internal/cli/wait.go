@@ -66,11 +66,15 @@ type waitTarget struct {
 
 	lastStateCheck time.Time
 	peekHint       string
+
+	// stable: --stable's per-terminal sampling state (nil when not armed).
+	stable *stableState
 }
 
 // cmdWait blocks until one of its terminals satisfies a condition: the running
 // command finishing (--done), new output matching --pattern, a new note event
-// (--note, or --human with its handoff extras), or quiescence (--idle MS, the
+// (--note, or --human with its handoff extras), the rendered screen holding
+// still (--stable MS, see wait_stable.go), or quiescence (--idle MS, the
 // default). It is read-only — it records no events and takes no lock — so a
 // human and any number of agents can wait on the same terminal at once, which
 // is what makes --done a broadcast: every subscriber wakes on the one
@@ -89,15 +93,16 @@ type waitTarget struct {
 // it without --human's habit of returning early on a terminal that was already
 // sitting at a prompt when the wait was armed.
 func (c *Ctx) cmdWait(args []string) int {
-	const usageLine = `pairmux wait <name>[,<name>...] [--idle MS] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
+	const usageLine = `pairmux wait <name>[,<name>...] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
 
-	var idleS, patternS, timeoutS string
+	var idleS, patternS, timeoutS, stableS, ignoreRowsS, ignoreS string
 	var human, notifyHuman, doneFlag, noteFlag bool
 	seen := map[string]bool{}
 	pos, err := parseFlags(args, flagSpec{
 		bools: map[string]*bool{"human": &human, "notify": &notifyHuman, "done": &doneFlag, "note": &noteFlag},
-		vals:  map[string]*string{"idle": &idleS, "pattern": &patternS, "timeout": &timeoutS},
-		seen:  seen,
+		vals: map[string]*string{"idle": &idleS, "pattern": &patternS, "timeout": &timeoutS,
+			"stable": &stableS, "ignore-rows": &ignoreRowsS, "ignore": &ignoreS},
+		seen: seen,
 	})
 	if err != nil {
 		return c.usage(usageLine, err.Error())
@@ -131,6 +136,10 @@ func (c *Ctx) cmdWait(args []string) int {
 		}
 		timeout = d
 	}
+	stable, rc, failed := c.parseStable(usageLine, seen, stableS, ignoreRowsS, ignoreS)
+	if failed {
+		return rc
+	}
 	var patternRE *regexp.Regexp
 	if seen["pattern"] {
 		re, err := regexp.Compile(patternS)
@@ -145,7 +154,8 @@ func (c *Ctx) cmdWait(args []string) int {
 	// subscriber asking for the next completion would otherwise return instantly
 	// on the idle terminal it is subscribing to. Nor must --note, whose whole
 	// point is to block until something signals.
-	waitIdle := (!seen["pattern"] && !seen["human"] && !seen["done"] && !seen["note"]) || seen["idle"]
+	// --stable is a condition of its own in the same way.
+	waitIdle := (!seen["pattern"] && !seen["human"] && !seen["done"] && !seen["note"] && !seen["stable"]) || seen["idle"]
 	// The note condition itself. --human arms it too, alongside its extras.
 	waitNote := human || noteFlag
 
@@ -154,6 +164,9 @@ func (c *Ctx) cmdWait(args []string) int {
 		t, rc, failed := c.armWaitTarget(name, human, doneFlag, noteFlag)
 		if failed {
 			return rc
+		}
+		if stable != nil {
+			t.stable = &stableState{}
 		}
 		targets = append(targets, t)
 	}
@@ -176,8 +189,8 @@ func (c *Ctx) cmdWait(args []string) int {
 	// it from the parsed flags: a hint that dropped --human turned the retry into
 	// a plain idle wait, which at the handoff prompt returns instantly and puts
 	// the agent straight back where it started.
-	retryHint := waitRetryHint(names, retryFlags(seen, idleS, patternS, human, doneFlag, noteFlag, notifyHuman),
-		retryTimeout(timeout, human))
+	retryHint := waitRetryHint(names, append(retryFlags(seen, idleS, patternS, human, doneFlag, noteFlag, notifyHuman),
+		stableRetryFlags(seen, stableS, ignoreRowsS, ignoreS)...), retryTimeout(timeout, human))
 
 	// A note the human already left — and no command or send has consumed —
 	// satisfies the note condition immediately: the natural ordering is "the
@@ -210,6 +223,7 @@ func (c *Ctx) cmdWait(args []string) int {
 				human:     human,
 				waitIdle:  waitIdle,
 				idleFor:   idleFor,
+				stable:    stable,
 			})
 			if failed {
 				return rc
@@ -227,7 +241,7 @@ func (c *Ctx) cmdWait(args []string) int {
 			}
 			return finish(targets[0], output.Envelope{Status: "timeout", Next: next})
 		}
-		time.Sleep(waitPoll)
+		time.Sleep(waitSleep(targets, time.Now()))
 	}
 }
 
@@ -368,6 +382,7 @@ type waitPollSpec struct {
 	human     bool
 	waitIdle  bool
 	idleFor   time.Duration
+	stable    *stableSpec
 }
 
 // pollWaitTarget evaluates one tick of every armed condition against one
@@ -439,6 +454,12 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 			if time.Since(t.answeredAt) >= answeredSettle {
 				return c.answeredEnvelope(t)
 			}
+		}
+	}
+
+	if spec.stable != nil && t.stable != nil {
+		if env, done, rc, failed := c.pollStable(t, spec.stable, time.Now()); done || failed {
+			return env, done, rc, failed
 		}
 	}
 

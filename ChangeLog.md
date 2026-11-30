@@ -9,6 +9,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`wait --stable MS` waits for a full-screen program's screen to stop changing.** An agent
+  driving another agent's terminal UI could not tell when it had settled: the program repaints
+  identical frames, moves the cursor and refreshes its status line, so `wait --idle` (byte-stream
+  quiet) may never fire, and `--pattern` matches redrawn frames as readily as new ones. `--stable`
+  samples the rendered screen (the same capture as `peek --screen`) every `MS/5`, clamped to
+  200-500 ms and jittered, and returns `stable` once its text has been identical for `MS`. Any
+  character change counts, so a spinner or timer keeps it waiting, which is usually the signal
+  wanted; cursor position, cursor visibility and colour never count. Rows that change while the
+  program is idle are excluded explicitly with `--ignore-rows` (`-1`, `1..2,-3..-1`) or `--ignore
+  RE`; nothing guesses which rows are volatile. It composes with the other conditions, works on
+  several terminals at once and on both backends, and a timeout's retry hint keeps it and its
+  masks. Before returning `stable` it confirms the pane is still alive, and reports `dead`
+  otherwise. One sample is one `capture-pane` process on tmux (about 5 ms on the machine it was
+  measured on) and one server request on the built-in backend. The hint for a quiet full-screen
+  program now suggests `--stable` instead of `--pattern RE`. MCP: `stable_ms`, `ignore_rows`,
+  `ignore` on `pairmux_wait`.
+- **`peek --diff` returns only the screen rows that changed since you last looked.** Each caller's
+  previous look at a terminal is kept in the terminal's state directory (`peek/`, mode 0600, at
+  most 16 callers and 256 KiB each, removed by `kill` and `prune`), and the reply is the changed
+  rows as numbered `N|text` lines under a one-line summary of how many rows did not change. A
+  scroll is detected and reported as one (`scrolled up 3 (rows 2-4 = previous rows 5-7)`) instead
+  of as every row changing; only rows whose text is unique on both screens count as evidence, so
+  repeated rows such as vi's `~` filler never read as motion. The first look, a resized or cleared screen, a screen more than two
+  thirds new, and a previous look that is older than 30 minutes, of an earlier terminal with the
+  same name, or unreadable return the full screen and say why. The caller is `--as ID`, else
+  `PAIRMUX_PEEK_AS` (which `mcp serve` sets once per server process), else the pairmux terminal the
+  caller runs in, else `default`, so one agent's look does not consume another's diff. MCP:
+  `diff` and `as` on `pairmux_peek`.
+
 - **Promo images in English and Traditional Chinese.** `assets/promo/` holds a README banner and
   post images for X and Threads (`*.png` and `*.zh-TW.png`), rendered from `promo.html` by
   `render.sh` (headless Chrome). The copy is plainer: "real terminal" instead of PTY jargon.

@@ -33,6 +33,7 @@ Ordinary non-interactive CLI commands reply through the **`pairmux.v1` envelope*
 | `PAIRMUX_SCOPE` | Set by pairmux inside every terminal: the highest layer its processes may address (its own child layer). Commands aimed above or beside it fail with `E_SCOPE`; see [Agent hierarchy](./guides/agent-hierarchy.md). |
 | `PAIRMUX_OWNER_SOCKET` | Set by pairmux inside every terminal: the endpoint that owns it, where `report` writes. |
 | `PAIRMUX_NAME` | Set by pairmux inside every terminal: its own name in the owner's layer. |
+| `PAIRMUX_PEEK_AS` | The caller identity `peek --diff` keeps its baseline under when `--as` is not given. `mcp serve` sets one per server process. |
 | `PAIRMUX_NO_TUI` | When non-empty, a bare `ls` always prints the listing instead of opening `tui`. |
 | `PAIRMUX_SECRET_PROMPT_RE` | An RE2 pattern that extends (never replaces) secret-prompt recognition. |
 | `PAIRMUX_CONSOLE_PROBE` | Windows only. `0`, `off`, `false` or `no` stops pairmux from starting the short-lived helper (`pairmux __console-probe`) that reads a pseudo console's input mode for prompt detection; classification then uses wording alone. Any other value, or unset, leaves it on. |
@@ -96,7 +97,7 @@ Terminal statuses are returned directly by `peek`, appear in each `ls` row, and 
 | `dead` | The pane is gone; the journal is retained. |
 | `unknown` | The pane is live but pairmux cannot yet derive a confident state, for example during fresh sentinel activity or when the journal cannot be read. Usually transient; observe again before writing. |
 
-Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; `new --cmd` immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, or `awaiting-input`; `peek` returns the derived terminal status; `send`, `note`, and `kill` return `sent`, `noted`, and `killed`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, `human-done`, `dead`, or `timeout`.
+Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; `new --cmd` immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, or `awaiting-input`; `peek` returns the derived terminal status; `send`, `note`, and `kill` return `sent`, `noted`, and `killed`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, `stable`, `human-done`, `dead`, or `timeout`.
 
 ### Errors
 
@@ -220,13 +221,36 @@ Only one command runs per terminal at a time. Sending a command while a prior on
 Show recent output and the derived status **without blocking, without taking the lock, and without recording anything**. Safe to call any number of times, from any number of agents.
 
 ```text
-pairmux peek <name> [--screen | --tail N]
+pairmux peek <name> [--screen | --diff [--as ID] | --tail N]
 ```
 
 - (default) — read at most the final 64 KiB of the raw journal, shape it, and return its tail.
   `--tail N` sets how many lines (default 60). A skipped byte prefix is reported as
   `truncated.omitted_bytes`, with `pairmux log NAME --range 1:end` as the recovery command.
 - `--screen` — a live render of the current viewport (useful for full-screen TUIs): tmux `capture-pane -p` on the tmux backend, and the built-in virtual screen with the same semantics on the built-in backend.
+- `--diff` — capture the screen like `--screen`, but return only the rows that changed since this
+  caller's previous `--diff` of this terminal, as `N|text` lines under a one-line summary (rows
+  changed, rows unchanged, and a detected scroll as `scrolled up K (rows A-B = previous rows C-D)`).
+  A scroll is reported only when at least two moved rows have text that occurs once on each
+  screen, and only when it explains strictly more rows than comparing in place; repeated rows
+  (`~` filler, a box's identical sides, separators) are never evidence of motion.
+  The first look, a resized or cleared screen, a screen more than two thirds new, and a previous
+  look that is over 30 minutes old, of an earlier terminal with the same name, or unreadable all
+  return the full screen, numbered, with the reason in the summary line. `--diff` records what it
+  returned; `--screen` and the default `peek` do not touch it. Not combinable with `--tail`.
+- `--as ID` — with `--diff`, the caller whose previous look is compared against. Default:
+  `PAIRMUX_PEEK_AS`, else the pairmux terminal the caller runs in (`PAIRMUX_SCOPE`), else `default`.
+  Agents sharing a terminal from outside pairmux terminals need distinct IDs, or each sees only the
+  changes since either last looked. Previous looks are stored under the terminal's state directory
+  (`peek/`, `0600`, at most 16 callers and 256 KiB each) and removed by `kill` and `prune`.
+
+```bash
+pairmux --json peek agent --diff
+```
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"running","terminal":"agent","mode":"sentinel","output":"changes since caller \"default\" looked 400ms ago, 50 rows: 1 row changed, 49 unchanged\n 3|| line two","next":["pairmux send agent --text ... --enter","pairmux wait agent --stable 1500","pairmux peek agent --diff"]}
+```
 
 ```bash
 pairmux --json peek build
@@ -241,12 +265,25 @@ pairmux --json peek build
 Block until the terminal satisfies a condition. Read-only: records no events and takes no lock, so a human and an agent can both wait on the same terminal.
 
 ```text
-pairmux wait <name> [--idle MS] [--pattern RE] [--done] [--human] [--notify] [--timeout 300s]
+pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--done] [--human] [--notify] [--timeout 300s]
 ```
 
 - `--idle MS` — after `MS` milliseconds of output silence (default 800ms), refresh state and resolve
   only when the shell is truly `idle`; quiet running commands keep waiting, while prompts and dead
   panes return their real status.
+- `--stable MS` — resolve with `status: stable` once the rendered screen's text has been identical
+  for `MS` milliseconds. For full-screen programs that keep writing bytes while nothing visibly
+  changes (repaints of the same frame, cursor moves), where `--idle` may never fire. Any character
+  change counts, so a spinner or timer keeps it waiting; cursor position, cursor visibility and
+  colour never count. The screen is sampled every `MS/5` (clamped to 200–500ms, jittered ±20%); the
+  first sample starts the clock. Before returning `stable` it confirms the pane is alive and
+  returns `dead` otherwise. Replaces the default idle condition, like `--pattern`. No `output`;
+  `next` offers `peek --diff`.
+- `--ignore-rows ROWS` — with `--stable`, leave these rows out of the comparison: 1-based from the
+  top, negative from the bottom, single rows or `A..B` ranges, comma-separated (`-1`,
+  `1..2,-3..-1`, `3..-1`).
+- `--ignore RE` — with `--stable`, delete every match of the RE2 regex from every row before
+  comparing (`--ignore '[0-9]+'` ignores changing numbers such as a clock).
 - `--pattern RE` — resolve when output appended **after this wait starts** matches the RE2 regex `RE`.
   Existing journal content never satisfies a new pattern wait.
 - `--done` — resolve with `status: done` and the `exit_code` when the running command finishes, or
@@ -286,6 +323,16 @@ pairmux --json wait build --idle 800
 
 ```json
 {"schema":"pairmux.v1","ok":true,"status":"idle","terminal":"build","mode":"hooks","next":["pairmux peek build","pairmux run build \"...\""]}
+```
+
+Stable (a full-screen program's frame stopped changing):
+
+```bash
+pairmux --json wait agent --stable 1500
+```
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"stable","terminal":"agent","mode":"sentinel","next":["pairmux peek agent --diff","pairmux send agent --text ... --enter"]}
 ```
 
 Pattern found (returns the matching line with context):
@@ -475,7 +522,7 @@ next:
 
 ### kill
 
-Kill a terminal (or, with `--all`, every managed terminal). **Journals are retained on disk** either way. On Windows, killing a terminal ends its whole process tree through a job object.
+Kill a terminal (or, with `--all`, every managed terminal). **Journals are retained on disk** either way; the screens `peek --diff` kept for comparison are deleted. On Windows, killing a terminal ends its whole process tree through a job object.
 
 ```text
 pairmux kill <name> | --all
