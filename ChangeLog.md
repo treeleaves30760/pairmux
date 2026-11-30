@@ -29,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `stale` with the commands that replace it. Cursor's skill is installed at user level: setup
   reports it as covered when the skill is in `~/.claude/skills`, which Cursor also reads, and
   otherwise installs to `~/.cursor/skills`. This follows Cursor's documentation and was not checked
-  against a running Cursor; `skill install -t cursor` stays project-relative. At a person's terminal setup asks
+  against a running Cursor; `skill install -t cursor` stays project-relative. The top-level help and the
+  README's "Teach your agent" section now lead with `pairmux setup`. At a person's terminal setup asks
   before writing; run by an agent, through a pipe or with `--json`, it never prompts and writes
   only with `--yes` (status `planned` otherwise). `--dry-run` writes nothing, and `--agent`,
   `--no-skill` and `--no-mcp` narrow it. A failed step is reported as the new `E_SETUP` error code

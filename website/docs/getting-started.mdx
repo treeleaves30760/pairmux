@@ -451,7 +451,8 @@ without a ready mark degrades to a `$status` sentinel. PowerShell reports `hooks
 
 ## Connect your coding agent
 
-One command teaches the coding agents on this machine to use pairmux:
+From **v1.8.0**, one command teaches the coding agents on this machine to use pairmux (on v1.7.0
+and older, use the [by-hand steps](#by-hand) below):
 
 ```bash
 pairmux setup
@@ -477,9 +478,12 @@ pairmux to open a Python REPL, compute 2\*\*100 in it, and leave it open for me"
 - Running it again changes nothing that is already set up. It uses each agent's own CLI
   (`claude mcp add`, `codex mcp add`, `opencode mcp add`) when it is on PATH, backs up any config
   file it edits, and prints the snippet for you instead of editing a file it cannot change safely.
-  See the [CLI reference](./cli-reference.md#setup) for the exact rules.
+  See the [CLI reference](./cli-reference.md#setup-v180) for the exact rules.
 
-**By hand.** `pairmux skill install -t <agent>` (or `-t all`) installs the skill alone. For MCP, add
+### By hand
+
+This works on every version, including v1.7.0. `pairmux skill install -t <agent>` (or `-t all`)
+installs the skill alone. For MCP, add
 this server to your client's MCP configuration (the surrounding key varies by client); use an
 absolute path if the client is a GUI app that does not see your shell's PATH:
 
@@ -581,7 +585,7 @@ straight to the pane; see [human collaboration](./guides/human-collaboration.md#
 - [CLI Reference](./cli-reference.md) — every command and flag, plus the full envelope schema.
 - [Concepts](./concepts.md) — why pairmux is built the way it is: the two terminal backends, endpoint-isolated journals, completion modes, and the idle backstop.
 - [Long-running commands guide](./guides/long-running-commands.md) — the complete run/wait/peek playbook.
-- [`pairmux setup`](./cli-reference.md#setup) — connect your coding agents (skill, optional MCP) in one step.
+- [`pairmux setup`](./cli-reference.md#setup-v180) (v1.8.0+) — connect your coding agents (skill, optional MCP) in one step.
 - [Agent Skills](./skills.md) — install targets and the repeatable cross-agent benchmark runner.
 - [Agent hierarchy](./guides/agent-hierarchy.md) — agents that run their own sub-agents, and how to supervise them.
 - [The TUI](./guides/tui.md) — a tour of the console where you watch and steer the agent tree.

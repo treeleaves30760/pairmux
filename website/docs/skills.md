@@ -18,9 +18,9 @@ see [Sub-agent trees (opt-in)](./guides/subagent-tree.md).
 
 ## Install
 
-`pairmux setup` installs the skill for every detected agent in one step, after showing its plan
+`pairmux setup` (v1.8.0+) installs the skill for every detected agent in one step, after showing its plan
 (and, with `--mcp`, registers the MCP server too); see [Getting Started](./getting-started.mdx#connect-your-coding-agent).
-`skill install` below is the manual, per-target form. For Cursor, `setup` uses user-level skills (`~/.claude/skills/`, which Cursor
+`skill install` below is the manual, per-target form, and the one to use on v1.7.0 and older. For Cursor, `setup` uses user-level skills (`~/.claude/skills/`, which Cursor
 also reads, or `~/.cursor/skills/`), while `skill install -t cursor` stays project-relative.
 
 ```bash
