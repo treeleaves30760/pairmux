@@ -144,12 +144,12 @@ pairmux report "API done; tests green"
 # lead can also reach api's helper directly
 pairmux peek api/tests
 
-# lead: look at a worker's terminal UI mid-turn without re-reading all of it
+# lead (v1.8.0+): look at a worker's terminal UI mid-turn without re-reading all of it
 pairmux wait web --stable 1500 --timeout 600s
 pairmux peek web --diff
 ```
 
-`peek --diff` remembers what each caller last saw. An agent running inside a pairmux terminal is
+`peek --diff` (v1.8.0+) remembers what each caller last saw. An agent running inside a pairmux terminal is
 told apart by that terminal automatically, so the lead's diffs of `web` are never consumed by
 another agent peeking at `web`; agents outside pairmux terminals that share one use `--as`.
 

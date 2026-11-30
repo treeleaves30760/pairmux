@@ -127,10 +127,14 @@ func (s Store) Save(caller, pane string, f Frame) error {
 		werr = os.Chmod(tmp.Name(), 0o600)
 	}
 	if werr == nil {
-		werr = os.Rename(tmp.Name(), s.path(caller))
+		werr = renameRetry(tmp.Name(), s.path(caller))
 	}
 	if werr != nil {
 		_ = os.Remove(tmp.Name())
+		// The old baseline no longer describes what the caller was shown;
+		// without it the next diff is a full screen rather than a diff
+		// against an older look. Best effort.
+		_ = os.Remove(s.path(caller))
 		return werr
 	}
 	s.evict()
@@ -179,4 +183,18 @@ func (s Store) evict() {
 // pane it described is gone.
 func RemoveBaselines(dir string) error {
 	return os.RemoveAll(filepath.Join(dir, BaselineDir))
+}
+
+// renameRetry is os.Rename with a few short retries. On Windows, replacing a
+// file another process has open (a concurrent peek reading the baseline)
+// fails rather than waiting; the reader is done within milliseconds.
+func renameRetry(from, to string) error {
+	var err error
+	for i := 0; i < 5; i++ {
+		if err = os.Rename(from, to); err == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+	}
+	return err
 }

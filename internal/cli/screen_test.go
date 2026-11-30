@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/treeleaves30760/pairmux/internal/approval"
 	"github.com/treeleaves30760/pairmux/internal/journal"
 	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/state"
@@ -180,5 +181,63 @@ func TestStableConfirmsLivenessBeforeReturning(t *testing.T) {
 		if !done || failed || env.Status != want {
 			t.Fatalf("dead=%v: done=%v failed=%v status=%q, want %q", dead, done, failed, env.Status, want)
 		}
+	}
+}
+
+// countingMux counts screen captures.
+type countingMux struct {
+	fakeBuiltin
+	captures int
+}
+
+func (f *countingMux) CapturePane(string, int) (string, error) { f.captures++; return "x\n", nil }
+
+// TestStableHeldDuringApproval: --stable does not sample (and so cannot fire)
+// while a command is pending approval on the terminal or while the wait is
+// following an approved run; it samples again, from a fresh clock, after.
+func TestStableHeldDuringApproval(t *testing.T) {
+	dir := t.TempDir()
+	f := &countingMux{fakeBuiltin: fakeBuiltin{panes: []mux.PaneInfo{{PaneID: "%1", Window: "t", Name: "t"}}}}
+	c := &Ctx{Mux: f, JSON: true, StateDir: t.TempDir(), Stdout: &bytes.Buffer{}}
+	j, err := journal.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := &waitTarget{name: "t", term: &state.Terminal{Name: "t", PaneID: "%1", Dir: dir}, j: j, stable: &stableState{}}
+	spec := waitPollSpec{stable: &stableSpec{window: time.Millisecond}, idleFor: time.Hour}
+
+	if err := approval.Save(dir, &approval.Request{ID: "r1", Kind: "run", Command: "echo approve-me", Action: "ask"}); err != nil {
+		t.Fatal(err)
+	}
+	tg.stable.tracker.Observe(1, time.Unix(0, 0)) // a clock that would long since have fired
+	if _, done, _, failed := c.pollWaitTarget(tg, spec); done || failed || f.captures != 0 {
+		t.Fatalf("pending approval: done=%v failed=%v captures=%d", done, failed, f.captures)
+	}
+	if tg.stable.tracker.Samples != 0 {
+		t.Fatal("the stability clock was not restarted by the hold")
+	}
+	if err := approval.Clear(dir); err != nil {
+		t.Fatal(err)
+	}
+	tg.approved = "approved by a person"
+	if _, done, _, _ := c.pollWaitTarget(tg, spec); done || f.captures != 0 {
+		t.Fatalf("following an approved run: done=%v captures=%d", done, f.captures)
+	}
+	tg.approved = ""
+	if _, done, _, _ := c.pollWaitTarget(tg, spec); done || f.captures != 1 {
+		t.Fatalf("after the hold: done=%v captures=%d, want one sample", done, f.captures)
+	}
+}
+
+// TestWaitRetryHintAllConditions: the retry of a timed-out wait reproduces
+// every condition flag, --stable's and the handoff's together.
+func TestWaitRetryHintAllConditions(t *testing.T) {
+	seen := map[string]bool{"idle": true, "pattern": true, "stable": true, "ignore-rows": true, "ignore": true}
+	flags := append(retryFlags(seen, "900", "ready|done", true, true, true, true),
+		stableRetryFlags(seen, "1500", "-1", "[0-9]+")...)
+	got := waitRetryHint([]string{"a", "b"}, flags, retryTimeout(time.Minute, true))
+	want := "pairmux wait a b --idle 900 --pattern 'ready|done' --done --note --human --notify --stable 1500 --ignore-rows -1 --ignore '[0-9]+' --timeout 5m0s"
+	if got != want {
+		t.Fatalf("hint\n got %q\nwant %q", got, want)
 	}
 }

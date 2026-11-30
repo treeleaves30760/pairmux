@@ -115,7 +115,7 @@ func (c *Ctx) peekDiff(term *state.Terminal, capture, caller string) string {
 		if errors.Is(err, screen.ErrTooLarge) {
 			b.WriteString("(screen too large to keep for comparison: the next --diff shows the full screen again)\n")
 		} else {
-			fmt.Fprintf(&b, "(this look could not be recorded: %v; the next --diff shows the full screen again)\n", err)
+			fmt.Fprintf(&b, "(this look could not be recorded: %v; the next --diff shows the full screen again unless an older look survives)\n", err)
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/treeleaves30760/pairmux/internal/approval"
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/screen"
@@ -165,4 +166,22 @@ func (c *Ctx) stableDeadCheck(t *waitTarget) (output.Envelope, bool, int, bool) 
 	return output.Envelope{Status: string(core.StatusDead), Output: waitCurrentTail(t.j), Next: []string{
 		fmt.Sprintf("pairmux log %s", t.name), "pairmux new",
 	}}, true, 0, false
+}
+
+// stableHeld reports that the screen holding still is not news on this
+// terminal right now, and restarts the stability clock so it is measured from
+// when it is news again. Two cases:
+//
+//   - A command is pending approval. Nothing was typed and nothing will happen
+//     until a person decides, so the screen is still by construction; reporting
+//     "stable" would read as "the command ran and settled". The decision itself
+//     wakes a --human or --note wait; after it, the screen is sampled again.
+//   - The wait is following an approved run to completion (see onNote). The
+//     agent asked for that run's result; a pause in its output is not it.
+func (t *waitTarget) stableHeld() bool {
+	if t.approved == "" && !approval.Pending(t.term.Dir) {
+		return false
+	}
+	t.stable = &stableState{}
+	return true
 }

@@ -285,8 +285,13 @@ func TestPeekDiff(t *testing.T) {
 		t.Fatalf("%d baselines, want 2 (default, other): %v", len(files), files)
 	}
 	for _, p := range files {
-		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
-			t.Fatalf("%s: %v mode %v", p, err, fi.Mode())
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Owner-only is a Unix mode; Windows has no equivalent permission bits.
+		if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%s: mode %v, want 0600", p, fi.Mode())
 		}
 	}
 	pmx(t, e, "kill", f.name)
@@ -332,6 +337,9 @@ func TestScreenSampleCost(t *testing.T) {
 // replaces its splash text with "~" filler. Rows of identical "~" line up at
 // any offset; that must not be reported as a scroll.
 func TestPeekDiffViNoFalseScroll(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("vi through PowerShell is not the program this reproduces")
+	}
 	if _, err := exec.LookPath("vi"); err != nil {
 		t.Skip("vi not installed")
 	}

@@ -151,6 +151,9 @@ can still read the retained journal. If the REPL needs shell setup first, use a 
 
 ## Full-screen programs: `wait --stable` and `peek --diff`
 
+*v1.8.0+.* On v1.7.0 and older `wait` has no `--stable` and `peek` no `--diff`; use
+`peek --screen` and `wait --pattern` there.
+
 A full-screen program — another coding agent's terminal UI, `htop`, an editor — keeps writing bytes
 while nothing a reader would call a change happens: it repaints an identical frame, refreshes a
 status line, moves the cursor. `wait --idle` measures that byte stream, so it may never fire, and
@@ -223,7 +226,7 @@ full screen, 50 rows (caller "default"): first --diff look; the next --diff show
 (rows 11-50 blank)
 ```
 
-The previous look is kept per caller in the terminal's state directory (`peek/`, files `0600`, at
+The previous look is kept per caller in the terminal's state directory (`peek/`, files mode `0600` on Unix, at
 most 16 callers per terminal and 256 KiB per screen), and removed by `kill` and `prune`. The caller
 is `--as ID` if given, else `PAIRMUX_PEEK_AS` (the MCP server sets one per server process), else the
 pairmux terminal the caller itself runs in, else `default`. Two agents that share a terminal from

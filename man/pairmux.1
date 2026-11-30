@@ -1007,8 +1007,8 @@ Terminal name, pane id, shell, completion mode, socket label, and creation time.
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/peek/
 The screen each caller of
 .B "peek \-\-diff"
-last saw (files mode 0600; at most 16 callers and 256 KiB each; older than 30
-minutes counts as absent). Removed by
+last saw (files mode 0600 on Unix; at most 16 callers and 256 KiB each;
+older than 30 minutes counts as absent). Removed by
 .BR kill " and " prune .
 .TP
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/push.stamp

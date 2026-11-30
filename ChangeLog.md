@@ -21,12 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   RE`; nothing guesses which rows are volatile. It composes with the other conditions, works on
   several terminals at once and on both backends, and a timeout's retry hint keeps it and its
   masks. Before returning `stable` it confirms the pane is still alive, and reports `dead`
-  otherwise. One sample is one `capture-pane` process on tmux (about 5 ms on the machine it was
+  otherwise. It does not sample while a command on the terminal is pending approval, or while a
+  `--human` wait follows an approved run, so neither ends the wait as `stable`. One sample is one `capture-pane` process on tmux (about 5 ms on the machine it was
   measured on) and one server request on the built-in backend. The hint for a quiet full-screen
   program now suggests `--stable` instead of `--pattern RE`. MCP: `stable_ms`, `ignore_rows`,
   `ignore` on `pairmux_wait`.
 - **`peek --diff` returns only the screen rows that changed since you last looked.** Each caller's
-  previous look at a terminal is kept in the terminal's state directory (`peek/`, mode 0600, at
+  previous look at a terminal is kept in the terminal's state directory (`peek/`, mode 0600 on Unix, at
   most 16 callers and 256 KiB each, removed by `kill` and `prune`), and the reply is the changed
   rows as numbered `N|text` lines under a one-line summary of how many rows did not change. A
   scroll is detected and reported as one (`scrolled up 3 (rows 2-4 = previous rows 5-7)`) instead

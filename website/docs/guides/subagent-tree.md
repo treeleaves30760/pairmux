@@ -47,7 +47,8 @@ pairmux kill api            # done: ends api and everything below it
 
 A child's report is the reliable end-of-turn signal. When you need to look at a child's terminal UI
 mid-turn — it may be showing a permission dialog, or have stopped without reporting — wait for its
-screen to settle and read only what changed, rather than re-reading the whole screen on every poll:
+screen to settle and read only what changed, rather than re-reading the whole screen on every poll
+(v1.8.0+):
 
 ```bash
 pairmux wait api --stable 1500 --timeout 600s   # its screen text has not changed for 1.5s

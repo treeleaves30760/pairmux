@@ -238,7 +238,7 @@ pairmux peek <name> [--screen | --diff [--as ID] | --tail N]
   `--tail N` sets how many lines (default 60). A skipped byte prefix is reported as
   `truncated.omitted_bytes`, with `pairmux log NAME --range 1:end` as the recovery command.
 - `--screen` — a live render of the current viewport (useful for full-screen TUIs): tmux `capture-pane -p` on the tmux backend, and the built-in virtual screen with the same semantics on the built-in backend.
-- `--diff` — capture the screen like `--screen`, but return only the rows that changed since this
+- `--diff` — v1.8.0+: capture the screen like `--screen`, but return only the rows that changed since this
   caller's previous `--diff` of this terminal, as `N|text` lines under a one-line summary (rows
   changed, rows unchanged, and a detected scroll as `scrolled up K (rows A-B = previous rows C-D)`).
   A scroll is reported only when at least two moved rows have text that occurs once on each
@@ -248,11 +248,11 @@ pairmux peek <name> [--screen | --diff [--as ID] | --tail N]
   look that is over 30 minutes old, of an earlier terminal with the same name, or unreadable all
   return the full screen, numbered, with the reason in the summary line. `--diff` records what it
   returned; `--screen` and the default `peek` do not touch it. Not combinable with `--tail`.
-- `--as ID` — with `--diff`, the caller whose previous look is compared against. Default:
+- `--as ID` — v1.8.0+: with `--diff`, the caller whose previous look is compared against. Default:
   `PAIRMUX_PEEK_AS`, else the pairmux terminal the caller runs in (`PAIRMUX_SCOPE`), else `default`.
   Agents sharing a terminal from outside pairmux terminals need distinct IDs, or each sees only the
   changes since either last looked. Previous looks are stored under the terminal's state directory
-  (`peek/`, `0600`, at most 16 callers and 256 KiB each) and removed by `kill` and `prune`.
+  (`peek/`, files mode `0600` on Unix, at most 16 callers and 256 KiB each) and removed by `kill` and `prune`.
 
 ```bash
 pairmux --json peek agent --diff
@@ -281,18 +281,20 @@ pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]]
 - `--idle MS` — after `MS` milliseconds of output silence (default 800ms), refresh state and resolve
   only when the shell is truly `idle`; quiet running commands keep waiting, while prompts and dead
   panes return their real status.
-- `--stable MS` — resolve with `status: stable` once the rendered screen's text has been identical
+- `--stable MS` — v1.8.0+: resolve with `status: stable` once the rendered screen's text has been identical
   for `MS` milliseconds. For full-screen programs that keep writing bytes while nothing visibly
   changes (repaints of the same frame, cursor moves), where `--idle` may never fire. Any character
   change counts, so a spinner or timer keeps it waiting; cursor position, cursor visibility and
   colour never count. The screen is sampled every `MS/5` (clamped to 200–500ms, jittered ±20%); the
   first sample starts the clock. Before returning `stable` it confirms the pane is alive and
-  returns `dead` otherwise. Replaces the default idle condition, like `--pattern`. No `output`;
+  returns `dead` otherwise. While a command on the terminal is pending approval, or while a
+  `--human` wait is following an approved run to completion, the screen is not sampled: a held or
+  momentarily quiet screen is not news, and the clock restarts afterwards. Replaces the default idle condition, like `--pattern`. No `output`;
   `next` offers `peek --diff`.
-- `--ignore-rows ROWS` — with `--stable`, leave these rows out of the comparison: 1-based from the
+- `--ignore-rows ROWS` — v1.8.0+: with `--stable`, leave these rows out of the comparison: 1-based from the
   top, negative from the bottom, single rows or `A..B` ranges, comma-separated (`-1`,
   `1..2,-3..-1`, `3..-1`).
-- `--ignore RE` — with `--stable`, delete every match of the RE2 regex from every row before
+- `--ignore RE` — v1.8.0+: with `--stable`, delete every match of the RE2 regex from every row before
   comparing (`--ignore '[0-9]+'` ignores changing numbers such as a clock).
 - `--pattern RE` — resolve when output appended **after this wait starts** matches the RE2 regex `RE`.
   Existing journal content never satisfies a new pattern wait.
@@ -343,7 +345,7 @@ pairmux --json wait build --idle 800
 {"schema":"pairmux.v1","ok":true,"status":"idle","terminal":"build","mode":"hooks","next":["pairmux peek build","pairmux run build \"...\""]}
 ```
 
-Stable (a full-screen program's frame stopped changing):
+Stable (v1.8.0+; a full-screen program's frame stopped changing):
 
 ```bash
 pairmux --json wait agent --stable 1500
@@ -540,7 +542,7 @@ next:
 
 ### kill
 
-Kill a terminal (or, with `--all`, every managed terminal). **Journals are retained on disk** either way; the screens `peek --diff` kept for comparison are deleted. On Windows, killing a terminal ends its whole process tree through a job object.
+Kill a terminal (or, with `--all`, every managed terminal). **Journals are retained on disk** either way; v1.8.0+ also deletes the screens `peek --diff` kept for comparison. On Windows, killing a terminal ends its whole process tree through a job object.
 
 ```text
 pairmux kill <name> | --all

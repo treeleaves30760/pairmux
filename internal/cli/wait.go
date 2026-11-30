@@ -478,7 +478,7 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 		}
 	}
 
-	if spec.stable != nil && t.stable != nil {
+	if spec.stable != nil && t.stable != nil && !t.stableHeld() {
 		if env, done, rc, failed := c.pollStable(t, spec.stable, time.Now()); done || failed {
 			return env, done, rc, failed
 		}
