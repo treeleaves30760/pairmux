@@ -281,7 +281,7 @@ func TestHelpText(t *testing.T) {
 	c.printHelp()
 	s := buf.String()
 	for _, cmd := range []string{"new", "run", "peek", "wait", "send", "log", "ls", "kill",
-		"attach", "watch", "note", "doctor", "update", "skill install", "mcp serve"} {
+		"attach", "watch", "note", "doctor", "update", "setup", "skill install", "mcp serve"} {
 		if !strings.Contains(s, cmd) {
 			t.Errorf("help missing %q", cmd)
 		}
@@ -294,8 +294,9 @@ func TestHelpText(t *testing.T) {
 	if !strings.Contains(s, "--json") {
 		t.Errorf("help should mention --json")
 	}
-	if lines := strings.Count(s, "\n"); lines > 40 {
-		t.Errorf("help has %d lines, want <= 40", lines)
+	// 40, raised by one for each new command line since (notify: 41).
+	if lines := strings.Count(s, "\n"); lines > 41 {
+		t.Errorf("help has %d lines, want <= 41", lines)
 	}
 }
 

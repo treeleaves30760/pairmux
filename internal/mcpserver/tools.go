@@ -95,7 +95,7 @@ func tools() []tool {
 			definition: toolDefinition{
 				Name:        "pairmux_wait",
 				Title:       "Wait for terminal condition",
-				Description: "Block until the configured completion, idle, output-pattern, note, or human-handoff condition is met, a terminal dies, or the timeout expires. Give several terminals to wait on all of them at once: the first to satisfy a condition ends the wait and the result names it. Default and explicit idle waits also return when the program needs input. Any number of agents may wait on one terminal at once, so done is a broadcast every subscriber wakes on. Setting notify may send a desktop notification.",
+				Description: "Block until the configured completion, idle, output-pattern, note, or human-handoff condition is met, a terminal dies, or the timeout expires. Give several terminals to wait on all of them at once: the first to satisfy a condition ends the wait and the result names it. Default and explicit idle waits also return when the program needs input. Any number of agents may wait on one terminal at once, so done is a broadcast every subscriber wakes on. Setting notify summons the human: a desktop notification plus any off-desk targets they configured (pairmux notify), with each outcome reported in notified.",
 				InputSchema: objectSchema(map[string]any{
 					"terminal": stringProperty(terminalRef + " Several of one layer may be given separated by commas, in which case the wait ends on whichever satisfies a condition first."),
 					"note":     booleanProperty("Wait for a note event on the terminal and nothing else. This is the signal a program in the pane leaves with `pairmux note` — an agent's own stop hook, or a human — so it is the way to wait for another agent's turn to end without guessing from the screen."),
@@ -103,7 +103,7 @@ func tools() []tool {
 					"pattern":  stringProperty("RE2 regular expression matched against new shaped output."),
 					"human":    booleanProperty("Hand off to a human: wait for a note, or for the prompt the handoff was about to be answered. Withholds output, so a secret typed into the pane is never quoted back."),
 					"done":     booleanProperty("Wait for the running command to finish, or for the next one when the terminal is idle. Reports its exit code. Shell terminals only."),
-					"notify":   booleanProperty("Send a best-effort desktop notification."),
+					"notify":   booleanProperty("Summon the human, best-effort: a desktop notification plus the off-desk targets they configured (phone/chat push or a command). Sends only the terminal name, its project (the basename of the directory it was created in), the host name and the attach command. The result's notified field reports each delivery."),
 					"timeout":  stringProperty("Overall deadline as a Go duration, for example 300s."),
 				}, "terminal"),
 				Annotations: annotations{OpenWorldHint: true},

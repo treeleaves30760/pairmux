@@ -146,6 +146,8 @@ func pmx(t *testing.T, e tenv, args ...string) (output.Envelope, int) {
 		"PAIRMUX_SOCKET="+e.socket,
 		"HOME="+e.home,
 		"PAIRMUX_BACKEND="+itBackend,
+		// wait --notify must never reach the developer's real off-desk targets.
+		"PAIRMUX_NOTIFY=", "PAIRMUX_NOTIFY_CMD=", "XDG_CONFIG_HOME="+filepath.Join(e.home, ".config"),
 	)
 	if e.shell != "" {
 		cmd.Env = append(cmd.Env, "SHELL="+e.shell)

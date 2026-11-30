@@ -19,6 +19,7 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/muxd"
 	"github.com/treeleaves30760/pairmux/internal/output"
+	"github.com/treeleaves30760/pairmux/internal/push"
 	"github.com/treeleaves30760/pairmux/internal/rundir"
 	"github.com/treeleaves30760/pairmux/internal/shellhooks"
 )
@@ -51,6 +52,7 @@ func (c *Ctx) cmdDoctor(args []string) int {
 		c.checkStateDir(),
 		c.checkLiveProbe(backendOK),
 		checkNotifier(),
+		checkPush(loadPush()),
 	}
 	if ck, present := checkSecretPromptEnv(); present {
 		checks = append(checks, ck)
@@ -254,6 +256,36 @@ func checkSecretPromptEnv() (ck doctorCheck, present bool) {
 	ck.ok = true
 	ck.detail = detect.SecretPromptEnv + " extends builtin secret-prompt recognition"
 	return ck, true
+}
+
+// checkPush reports where wait --notify reaches a human away from the desk,
+// credentials redacted. Nothing configured is not an issue; a skipped entry or
+// a config file others can read is.
+func checkPush(cfg push.Config) doctorCheck {
+	ck := doctorCheck{name: "off-desk notify", ok: true}
+	var kinds []string
+	for _, t := range cfg.Targets {
+		kinds = append(kinds, t.Redacted())
+	}
+	switch cfg.Source {
+	case push.SourceOff:
+		ck.detail = push.EnvTargets + "=off (disabled)"
+	case push.SourceNone:
+		ck.detail = "none configured; wait --notify reaches the desktop only"
+		ck.fix = "optional: pairmux notify add, then pairmux notify test"
+	default:
+		ck.detail = fmt.Sprintf("%d target(s) from %s: %s", len(cfg.Targets), cfg.Source, strings.Join(kinds, ", "))
+	}
+	if len(cfg.Problems) > 0 {
+		ck.ok = false
+		ck.detail += "; skipped " + strings.Join(cfg.Problems, "; ")
+		ck.fix = "pairmux notify --help"
+	}
+	if cfg.Source == push.SourceFile && push.LoosePermissions(cfg.Path) {
+		ck.ok = false
+		ck.fix = "chmod 600 " + cfg.Path
+	}
+	return ck
 }
 
 // checkNotifier reports which desktop-notification backend is available. It is

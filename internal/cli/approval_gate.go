@@ -231,21 +231,6 @@ var approverStdinIsPerson = func() bool {
 	return true
 }
 
-// agentContext reports whether this process looks like an agent rather than a
-// person at their own shell: it runs inside a pairmux terminal (ScopeEnv or
-// NameEnv set) or in an agent's tool shell (one of agentShellEnv). marker names
-// the variable that gave it away. It is the environment half of the
-// human-only checks (approve refuses, deny records a withdrawal); the stdin
-// check stays with approve. Environment only: a process can unset it.
-func agentContext() (marker string, ok bool) {
-	for _, k := range append([]string{ScopeEnv, NameEnv}, agentShellEnv...) {
-		if os.Getenv(k) != "" {
-			return k, true
-		}
-	}
-	return "", false
-}
-
 // approverRefusal returns why this process may not approve, or "" when it
 // may. Approval is for a person: not a process inside any pairmux terminal
 // (enforceScope already confines such a process to its own layer and below,

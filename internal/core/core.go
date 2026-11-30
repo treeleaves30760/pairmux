@@ -90,4 +90,8 @@ type Meta struct {
 	Mode      Mode      `json:"mode"`
 	Socket    string    `json:"socket"`
 	CreatedAt time.Time `json:"created_at"`
+	// Cwd is the absolute directory the terminal was created in (new --cwd, else
+	// the creating process's). Off-desk notifications name its basename as the
+	// project. Empty for terminals created before it was recorded.
+	Cwd string `json:"cwd,omitempty"`
 }
