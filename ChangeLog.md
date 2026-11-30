@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   post images for X and Threads (`*.png` and `*.zh-TW.png`), rendered from `promo.html` by
   `render.sh` (headless Chrome). The copy is plainer: "real terminal" instead of PTY jargon.
 
+### Changed
+
+- **The README is a short front page, with a Traditional Chinese twin.** `README.md` drops from
+  779 to about 130 lines: what pairmux is for, install one-liners (`uv tool install pairmux` first),
+  a quickstart, the human-handoff example, when to use it, and links. `README.zh-TW.md` has the same
+  structure, and each file links to the other. The reference material it carried (update policy,
+  Windows details, platform notes, RPM and APT migration, installing from a clone, backends, the
+  envelope, completion modes, state, skills and MCP) lives on the documentation site, which gains
+  the few parts it lacked: "Why pairmux" and "When to use it" in Getting Started, a safe
+  secret-handoff rehearsal in the human collaboration guide, the sudo locales pairmux recognizes,
+  and an `events` one-liner in Integrations.
 ### Fixed
 
 - **Output lines a program ends with `\r\n` itself are no longer lost.** On a cooked tty such a

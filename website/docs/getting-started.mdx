@@ -34,6 +34,43 @@ The built-in multiplexer (tmux becomes optional) and native Windows support. v0.
 require tmux >= 3.2 and run on Windows only inside WSL.
 :::
 
+## Why pairmux
+
+- **A real terminal.** Exec-style agent shell tools run commands without a terminal, so `python` and
+  `node` REPLs, `psql`, `ssh` password prompts, `npm init`, `gh auth login`, `docker exec -it`,
+  `git rebase -i`, pagers, and TUIs are impossible there. pairmux makes them drivable.
+- **Human handoff on credentials and judgment calls.** A recognized secret prompt never suggests
+  `send`; `wait --human --notify`, `attach`, and `note` turn "the agent hit a password prompt and
+  failed" into a resumable checkpoint. The wait ends the moment the human answers; a note only says
+  *what* they did and is not required for the agent to resume.
+- **Persistent shell state.** `source venv/bin/activate`, `conda activate`, `export`, `nvm use`
+  happen once in a live shell instead of being re-composed into every command.
+- **Shared observation.** A human can attach and watch the agent drive the same live terminal, and
+  take over mid-command. Only one `run` writer is allowed per terminal; a conflicting run returns
+  `E_BUSY`, and reads are lock-free.
+- **Waits that end on an event.** `run` blocks until a command completes, a recognized prompt
+  appears, or its timeout expires. A completed run includes its exit code and duration; if no
+  completion was observed by the deadline, the response reports `running` and does not kill the
+  command.
+- **Captured history, agent-readable replies.** Journals retain everything; routine reads stay
+  bounded, explicit `log` selectors retrieve full history, and `--json` emits a versioned
+  `pairmux.v1` envelope with status, shaped output, recovery hints, and ordered next steps.
+
+## When to use it — and when not to
+
+| Workload | Reach for |
+| --- | --- |
+| Short one-shot commands (`ls`, `git status`, a quick `grep`) | your agent's built-in shell tool |
+| Long **non-interactive** command in a fresh env, no human needed | your harness's background execution |
+| Interactive programs (REPL, TUI, pager, `[y/N]`, `ssh`, `sudo`) | **pairmux** |
+| Shell state that must persist across commands (venv, exports) | **pairmux** |
+| Credential prompts, judgment calls, live human takeover | **pairmux** |
+| A dev server or `tail -f` that a human may also watch | **pairmux** |
+
+The first two rows are deliberate: modern agent harnesses already run long non-interactive
+commands well. pairmux earns its place where a terminal, its state, or a human is part of the
+workload.
+
 ## Requirements
 
 - **macOS 12+, Linux, or Windows 10 1809+**, on x86-64 or ARM64. Native Windows is new in
@@ -261,6 +298,8 @@ one-liner's previous behavior is opt-in:
 
 ```powershell
 $env:PAIRMUX_INSTALL_TARGET = 'wsl'
+$env:PAIRMUX_VERSION   = 'v1.0.0'   # optional: pin a published version
+$env:PAIRMUX_WSL_DISTRO = 'Ubuntu'  # optional: a distribution other than the default
 irm https://pairmux.treeleaves30760.com/install.ps1 | iex
 ```
 
@@ -306,10 +345,12 @@ the `pairmux` binary from the matching `.tar.gz`. There is no sdist and no edita
 These are development builds, never release wheels. Their version comes from `git describe` against
 the latest `vX.Y.Z` tag: `X.Y.Z.post<N>.dev0+g<12-character sha>`, with `.dirty` appended for
 uncommitted changes. Even a tagged commit builds as `post0.dev0`, and without git metadata the
-version is `0.0.0.dev0+unknown`. The same string is stamped into the binary, so `pairmux update`
-refuses it as not a canonical release: update such an install by rebuilding from the clone.
-`PAIRMUX_VERSION` overrides the version with a canonical SemVer tag or PEP 440 version. The wheel is
-tagged for the host only (`macosx_12_0_<arch>`, `linux_<arch>`, `win_amd64`, or `win_arm64`).
+version is `0.0.0.dev0+unknown`. The same string is stamped into the binary, so a local build
+cannot be mistaken for a PyPI release, and `pairmux update` refuses it as not a canonical release:
+update such an install by rebuilding from the clone. `PAIRMUX_VERSION` overrides the version with a
+canonical SemVer tag or PEP 440 version. The wheel is tagged for the host only (`macosx_12_0_<arch>`,
+`linux_<arch>`, `win_amd64`, or `win_arm64`); the `linux_<arch>` tag installs on glibc and musl
+alike, and PyPI would refuse it.
 
 With no Python at all, put a release binary on PATH (see the **Manual archive** and **Windows**
 tabs), or build it with Go (see **Source checkout**).
