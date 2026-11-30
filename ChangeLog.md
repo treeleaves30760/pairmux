@@ -54,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sub-agent's terminal), its project (the basename of the directory the terminal was created in,
   which `new` now records as `cwd` in the terminal's metadata), the host name and the attach
   command, never terminal output, the prompt or a full path. A different message is a `cmd`
-  target's job. `notify add` is for the human: it fails with `E_SCOPE` where `PAIRMUX_SCOPE`,
+  target's job. `notify add` is for the human: it fails with the new `E_HUMAN_ONLY` where `PAIRMUX_SCOPE`,
   `PAIRMUX_NAME` or an agent CLI's marker variable is set. That is a guardrail for cooperative
   agents, not a boundary. `notify <terminal> ...` and `note add|test|status ...` point at each
   other. Pushes run in the background while the wait blocks, all at once, bounded

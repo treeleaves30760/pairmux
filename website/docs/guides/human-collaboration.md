@@ -77,8 +77,9 @@ pairmux --json wait review --human --notify --timeout 5m
 ```
 
 `--notify` uses `osascript` on macOS, `notify-send` on Linux, or Windows PowerShell on Windows,
-and is best-effort. It also pushes to your phone or chat when you have set that up — see
-[Reach me when I'm away](#reach-me-when-im-away). `wait --human`
+and is best-effort. From v1.8.0 it also pushes to your phone or chat when you have set that up —
+see [Reach me when I'm away](#reach-me-when-im-away); on v1.7.0 and older `--notify` is the desktop
+notification only. `wait --human`
 returns on a note, on the handoff resolving without one (below), on pane death, or on the deadline;
 its default timeout is 300 seconds. A `status: timeout` means the human has not come yet: the `next`
 repeats that exact wait — conditions preserved, deadline doubled, never under 300 seconds — so
@@ -108,8 +109,8 @@ pairmux --json peek review
 
 ## Reach me when I'm away
 
-A desktop notification only helps if you are at the desk. Configure an off-desk target once and every
-`wait --notify` also goes there. With [ntfy](https://ntfy.sh) (subscribe to the same topic in its
+*v1.8.0+.* A desktop notification only helps if you are at the desk. Configure an off-desk target
+once and every `wait --notify` also goes there. With [ntfy](https://ntfy.sh) (subscribe to the same topic in its
 phone app; pick a long, unguessable topic name — anyone who knows it can read it):
 
 ```bash
@@ -122,7 +123,7 @@ pairmux notify                 # what is configured (credentials redacted)
 `~/.config/pairmux/notify.conf` (`$XDG_CONFIG_HOME/pairmux/`, or `%AppData%\pairmux\` on
 Windows), created owner-only. Slack, Discord and Telegram webhooks, Bark, a generic JSON webhook,
 and `cmd <command line>` (anything you can script: mail, a pager, a home-automation call) work the
-same way; the [CLI reference](../cli-reference.md#notify) lists the formats.
+same way; the [CLI reference](../cli-reference.md#notify-v180) lists the formats.
 
 A file, rather than only an environment variable, because `wait --notify` runs in the *agent's*
 process, not your shell. An agent started from an IDE, a desktop app or an MCP host never sees your

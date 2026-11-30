@@ -34,6 +34,10 @@ const (
 	// CLI failed, a config file could not be written). The output lists what
 	// was done.
 	CodeSetup = "E_SETUP"
+	// CodeHumanOnly: a command reserved for a person was run from an agent
+	// context (a pairmux terminal's scope or name, or an agent CLI's marker
+	// variable is set). A guardrail for cooperative agents, not a boundary.
+	CodeHumanOnly = "E_HUMAN_ONLY"
 )
 
 // TruncInfo describes an output that Render truncated and how to fetch the rest.

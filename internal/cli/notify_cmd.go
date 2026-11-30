@@ -128,19 +128,6 @@ func (c *Ctx) terminalExists(ref string) bool {
 	return err == nil
 }
 
-// agentContext names the marker showing this invocation comes from an agent:
-// a pairmux terminal's scope or name, or a variable agent CLIs export to their
-// tool shells — the same set that keeps a bare ls from opening the TUI there.
-// Empty when there is none.
-func agentContext() string {
-	for _, k := range append([]string{ScopeEnv, NameEnv}, agentShellEnv...) {
-		if os.Getenv(k) != "" {
-			return k
-		}
-	}
-	return ""
-}
-
 // describePush renders the configuration in effect, credentials redacted.
 // Shared by notify status and doctor.
 func describePush(cfg push.Config) string {
@@ -196,8 +183,8 @@ func (c *Ctx) notifyStatus() int {
 // with the same uid can edit it. stdin is deliberately not required to be a
 // terminal: the target is meant to arrive on it.
 func (c *Ctx) notifyAdd(pos []string) int {
-	if marker := agentContext(); marker != "" {
-		return c.fail(output.CodeScope,
+	if marker, ok := agentContext(); ok {
+		return c.fail(output.CodeHumanOnly,
 			"notify add is for the human: "+marker+" is set, so this looks like an agent — agents may not choose where pairmux sends notifications or which commands it runs",
 			"ask the human to run pairmux notify add in their own terminal; pairmux notify and pairmux notify test stay available to you")
 	}

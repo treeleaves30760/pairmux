@@ -279,7 +279,7 @@ func TestNotifyAddIsHumanOnly(t *testing.T) {
 			if err := json.Unmarshal(buf.Bytes(), &env); err != nil {
 				t.Fatal(err)
 			}
-			if env.Error == nil || env.Error.Code != output.CodeScope || !strings.Contains(env.Error.Message, marker) ||
+			if env.Error == nil || env.Error.Code != output.CodeHumanOnly || !strings.Contains(env.Error.Message, marker) ||
 				!strings.Contains(env.Error.Hint, "ask the human") {
 				t.Fatalf("refusal = %+v", env.Error)
 			}
@@ -355,5 +355,21 @@ func TestNoteNotifyMixups(t *testing.T) {
 	// A terminal that really is called test keeps note's ordinary behaviour.
 	if rc, env := run("note", "test"); rc != 2 || strings.Contains(hint(env), "notify") {
 		t.Fatalf("note test (existing): rc=%d hint=%q", rc, hint(env))
+	}
+}
+
+func TestAgentContextOrder(t *testing.T) {
+	clearAgentMarkers(t)
+	if m, ok := agentContext(); ok || m != "" {
+		t.Fatalf("no markers: %q, %v", m, ok)
+	}
+	t.Setenv(agentShellEnv[0], "1")
+	t.Setenv(NameEnv, "worker")
+	if m, ok := agentContext(); !ok || m != NameEnv {
+		t.Fatalf("NameEnv before agent shells: %q, %v", m, ok)
+	}
+	t.Setenv(ScopeEnv, "pairmux-worker")
+	if m, _ := agentContext(); m != ScopeEnv {
+		t.Fatalf("ScopeEnv first: %q", m)
 	}
 }
