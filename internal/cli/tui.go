@@ -136,6 +136,12 @@ type tuiForm struct {
 type tuiConfirm struct {
 	title, msg string
 	yes        func()
+	// no, when set, is what n does instead of cancelling (the approval
+	// dialog's deny); body, when set, is shown verbatim instead of msg
+	// wrapped, so a command's exact spacing survives.
+	no              func()
+	body            []string
+	yesText, noText string
 }
 
 type tuiApp struct {
@@ -410,6 +416,11 @@ func (a *tuiApp) handleKey(k tuiKey) {
 			yes()
 			return
 		}
+		if no := a.confirm.no; no != nil && k.name == "rune" && (k.r == 'n' || k.r == 'N') {
+			a.mode, a.confirm = modeList, nil
+			no()
+			return
+		}
 		if k.name == "esc" || k.name == "ctrl-c" || k.name == "rune" && (k.r == 'n' || k.r == 'N' || k.r == 'q') {
 			a.mode, a.confirm = modeList, nil
 			a.setFlash('i', "cancelled")
@@ -510,6 +521,8 @@ func (a *tuiApp) handleKey(k tuiKey) {
 			a.openNew(cur, true)
 		case 'd':
 			a.doDelete(cur)
+		case 'y':
+			a.openApproval(cur)
 		case 'x':
 			a.doPruneDead()
 		case 'm':

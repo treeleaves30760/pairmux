@@ -65,7 +65,7 @@ func tools() []tool {
 			definition: toolDefinition{
 				Name:        "pairmux_run",
 				Title:       "Run command in terminal",
-				Description: "Run a shell command in an existing pairmux terminal and block until it completes, needs input, or reaches the timeout. Commands can modify files, invoke networks, or perform other arbitrary side effects; obtain user approval when appropriate.",
+				Description: "Run a shell command in an existing pairmux terminal and block until it completes, needs input, or reaches the timeout. Commands can modify files, invoke networks, or perform other arbitrary side effects; obtain user approval when appropriate. When the user's pairmux approval policy holds the command back, the result has status pending-approval and nothing was run: block with pairmux_wait (human=true): it returns done (approved, followed to completion), denied (refused by the human), or withdrawn (an agent dropped the request; the human never decided). Do not retry it or run it another way.",
 				InputSchema: objectSchema(map[string]any{
 					"terminal": stringProperty(terminalRef),
 					"command":  stringProperty("Shell command string to run in the terminal."),
@@ -114,7 +114,7 @@ func tools() []tool {
 			definition: toolDefinition{
 				Name:        "pairmux_send",
 				Title:       "Send terminal input",
-				Description: "Send literal text, named tmux keys, and/or Enter to a live program. Input can confirm destructive actions or expose secrets; never guess or send credentials.",
+				Description: "Send literal text, named tmux keys, and/or Enter to a live program. Input can confirm destructive actions or expose secrets; never guess or send credentials. Text matching the user's pairmux approval policy is held back (status pending-approval) until a human decides; wait with pairmux_wait (human=true), which returns approved, denied, or withdrawn.",
 				InputSchema: objectSchema(map[string]any{
 					"terminal": stringProperty(terminalRef),
 					"text":     stringProperty("Literal text to send without shell expansion."),
