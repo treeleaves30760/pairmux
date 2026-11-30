@@ -141,8 +141,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page loads nothing (`default-src 'none'`), and its screen keyframes are rendered by pairmux's own
   terminal emulator. Dead, killed and archived (`--prev`) journals export too, a command or a range
   of commands can be picked (`--cmd`, `--range`), and pauses are capped (`--idle-limit`, default
-  2s). Files are created 0600 and not overwritten without `--force`; `-o -` writes to stdout. It
-  is a human command with no MCP tool.
+  2s). Files are created 0600 on macOS and Linux and not overwritten without `--force`; `-o -`
+  writes to stdout. It is a human command with no MCP tool. Approval requests and the human's
+  approve, deny or withdraw decisions appear as markers, with the held command redacted like any
+  command line; event types export does not know are skipped.
   - Redaction is on by default and best effort. Rules run on the text a viewer reads, with escape
     sequences taken out, so a secret split across writes or coloured in the middle is still found,
     and each masked character is replaced by as many cells of `*` (or `#` for identity), so the
@@ -161,7 +163,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     program writing continuously, months of an ordinary shell); past it the rest is reconstructed.
     Markers are placed at their own time on the replay's clock, between the output before and after
     the point they were recorded at, and notes left after the last output are included. `send` now
-    records `raw.log`'s size in its `sent` event, one more anchor for reconstruction. The
+    records `raw.log`'s size in its `sent` event (so does the send `approve` replays), one more
+    anchor for reconstruction. The
     `pairmux.v1` envelope gains an `export` object.
 
 - **Promo images in English and Traditional Chinese.** `assets/promo/` holds a README banner and

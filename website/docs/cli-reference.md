@@ -62,7 +62,7 @@ Two fields are always present — `schema` and `ok`. Everything else is omitted 
 | `terminals` | array | The `ls` listing (one object per terminal). |
 | `notes` | array of string | Unseen human messages left via `pairmux note`. |
 | `events` | array | Fleet changes from `events --wait`; see [events](#events). |
-| `export` | object | v1.8.0+: the file `export` wrote: `path`, `format`, `bytes`, `timing`, `duration_ms`, `events`/`frames`, `markers`, `from_offset`/`to_offset`, `redacted`, `masked` (matches per rule), `dropped_sequences`. See [export](#export). |
+| `export` | object | v1.8.0+: the file `export` wrote: `path`, `format`, `bytes`, `timing`, `duration_ms`, `events`/`frames`, `markers`, `from_offset`/`to_offset`, `redacted`, `masked` (matches per rule), `dropped_sequences`. See [export](#export-v180). |
 | `approval` | object | v1.8.0+: a command an [approval policy](./guides/approval-policy.md) rule matched: `id`, `kind` (`run`, `send`, or `new`), `command` (the exact text), `action`, `rule`, `reason`, `source` (file:line), `requested_at`, `requester`, and on `approve` the `cmd_id` it was started as. On `run`/`send` with status `pending-approval`, on `ls` rows with a request waiting, on `approve`/`deny`, on `policy check`, and on an `E_POLICY` error. |
 | `notified` | array | v1.8.0+: how `wait --notify` (or `notify test`) summoned the human: one `{target, status, detail?}` per delivery; see [wait](#wait). |
 | `next` | array of string | Ordered contextual hints. Obey prose safety entries, replace placeholders, then run the first applicable command. |
@@ -121,7 +121,7 @@ pairmux --json peek nonexistent
 | `error.code` | when |
 |--------------|------|
 | `E_NO_TERMINAL` | The named terminal does not exist (the message lists the ones that do). |
-| `E_EXISTS` | `new` was asked for a name already in use. |
+| `E_EXISTS` | `new` was asked for a name already in use, or (v1.8.0+) `export` for a file that exists without `--force`. |
 | `E_BUSY` | Another writer holds the terminal's lock, or a prior command is still running. |
 | `E_DEAD` | The terminal's pane is gone. |
 | `E_BAD_ARGS` | A usage or flag error (invalid name/socket/key, bad regex, wrong terminal kind, invalid `PAIRMUX_BACKEND`). |
@@ -707,7 +707,7 @@ pairmux --json run build "echo resumed"
 {"schema":"pairmux.v1","ok":true,"status":"done","terminal":"build","mode":"hooks","exit_code":0,"duration_ms":101,"output":"resumed","notes":["use the staging token, not prod"]}
 ```
 
-### export
+### export (v1.8.0+)
 
 Write a terminal's journal (live, dead or killed) as a replay: an asciicast v2 file or one
 self-contained HTML page with a player. Redaction is on by default and is best effort; see
@@ -722,7 +722,7 @@ pairmux export <name> (--cast | --html) [-o FILE|-] [--force] [--cmd N | --range
 
 - `-o`/`--output` names the file (default `<name>-<UTC time>.cast|.html` in the current
   directory; a path's `/` becomes `_`). `-o -` writes to stdout and the summary to stderr; it
-  cannot be combined with `--json`. Files are created 0600; an existing file is refused with
+  cannot be combined with `--json`. On macOS and Linux files are created 0600; an existing file is refused with
   `E_EXISTS` unless `--force`.
 - `--cmd N` exports one command, `--range A:B` commands A through B (`A:end` to the end), `--prev`
   the `<name>.prev` archive.
@@ -732,7 +732,7 @@ pairmux export <name> (--cast | --html) [-o FILE|-] [--force] [--cmd N | --range
 - `--redact RE` adds a pattern (repeatable), `--keep-identity` leaves the home directory, user name
   and host name unmasked, `--no-redact` masks nothing. OSC/DCS strings and device queries are
   dropped in every case.
-- `timing` is `recorded` (built-in backend, from `raw.timing`), `reconstructed` (tmux, or older
+- `timing` is `recorded` (built-in backend, from `raw.timing`, v1.8.0+), `reconstructed` (tmux, or older
   journals: estimated between journal events) or `mixed`.
 
 ```bash

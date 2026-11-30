@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func TestExportRedactsRealSession(t *testing.T) {
 		if !bytes.Contains(b, []byte(bareWord)) {
 			t.Errorf("%s lost ordinary output", filepath.Base(path))
 		}
-		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		if fi, _ := os.Stat(path); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s mode %v", filepath.Base(path), fi.Mode().Perm())
 		}
 		return b

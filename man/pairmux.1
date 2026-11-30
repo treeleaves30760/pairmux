@@ -267,7 +267,7 @@ network. Further options:
 (repeatable),
 .BR \-\-keep\-identity ,
 .BR \-\-no\-redact .
-Files are created 0600 and never overwritten without
+On macOS and Linux files are created 0600. Files are never overwritten without
 .BR \-\-force .
 Redaction is on by default and best effort: it masks known secret shapes, the
 rest of a line after a password\-style prompt, and the home directory, user

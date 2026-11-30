@@ -127,15 +127,20 @@ func CurrentIdentity() Identity {
 		id.Home = filepath.Clean(h)
 	}
 	if u, err := user.Current(); err == nil {
-		id.User = u.Username
-		if i := strings.LastIndexAny(id.User, `\`); i >= 0 { // DOMAIN\user on Windows
-			id.User = id.User[i+1:]
-		}
+		id.User = bareUser(u.Username)
 	}
 	if h, err := os.Hostname(); err == nil {
 		id.Host = h
 	}
 	return id
+}
+
+// bareUser drops a Windows DOMAIN\ prefix from a user name.
+func bareUser(u string) string {
+	if i := strings.LastIndexByte(u, '\\'); i >= 0 {
+		return u[i+1:]
+	}
+	return u
 }
 
 // identityRules masks the home directory, user name and host name. A name
@@ -154,7 +159,7 @@ func identityRules(id Identity) []Rule {
 		rules = append(rules, r)
 	}
 	if id.Home != "" && id.Home != "/" && len(id.Home) >= 3 {
-		add("identity-home", id.Home, `(%s)`)
+		rules = append(rules, homeRule(id.Home))
 	}
 	if len(id.User) >= 3 {
 		add("identity-user", id.User, `(?i)(?:^|[^A-Za-z0-9_])(%s)(?:$|[^A-Za-z0-9_])`)
@@ -177,6 +182,30 @@ func identityRules(id Identity) []Rule {
 		add("identity-host", h, `(?i)(?:^|[^A-Za-z0-9_-])(%s)(?:$|[^A-Za-z0-9_-])`)
 	}
 	return rules
+}
+
+// homeRule masks the home directory with either path separator and in any
+// case: a Windows home (C:\Users\Alice) is printed as c:\users\alice by some
+// tools and C:/Users/Alice by others, and a Unix one is the same either way.
+// The user-name rule is the backstop for other spellings (/c/Users/alice,
+// ~alice).
+func homeRule(home string) Rule {
+	parts := strings.FieldsFunc(home, func(r rune) bool { return r == '/' || r == '\\' })
+	quoted := make([]string, len(parts))
+	for i, p := range parts {
+		quoted[i] = regexp.QuoteMeta(strings.ToLower(p))
+	}
+	body := strings.Join(quoted, `[\\/]`)
+	if strings.HasPrefix(home, "/") || strings.HasPrefix(home, "\\") {
+		body = `[\\/]` + body
+	}
+	need := ""
+	if len(parts) > 0 {
+		need = strings.ToLower(parts[len(parts)-1])
+	}
+	return Rule{Name: "identity-home", fill: fillIdentity, need: []string{need},
+		re:    regexp.MustCompile(`(?i)(` + body + `)`),
+		lower: regexp.MustCompile(`(` + body + `)`)}
 }
 
 // RedactOptions selects the rules of a Redactor.

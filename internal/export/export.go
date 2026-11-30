@@ -407,7 +407,9 @@ func Run(w io.Writer, in Input, opts Options) (*Stats, error) {
 }
 
 // buildMarkers turns the event log into replay markers: commands (with exit
-// code and the recorded duration), notes and input sends. Command lines and
+// code and the recorded duration), notes, input sends, approval requests and
+// the decisions on them. Event types it does not know (a newer pairmux's
+// journal) are skipped: their text could be anything. Command lines and
 // notes are content too, and pass through the redactor.
 //
 // What belongs to the byte range [from, to): an event with a stream offset
@@ -467,7 +469,22 @@ func buildMarkers(events []core.Event, red *Redactor, from, to int64, eof bool) 
 			if !inTime(ms) {
 				continue
 			}
-			out = append(out, Marker{Kind: "note", Label: red.RedactText(ev.Text), off: -1, ms: ms})
+			kind := "note"
+			if ev.Decision != "" {
+				// A human's (or an agent's) answer to an approval request:
+				// "approved by a human: …", "denied: … — reason", "withdrawn
+				// by an agent …". The text names the command, so it is
+				// redacted like one.
+				kind = "decision"
+			}
+			out = append(out, Marker{Kind: kind, Label: red.RedactText(ev.Text), off: -1, ms: ms})
+		case core.EvApproval:
+			// "requested run: <command> (rule …)": the command is content
+			// and goes through the same rules as a command line.
+			if !inTime(ms) {
+				continue
+			}
+			out = append(out, Marker{Kind: "approval", Label: "held for approval: " + red.RedactText(ev.Text), off: -1, ms: ms})
 		case core.EvSent:
 			m := Marker{Kind: "input", Label: "input sent (" + red.RedactText(ev.Text) + ")", off: -1, ms: ms}
 			if ev.Offset > 0 {

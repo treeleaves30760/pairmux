@@ -5,6 +5,10 @@ description: "Turn a pairmux terminal's journal into an asciinema .cast or one s
 
 # Export and replay a session
 
+:::note v1.8.0+
+`pairmux export` and the `raw.timing` sidecar are new in v1.8.0.
+:::
+
 Every pairmux terminal keeps a journal that outlives `kill`: the bytes the terminal printed
 (`raw.log`), the commands, notes and sends pairmux recorded (`index.jsonl`), and `meta.json`.
 `pairmux export` turns that journal into something a person can watch: for a post-mortem, an audit
@@ -42,7 +46,8 @@ underline, reverse and dim are shown; the scrollback is not (each frame is the v
 The HTML file is limited to 64 MB by default (`--max-size`); a larger replay fails and names the
 ways to make it smaller: `--cmd`/`--range`, a higher limit, or `--cast`.
 
-Files are created with mode 0600, and an existing file is never replaced without `--force`. With
+On macOS and Linux files are created with mode 0600 (on Windows they inherit the directory's
+access list), and an existing file is never replaced without `--force`. With
 `--force` the new file is written beside it and renamed over it, so a failed export leaves the old
 one intact.
 
@@ -99,6 +104,11 @@ send's marker comes after the prompt and at or before the response. With reconst
 piece of output is shown at the estimated time of its first byte, so a command's echo and its marker
 appear together. Notes and sends after the last output extend the replay.
 
+Approval requests (`held for approval: requested run: …`) and the decisions on them (`approved by a
+human: …`, `denied: … — reason`, `withdrawn by an agent …`) are markers too. They are recorded by
+time only, so they are placed by time. The held command in them goes through the same redaction as a
+command line. Journal event types a version of export does not know are skipped.
+
 Either way, `--idle-limit` (default `2s`) caps every pause of the replay so a 40-minute session
 plays in minutes; `--idle-limit 0` keeps the gaps as they were.
 
@@ -108,6 +118,16 @@ timed out and was settled by a later `run` shows the later time.
 The pane size is not recorded on tmux either. The replay uses the built-in backend's recorded size,
 else the live pane's size, else 220x50 (the size both backends create); `--size COLSxROWS` overrides
 it.
+
+### Windows: what a built-in journal holds
+
+On Windows the built-in backend runs programs under ConPTY, and its `raw.log` holds what ConPTY
+sent, not what the program wrote. ConPTY renders the console's screen into a stream of its own:
+it repaints rows, positions text with cursor moves instead of writing spaces, and may reorder a
+sequence it passes through ahead of the text it arrived with. A replay shows the screen correctly,
+but the byte stream, and so a cast's events, are ConPTY's repaints rather than the program's own
+output. Redaction treats cursor moves as spaces between words for this reason; a secret ConPTY
+repaints only in part (one changed cell) can escape the rules (see below).
 
 ## Redaction
 
@@ -179,6 +199,8 @@ masked as a word: it would match too much. The identity masked is the one of the
   never reach `raw.log`, so there is nothing to mask.
 - **What a human typed while attached.** The journal does not record handoffs or attach sessions;
   only what the terminal echoed is in `raw.log`, and it is redacted like everything else.
+- **Partial repaints on Windows**: ConPTY rewriting only the changed cells of a row that holds a
+  secret.
 - **Text drawn out of order**: a full-screen program that writes a secret's characters at separate
   cursor positions, or redraws only part of it. Rules see text in the order it was written.
 - **Partial tokens of fixed-length shapes** (`AKIA…`, `sk-…`, JWTs) that a shell redraws keystroke

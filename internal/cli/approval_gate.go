@@ -367,7 +367,9 @@ func (c *Ctx) cmdApprove(args []string) int {
 			_ = approval.Save(term.Dir, req)
 			return c.muxErr(err)
 		}
-		_ = j.AppendEvent(core.Event{Type: core.EvSent, Text: sentParts(true, req.Keys, req.Enter)})
+		// The offset (raw.log's size by now) gives export a timing anchor, as
+		// for an ordinary send.
+		_ = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: sentParts(true, req.Keys, req.Enter)})
 		_ = j.AppendEvent(core.Event{Type: core.EvNote, Decision: "approved",
 			Text: "approved by a human: the input was sent: " + req.Command})
 	default:

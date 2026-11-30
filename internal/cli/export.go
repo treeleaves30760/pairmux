@@ -33,7 +33,8 @@ Write a terminal's journal (live, dead or killed) as a replay:
 
 Output:
   -o, --output FILE   file to write (default: <name>-<time>.cast|.html here);
-                      "-" writes to stdout. Files are created 0600.
+                      "-" writes to stdout. On macOS and Linux files
+                      are created 0600.
   --force             overwrite an existing file
   --max-size SIZE     HTML size limit (default 64MB); larger fails
 

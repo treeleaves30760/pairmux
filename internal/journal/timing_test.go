@@ -3,6 +3,7 @@ package journal
 import (
 	"os"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,7 @@ func TestTimingRecorderCoalescesAndReads(t *testing.T) {
 	if !strings.HasPrefix(string(b), timingHeader) {
 		t.Fatalf("no header: %q", b)
 	}
-	if fi, _ := os.Stat(TimingPath(dir)); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(TimingPath(dir)); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v", fi.Mode().Perm())
 	}
 	got, err := ReadTiming(dir)

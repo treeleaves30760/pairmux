@@ -336,6 +336,7 @@ human commands:
   setup [--mcp] [--agent A] [--yes|--dry-run]  connect your coding agents   e.g. pairmux setup
   skill install [-t T | all] [--dry-run]       skill only (-t = --target)   e.g. pairmux skill install -t all
   mcp serve                serve typed tools over MCP stdio  e.g. pairmux mcp serve
+  export <name> --cast|--html [-o F]           replay (best-effort redact)  e.g. pairmux export build --html
   version                  print version
 
 terminals run on tmux when it is installed, else on pairmux's built-in
