@@ -21,6 +21,7 @@ const sidebars: SidebarsConfig = {
         'guides/agent-hierarchy',
         'guides/subagent-tree',
         'guides/tui',
+        'guides/export-replay',
       ],
     },
     'changelog',

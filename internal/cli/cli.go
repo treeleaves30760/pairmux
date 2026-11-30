@@ -124,6 +124,8 @@ func (c *Ctx) dispatch(rest []string) int {
 		return c.cmdSend(args)
 	case "log":
 		return c.cmdLog(args)
+	case "export":
+		return c.cmdExport(args)
 	case "ls", "list":
 		return c.cmdLs(args)
 	case "kill":

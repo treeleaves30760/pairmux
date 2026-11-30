@@ -57,6 +57,7 @@ Two fields are always present — `schema` and `ok`. Everything else is omitted 
 | `terminals` | array | The `ls` listing (one object per terminal). |
 | `notes` | array of string | Unseen human messages left via `pairmux note`. |
 | `events` | array | Fleet changes from `events --wait`; see [events](#events). |
+| `export` | object | The file `export` wrote: `path`, `format`, `bytes`, `timing`, `duration_ms`, `events`/`frames`, `markers`, `from_offset`/`to_offset`, `redacted`, `masked` (matches per rule), `dropped_sequences`. See [export](#export). |
 | `next` | array of string | Ordered contextual hints. Obey prose safety entries, replace placeholders, then run the first applicable command. |
 | `error` | object | Present when `ok` is `false`; see [Errors](#errors). |
 
@@ -96,7 +97,7 @@ Terminal statuses are returned directly by `peek`, appear in each `ls` row, and 
 | `dead` | The pane is gone; the journal is retained. |
 | `unknown` | The pane is live but pairmux cannot yet derive a confident state, for example during fresh sentinel activity or when the journal cannot be read. Usually transient; observe again before writing. |
 
-Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; `new --cmd` immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, or `awaiting-input`; `peek` returns the derived terminal status; `send`, `note`, and `kill` return `sent`, `noted`, and `killed`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, `human-done`, `dead`, or `timeout`.
+Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; `new --cmd` immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, or `awaiting-input`; `peek` returns the derived terminal status; `send`, `note`, `kill` and `export` return `sent`, `noted`, `killed` and `exported`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, `human-done`, `dead`, or `timeout`.
 
 ### Errors
 
@@ -638,6 +639,44 @@ pairmux --json run build "echo resumed"
 ```json
 {"schema":"pairmux.v1","ok":true,"status":"done","terminal":"build","mode":"hooks","exit_code":0,"duration_ms":101,"output":"resumed","notes":["use the staging token, not prod"]}
 ```
+
+### export
+
+Write a terminal's journal (live, dead or killed) as a replay: an asciicast v2 file or one
+self-contained HTML page with a player. Redaction is on by default and is best effort; see
+[Export and replay a session](guides/export-replay.md) for the timing and redaction model and the
+list of what it does not catch.
+
+```text
+pairmux export <name> (--cast | --html) [-o FILE|-] [--force] [--cmd N | --range A:B|A:end] [--prev]
+               [--idle-limit 2s] [--size COLSxROWS] [--max-size 64MB]
+               [--redact RE]... [--keep-identity | --no-redact]
+```
+
+- `-o`/`--output` names the file (default `<name>-<UTC time>.cast|.html` in the current
+  directory; a path's `/` becomes `_`). `-o -` writes to stdout and the summary to stderr; it
+  cannot be combined with `--json`. Files are created 0600; an existing file is refused with
+  `E_EXISTS` unless `--force`.
+- `--cmd N` exports one command, `--range A:B` commands A through B (`A:end` to the end), `--prev`
+  the `<name>.prev` archive.
+- `--idle-limit` caps every pause (default `2s`, `0` keeps real gaps). `--size` sets the screen
+  size (default: the built-in backend's recorded size, else the live pane's, else 220x50).
+- `--max-size` bounds the HTML page (default 64 MB); a larger one fails with `E_BAD_ARGS`.
+- `--redact RE` adds a pattern (repeatable), `--keep-identity` leaves the home directory, user name
+  and host name unmasked, `--no-redact` masks nothing. OSC/DCS strings and device queries are
+  dropped in every case.
+- `timing` is `recorded` (built-in backend, from `raw.timing`), `reconstructed` (tmux, or older
+  journals: estimated between journal events) or `mixed`.
+
+```bash
+pairmux --json export build --cast -o build.cast
+```
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"exported","terminal":"build","export":{"path":"/home/me/build.cast","format":"cast","bytes":3821,"timing":"reconstructed","duration_ms":2652,"events":26,"markers":5,"from_offset":0,"to_offset":2573,"redacted":true,"masked":{"github-token":4,"identity-user":6,"secret-prompt":2},"dropped_sequences":15},"next":["redaction is best-effort: review /home/me/build.cast before sharing it","timing is reconstructed: output between journal events is placed at the start of its gap, not at its real pace"]}
+```
+
+`export` is a human command and has no MCP tool.
 
 ### doctor
 

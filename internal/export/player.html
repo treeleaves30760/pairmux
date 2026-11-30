@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="referrer" content="no-referrer">
+<title>{{TITLE}}</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #fbfbf8; --fg: #1d1f21; --muted: #5f6368; --line: #d7d7d0; --panel: #f0f0ea; --accent: #1a5fb4;
+  --ok: #26734d; --bad: #b3261e;
+  --c0: #1d1f21; --c1: #b3261e; --c2: #26734d; --c3: #8a6a00; --c4: #1a5fb4; --c5: #8e3c94; --c6: #10727a; --c7: #9a9a93;
+  --c8: #5f6368; --c9: #d1453b; --c10: #2f9e5f; --c11: #a88200; --c12: #3a7bd5; --c13: #ad5cb3; --c14: #1597a1; --c15: #6b6b66;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16181a; --fg: #d8d8d2; --muted: #9aa0a6; --line: #34373a; --panel: #1e2124; --accent: #8ab4f8;
+    --ok: #7fd1a1; --bad: #f28b82;
+    --c0: #3b3f42; --c1: #f28b82; --c2: #7fd1a1; --c3: #e6c35c; --c4: #8ab4f8; --c5: #d7a6e0; --c6: #78d0d6; --c7: #d8d8d2;
+    --c8: #6b7075; --c9: #ffaba4; --c10: #a3e4bd; --c11: #f2d98a; --c12: #b0cdfb; --c13: #e7c3ee; --c14: #a6e6ea; --c15: #ffffff;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); }
+body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 16px; }
+h1 { font-size: 16px; margin: 0 0 4px; overflow-wrap: anywhere; }
+.sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.warn { border-left: 3px solid var(--bad); padding: 6px 10px; background: var(--panel); margin: 0 0 12px; font-size: 13px; }
+.layout { display: flex; gap: 16px; align-items: flex-start; }
+.player { flex: 1 1 auto; min-width: 0; }
+.screenwrap { overflow: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); max-height: 75vh; }
+.screen { font: 13px/1.25 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; padding: 6px 8px; white-space: pre; }
+.row { min-height: 1.25em; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.track { position: relative; flex: 1 1 240px; min-width: 160px; }
+.track input[type=range] { display: block; width: 100%; margin: 0; }
+.ticks { position: relative; height: 6px; }
+.tick { position: absolute; top: 0; width: 2px; height: 6px; background: var(--accent); opacity: .7; }
+.tick.note, .tick.input { background: var(--c3); }
+button, select { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 3px 10px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.time { font-variant-numeric: tabular-nums; color: var(--muted); }
+aside { flex: 0 0 300px; max-height: 80vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
+aside h2 { font-size: 13px; margin: 0; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; }
+ol { list-style: none; margin: 0; padding: 0; }
+li button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 6px 10px; }
+li button .lbl { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; display: block; }
+li button .meta { color: var(--muted); font-size: 12px; }
+li.current button { background: var(--panel); box-shadow: inset 3px 0 0 var(--accent); }
+.exit0 { color: var(--ok); } .exitN { color: var(--bad); }
+footer { color: var(--muted); font-size: 12px; margin-top: 12px; max-width: 900px; }
+@media (max-width: 900px) { .layout { flex-direction: column; } aside { flex: none; width: 100%; max-height: 40vh; } }
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<p class="sub" id="sub"></p>
+<p class="warn" id="warn"></p>
+<noscript><p class="warn">This replay needs JavaScript to play.</p></noscript>
+<div class="layout">
+  <section class="player" aria-label="Replay">
+    <div class="screenwrap"><div class="screen" id="screen" aria-live="off"></div></div>
+    <div class="controls">
+      <button id="play" type="button" aria-label="Play (Space)">Play</button>
+      <div class="track">
+        <input id="scrub" type="range" min="0" max="0" step="10" value="0" aria-label="Position">
+        <div class="ticks" id="ticks" aria-hidden="true"></div>
+      </div>
+      <span class="time" id="time">0:00 / 0:00</span>
+      <label>Speed <select id="speed" aria-label="Speed">
+        <option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option>
+        <option value="4">4x</option><option value="8">8x</option><option value="16">16x</option>
+      </select></label>
+    </div>
+  </section>
+  <aside aria-label="Markers"><h2>Commands, notes and input</h2><ol id="markers"></ol></aside>
+</div>
+<footer id="footer">Keys: Space play/pause, Left/Right 5 s, Home/End, N/P next/previous marker, +/- speed. Append #t=SECONDS to the address to open at a moment.</footer>
+<script type="application/json" id="replay-data">/*PAIRMUX-REPLAY-DATA*/</script>
+<script>
+(function () {
+  "use strict";
+  var D = JSON.parse(document.getElementById("replay-data").textContent);
+  var frames = D.frames || [], markers = D.markers || [];
+  var rowsDef = [], styles = [""];
+  var K = 64, checkpoints = [];
+
+  function blankIds(n) { var a = []; for (var i = 0; i < n; i++) a.push(-1); return a; }
+  function apply(st, f) {
+    if (f.z) {
+      st.cols = f.z[0]; st.rows = f.z[1];
+      var n = st.ids.slice(0, f.z[1]);
+      while (n.length < f.z[1]) n.push(-1);
+      st.ids = n;
+    }
+    var c = f.c || [];
+    for (var k = 0; k + 1 < c.length; k += 2) if (c[k] < st.ids.length) st.ids[c[k]] = c[k + 1];
+  }
+  var st0 = { ids: blankIds(D.rows), cols: D.cols, rows: D.rows };
+  var acc = { ids: st0.ids.slice(), cols: D.cols, rows: D.rows };
+  for (var i = 0; i < frames.length; i++) {
+    var f = frames[i], k;
+    if (f.s) for (k = 0; k < f.s.length; k++) styles.push(String(f.s[k]));
+    if (f.r) for (k = 0; k < f.r.length; k++) rowsDef.push(f.r[k]);
+    apply(acc, f);
+    if (i % K === 0) checkpoints.push({ i: i, ids: acc.ids.slice(), cols: acc.cols, rows: acc.rows });
+  }
+  var duration = Math.max(D.duration_ms || 0, frames.length ? frames[frames.length - 1].t : 0);
+
+  function stateAt(idx) {
+    if (idx < 0) return { ids: st0.ids.slice(), cols: st0.cols, rows: st0.rows };
+    var cp = checkpoints[Math.floor(idx / K)];
+    var st = { ids: cp.ids.slice(), cols: cp.cols, rows: cp.rows };
+    for (var j = cp.i + 1; j <= idx; j++) apply(st, frames[j]);
+    return st;
+  }
+  function frameAt(t) {
+    var lo = 0, hi = frames.length - 1, ans = -1;
+    while (lo <= hi) { var mid = (lo + hi) >> 1; if (frames[mid].t <= t) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+    return ans;
+  }
+
+  var screen = document.getElementById("screen");
+  var shown = [], rowEls = [];
+  function layout(n, cols) {
+    while (rowEls.length < n) { var d = document.createElement("div"); d.className = "row"; screen.appendChild(d); rowEls.push(d); shown.push(-2); }
+    while (rowEls.length > n) { screen.removeChild(rowEls.pop()); shown.pop(); }
+    screen.style.width = (cols + 2) + "ch";
+  }
+  function fillRow(el, id) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+    var def = id >= 0 ? rowsDef[id] : null;
+    if (!def) return;
+    for (var s = 0; s < def.length; s++) {
+      var part = def[s], span = document.createElement("span");
+      if (typeof part === "string") { span.textContent = part; }
+      else { span.textContent = String(part[0]); span.style.cssText = styles[part[1]] || ""; }
+      el.appendChild(span);
+    }
+  }
+  function render(st) {
+    layout(st.ids.length, st.cols);
+    for (var r = 0; r < st.ids.length; r++) if (shown[r] !== st.ids[r]) { fillRow(rowEls[r], st.ids[r]); shown[r] = st.ids[r]; }
+  }
+
+  function fmt(ms) {
+    var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    s = s % 60;
+    return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  var scrub = document.getElementById("scrub"), timeEl = document.getElementById("time");
+  var playBtn = document.getElementById("play"), speedSel = document.getElementById("speed");
+  scrub.max = String(duration);
+  var t = 0, cur = -2, curState = null, playing = false, last = null;
+
+  var list = document.getElementById("markers"), items = [];
+  markers.forEach(function (m, idx) {
+    var li = document.createElement("li"), b = document.createElement("button");
+    b.type = "button";
+    var lbl = document.createElement("span"); lbl.className = "lbl";
+    lbl.textContent = (m.k === "cmd" ? "$ " : m.k === "note" ? "note: " : "") + m.label;
+    var meta = document.createElement("span"); meta.className = "meta";
+    var txt = fmt(m.t);
+    if (m.k === "cmd") {
+      txt += "  #" + m.cmd;
+      if (m.exit !== undefined && m.exit !== null) {
+        var ex = document.createElement("span"); ex.className = m.exit === 0 ? "exit0" : "exitN"; ex.textContent = "  exit " + m.exit;
+        meta.textContent = txt; meta.appendChild(ex); txt = null;
+      }
+      if (m.dur_ms !== undefined && m.dur_ms !== null) meta.appendChild(document.createTextNode("  " + (m.dur_ms / 1000).toFixed(1) + " s per journal"));
+    }
+    if (txt !== null) meta.textContent = txt + (meta.textContent || "");
+    b.appendChild(lbl); b.appendChild(meta);
+    b.addEventListener("click", function () { seek(m.t); });
+    li.appendChild(b); list.appendChild(li); items.push(li);
+    if (duration > 0) {
+      var tk = document.createElement("div"); tk.className = "tick " + m.k;
+      tk.style.left = (100 * m.t / duration) + "%";
+      document.getElementById("ticks").appendChild(tk);
+    }
+  });
+  if (!markers.length) { var li0 = document.createElement("li"); li0.className = "meta"; li0.textContent = "No commands recorded in this range."; li0.style.padding = "6px 10px"; list.appendChild(li0); }
+
+  var curMarker = -1;
+  function markerAt(tt) { var a = -1; for (var j = 0; j < markers.length && markers[j].t <= tt; j++) a = j; return a; }
+
+  function seek(nt) {
+    t = Math.max(0, Math.min(duration, nt));
+    var idx = frameAt(t);
+    if (idx !== cur) {
+      if (curState && idx > cur && idx - cur < K) { for (var j = cur + 1; j <= idx; j++) apply(curState, frames[j]); }
+      else curState = stateAt(idx);
+      cur = idx;
+      render(curState);
+    }
+    scrub.value = String(Math.round(t));
+    timeEl.textContent = fmt(t) + " / " + fmt(duration);
+    var mk = markerAt(t);
+    if (mk !== curMarker) {
+      if (curMarker >= 0) items[curMarker].className = "";
+      if (mk >= 0) items[mk].className = "current";
+      curMarker = mk;
+    }
+  }
+  function tick(ts) {
+    if (!playing) return;
+    if (last !== null) t += (ts - last) * Number(speedSel.value);
+    last = ts;
+    if (t >= duration) { seek(duration); setPlaying(false); return; }
+    seek(t);
+    requestAnimationFrame(tick);
+  }
+  function setPlaying(p) {
+    playing = p; last = null;
+    playBtn.textContent = p ? "Pause" : "Play";
+    playBtn.setAttribute("aria-label", (p ? "Pause" : "Play") + " (Space)");
+    if (p) { if (t >= duration) seek(0); requestAnimationFrame(tick); }
+  }
+  playBtn.addEventListener("click", function () { setPlaying(!playing); });
+  scrub.addEventListener("input", function () { seek(Number(scrub.value)); });
+  document.addEventListener("keydown", function (e) {
+    var tag = e.target && e.target.tagName;
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    var inForm = tag === "SELECT" || tag === "INPUT";
+    switch (e.key) {
+      case " ": case "k":
+        if (tag === "BUTTON" && e.key === " ") return;
+        e.preventDefault(); setPlaying(!playing); break;
+      case "ArrowLeft": if (inForm) return; e.preventDefault(); seek(t - 5000); break;
+      case "ArrowRight": if (inForm) return; e.preventDefault(); seek(t + 5000); break;
+      case "Home": if (inForm) return; e.preventDefault(); seek(0); break;
+      case "End": if (inForm) return; e.preventDefault(); seek(duration); break;
+      case "n": var nx = markers.findIndex(function (m) { return m.t > t + 1; }); if (nx >= 0) seek(markers[nx].t); break;
+      case "p": var pv = -1; for (var j = 0; j < markers.length; j++) if (markers[j].t < t - 1) pv = j; seek(pv >= 0 ? markers[pv].t : 0); break;
+      case "+": case "=": if (speedSel.selectedIndex < speedSel.options.length - 1) speedSel.selectedIndex++; break;
+      case "-": if (speedSel.selectedIndex > 0) speedSel.selectedIndex--; break;
+    }
+  });
+
+  document.getElementById("title").textContent = D.title || "pairmux replay";
+  var sub = D.cols + "x" + D.rows + ", " + fmt(duration) + " of replay";
+  if (D.exported) sub += ", exported " + D.exported;
+  sub += ". Timing: " + D.timing + (D.timing === "recorded" ? " (from raw.timing)." : " (estimated between journal events; not the real pace).");
+  if (D.idle_limit_ms > 0) sub += " Pauses capped at " + (D.idle_limit_ms / 1000) + " s.";
+  document.getElementById("sub").textContent = sub;
+  var masked = 0, parts = [];
+  for (var key in D.masked) if (Object.prototype.hasOwnProperty.call(D.masked, key)) { masked += D.masked[key]; parts.push(key + " " + D.masked[key]); }
+  document.getElementById("warn").textContent = D.redacted
+    ? "Redaction is best-effort: " + masked + " match(es) masked" + (parts.length ? " (" + parts.join(", ") + ")" : "") + ". Review this replay before sharing it."
+    : "This replay was exported with --no-redact: nothing was masked.";
+  var h = /[#&]t=(\d+(?:\.\d+)?)/.exec(location.hash || "");
+  seek(h ? Number(h[1]) * 1000 : 0);
+})();
+</script>
+</body>
+</html>

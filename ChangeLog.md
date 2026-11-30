@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`pairmux export` turns a terminal's journal into a replay.** `--cast` writes asciicast v2 for
+  `asciinema play` or asciinema-player; `--html` writes one self-contained page whose player has
+  play/pause, a scrubber, speed and a list of commands (exit code, duration), notes and sends. The
+  page loads nothing (`default-src 'none'`), and its screen keyframes are rendered by pairmux's own
+  terminal emulator. Dead, killed and archived (`--prev`) journals export too, a command or a range
+  of commands can be picked (`--cmd`, `--range`), and pauses are capped (`--idle-limit`, default
+  2s). Files are created 0600 and not overwritten without `--force`; `-o -` writes to stdout. It
+  is a human command with no MCP tool.
+  - Redaction is on by default and best effort. Rules run on the text a viewer reads, with escape
+    sequences taken out, so a secret split across writes or coloured in the middle is still found,
+    and each masked character is replaced by as many cells of `*` (or `#` for identity), so the
+    layout is kept. It masks the rest of a line after a password-style prompt, PEM private keys,
+    AWS, GitHub, GitLab, OpenAI/Anthropic, Slack, Google, Stripe and npm tokens, JWTs,
+    `Authorization`/`Bearer` credentials, URL credentials, `password=`-style values, and the home
+    directory, user name and host name (`--keep-identity` keeps them). `--redact RE` adds patterns;
+    `--no-redact` must be asked for. Command lines and notes go through the same rules. OSC, DCS and
+    similar strings (window titles, hyperlinks, clipboard writes) and device queries are always
+    dropped. Every export reports what each rule masked and reminds that the file must be reviewed
+    before it is shared. The guide lists what redaction does not catch.
+  - `raw.log` has no timestamps. On tmux, export reconstructs timing from the journal's events
+    (`timing: reconstructed`) and says so. The built-in backend now records `raw.timing` beside
+    `raw.log`: when each chunk was written (about one record per 10 ms) and pane resizes, so its
+    exports report `timing: recorded`. The sidecar is capped at 32 MiB (about 1.7 hours of a
+    program writing continuously, months of an ordinary shell); past it the rest is reconstructed.
+    Markers are placed at their own time on the replay's clock, between the output before and after
+    the point they were recorded at, and notes left after the last output are included. `send` now records `raw.log`'s size in its `sent` event, one
+    more anchor for reconstruction. The `pairmux.v1` envelope gains an `export` object.
+
 - **Promo images in English and Traditional Chinese.** `assets/promo/` holds a README banner and
   post images for X and Threads (`*.png` and `*.zh-TW.png`), rendered from `promo.html` by
   `render.sh` (headless Chrome). The copy is plainer: "real terminal" instead of PTY jargon.

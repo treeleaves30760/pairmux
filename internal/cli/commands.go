@@ -836,7 +836,8 @@ func (c *Ctx) cmdSend(args []string) int {
 	// agent's own terminal UI — never completes a command, so cmd_end can never
 	// arrive to mark the note answered, and every later wait would hand back the
 	// same stale note forever. See sentParts for why the content is not stored.
-	_ = j.AppendEvent(core.Event{Type: core.EvSent, Text: sentParts(seen["text"], keys, enter)})
+	// The offset (raw.log's size by now) gives export a timing anchor.
+	_ = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: sentParts(seen["text"], keys, enter)})
 
 	next := []string{fmt.Sprintf("pairmux peek %s", name)}
 	if running {
