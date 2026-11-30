@@ -95,7 +95,7 @@ func Main(args []string) int {
 // noTerminalCommand reports commands that work without a multiplexer.
 func noTerminalCommand(cmd string) bool {
 	switch cmd {
-	case "help", "--help", "-h", "version", "--version", "doctor", "skill", "update":
+	case "help", "--help", "-h", "version", "--version", "doctor", "skill", "setup", "update":
 		return true
 	}
 	return false
@@ -148,6 +148,8 @@ func (c *Ctx) dispatch(rest []string) int {
 		return c.cmdUpdate(args)
 	case "skill":
 		return c.cmdSkill(args)
+	case "setup":
+		return c.cmdSetup(args)
 	case "mcp":
 		return c.cmdMCP(args)
 	case "version", "--version":
@@ -318,8 +320,8 @@ human commands:
   note   <name> <text...>  leave a message for the agent     e.g. pairmux note build "fixed the token"
   doctor                   probe backend + shell integration e.g. pairmux doctor
   update                   reinstall this uv tool from PyPI  e.g. pairmux update
-  skill install [--target T | all] [--dry-run]  teach your agent pairmux   e.g. pairmux skill install -t all
-                           -t is an alias for --target
+  setup [--mcp] [--agent A] [--yes|--dry-run]  connect your coding agents   e.g. pairmux setup
+  skill install [-t T | all] [--dry-run]       skill only (-t = --target)   e.g. pairmux skill install -t all
   mcp serve                serve typed tools over MCP stdio  e.g. pairmux mcp serve
   version                  print version
 

@@ -130,6 +130,42 @@ relies on the prompt's wording (PowerShell's `Read-Host -AsSecureString -Prompt 
 prompts differently. Terminals created before an upgrade, and runs with `PAIRMUX_CONSOLE_PROBE=0`,
 use wording alone.
 
+### Rehearse a secret handoff safely
+
+This demo creates its terminal first and uses a disposable input value. The simulated program turns
+terminal echo off before reading (POSIX shell):
+
+```bash
+# Terminal A: create a terminal and start the prompt.
+pairmux --json new --name handoff
+pairmux --json run handoff "sh -c 'printf \"Password: \"; stty -echo; IFS= read -r secret; stty echo; printf \"\\ninput received\\n\"'"
+
+# Once run reports awaiting-input, hand off and block.
+pairmux --json wait handoff --human --notify --timeout 5m
+```
+
+`sh` and `stty` do not exist in a Windows PowerShell terminal. There, start the prompt with
+`Read-Host`, which masks what is typed (it reads key by key, so pairmux recognizes the prompt by its
+`Password:` wording); the single quotes keep the calling shell from expanding `$p`:
+
+```powershell
+pairmux --json run handoff '$p = Read-Host -AsSecureString -Prompt Password; echo done'
+```
+
+From a second interactive terminal (on the tmux backend, outside an existing tmux client), run
+`pairmux attach handoff`, type a disposable value such as `demo-only`, press Enter, and detach with
+`Ctrl-b d`. The built-in backend then prints
+`[detached from handoff] tell the agent what you did: pairmux note handoff "..."`. Leave the note:
+
+```bash
+pairmux --json note handoff "demo input completed"
+```
+
+The wait in Terminal A returns `human-done` with that text. Without the note it would still have
+returned once the prompt was answered (see [When the human leaves no note](#when-the-human-leaves-no-note)).
+Clean up with `pairmux --json kill handoff`. Never type a real secret into a demo, and never ask an
+agent to guess one.
+
 ## Notes flow both ways
 
 A note is a general side channel, not just for handoffs. A human (or another agent) can leave context at any time:

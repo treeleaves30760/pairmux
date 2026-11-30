@@ -30,6 +30,10 @@ const (
 	// CodeScope: the caller runs inside a pairmux terminal and addressed an
 	// endpoint above or beside its own layer (see PAIRMUX_SCOPE).
 	CodeScope = "E_SCOPE"
+	// CodeSetup: pairmux setup could not complete a step it planned (an agent
+	// CLI failed, a config file could not be written). The output lists what
+	// was done.
+	CodeSetup = "E_SETUP"
 )
 
 // TruncInfo describes an output that Render truncated and how to fetch the rest.

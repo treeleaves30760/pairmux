@@ -96,7 +96,7 @@ Terminal statuses are returned directly by `peek`, appear in each `ls` row, and 
 | `dead` | The pane is gone; the journal is retained. |
 | `unknown` | The pane is live but pairmux cannot yet derive a confident state, for example during fresh sentinel activity or when the journal cannot be read. Usually transient; observe again before writing. |
 
-Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; `new --cmd` immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, or `awaiting-input`; `peek` returns the derived terminal status; `send`, `note`, and `kill` return `sent`, `noted`, and `killed`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, `human-done`, `dead`, or `timeout`.
+Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; `new --cmd` immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, or `awaiting-input`; `peek` returns the derived terminal status; `send`, `note`, and `kill` return `sent`, `noted`, and `killed`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; v1.8.0+ `setup` returns `dry-run`, `planned`, `applied`, `partial`, `unchanged` or `cancelled`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, `human-done`, `dead`, or `timeout`.
 
 ### Errors
 
@@ -119,6 +119,7 @@ pairmux --json peek nonexistent
 | `E_BAD_ARGS` | A usage or flag error (invalid name/socket/key, bad regex, wrong terminal kind, invalid `PAIRMUX_BACKEND`). |
 | `E_TMUX` | The terminal backend — tmux or the built-in server — failed. The name is historical; built-in failures carry built-in-specific hints (for example, set `PAIRMUX_TMPDIR`). |
 | `E_UPDATE` | v0.6.0+: persistent uv ownership, supported version, uv execution, or or post-update verification failed. Follow the recovery hint. |
+| `E_SETUP` | v1.8.0+: `setup` could not complete a step it planned (an agent CLI failed, a config file could not be written). `output` lists every step's result; completed steps are not repeated on the next run. |
 | `E_SCOPE` | The caller runs inside a pairmux terminal and addressed a layer above or beside its own scope. Drive your own layer and below; tell your owner with `report`. |
 | `E_INTERNAL` | An unexpected internal error. |
 
@@ -775,7 +776,117 @@ Targets: `claude-code`, `codex`, `gemini`, `antigravity` (alias `agy`), `cursor`
 `codebuddy`, `iflow`, `lingma`, `openhands`, `mistral-vibe`, `devin`, `rovodev`, `tabnine`,
 `forgecode`, `zencoder`, `command-code`, `grok`, `hermes`, `cortex`, the `~/.agents/skills` readers
 `kimi`, `warp`, `zed` and `pi`, and the cross-agent `agents` directory.
-See [Agent Skills](./skills.md) for paths and evals.
+See [Agent Skills](./skills.md) for paths and evals. `skill install -t cursor` writes the
+project-relative `.cursor/skills/pairmux/`; [`setup`](#setup-v180) uses Cursor's user-level skills instead.
+
+### setup (v1.8.0+)
+
+Connect pairmux to the coding agents on this machine in one step: install the skill for each
+detected agent and, with `--mcp`, register `pairmux mcp serve` with the agents pairmux knows how to
+configure. Works without a multiplexer. **New in v1.8.0**: on v1.7.0 and older, `pairmux setup` is
+an unknown command; use [`skill install`](#skill-install) and the MCP configuration under
+[`mcp serve`](#mcp-serve) instead.
+
+```text
+pairmux setup [--agent A[,B]] [--mcp | --no-mcp] [--no-skill] [--yes] [--dry-run]
+```
+
+| flag | meaning |
+|---|---|
+| `--agent A[,B]` | Only these agents (repeatable; `-t`/`--target` are aliases). Names and aliases are the [`skill install`](#skill-install) targets. Default: every agent detected in your home directory, by the same directory checks `skill install -t all` uses (Cursor by `~/.cursor`). |
+| `--mcp` | Also register the MCP server. Off by default (see below). |
+| `--no-mcp` | Do not register the MCP server (the default; accepted so scripts can say so). |
+| `--no-skill` | Do not install the skill (needs `--mcp`). |
+| `--yes`, `-y` | Apply without asking. |
+| `--dry-run` | Print the plan and write nothing. |
+
+**When it writes.** setup always prints its plan first. At a person's interactive terminal it then
+asks `Apply these N changes? [Y/n]`. Anywhere else (stdin or stdout not a terminal, `--json`,
+`TERM=dumb`, inside a pairmux terminal, or an agent's shell such as Claude Code's or Codex's) it
+never prompts and never writes without `--yes`: it returns status `planned` with
+`pairmux setup --yes …` in `next`. An agent that runs `pairmux setup` therefore gets the plan back
+immediately.
+
+**Scope.** Everything is user-global: the skill goes to the agent's user skills directory (as
+`skill install` writes it), and MCP registrations go to the agent's user configuration.
+
+**Cursor's skill.** Cursor's documentation describes user-level skills in `~/.cursor/skills/` and
+says Cursor also loads `~/.claude/skills/`. When this run installs, or finds up to date, the skill in
+`~/.claude/skills/pairmux/`, setup reports Cursor's skill as `covered` and writes no second copy
+(a skill in both places appears twice in Cursor; setup says so when it finds an old
+`~/.cursor/skills/pairmux/`). Otherwise it installs to `~/.cursor/skills/pairmux/`. It does not rely
+on `~/.agents/skills/` for Cursor. This follows Cursor's documentation and has not been checked
+against a running Cursor. `pairmux skill install -t cursor` is unchanged and still project-relative.
+
+**Why MCP is opt-in.** The skill and the MCP server expose the same operations; an agent with a shell
+tool needs only the skill. An MCP client loads every tool schema into every session: pairmux's 12
+tool definitions are about 10 KB of JSON, while a skill costs its front matter (about 1 KB) until it
+is used. Add `--mcp` when your client prefers typed tools or has no shell tool.
+
+**MCP registration.** Only when `--mcp` is given:
+
+| agent | how | file |
+|---|---|---|
+| Claude Code | `claude mcp add --scope user pairmux -- <pairmux> mcp serve`, when `claude` is on PATH. Otherwise the command and JSON are printed; setup never edits `~/.claude.json`, which holds Claude Code's session state and is rewritten by running sessions. | `~/.claude.json` (`$CLAUDE_CONFIG_DIR/.claude.json` when set) |
+| Codex | `codex mcp add pairmux -- <pairmux> mcp serve`, when `codex` is on PATH. Otherwise setup appends a `[mcp_servers.pairmux]` table, unless the file defines `mcp_servers` another way or has multi-line strings. | `~/.codex/config.toml` (`$CODEX_HOME/config.toml` when set) |
+| Cursor | Inserts `mcpServers.pairmux` into the JSON file, or creates the file. | `~/.cursor/mcp.json` |
+| OpenCode | `opencode mcp add --global pairmux -- <pairmux> mcp serve`, when `opencode` is on PATH. Otherwise the command and JSON are printed, because the file's shape depends on the OpenCode version. | `~/.config/opencode/opencode.json` |
+
+`<pairmux>` is an absolute path, because GUI clients do not inherit your shell's PATH, and Claude
+Code's and Codex's configuration is shared with their desktop and IDE surfaces. It is the `pairmux`
+found on PATH, exactly as found: a stable entry such as `~/.local/bin/pairmux` or
+`/opt/homebrew/bin/pairmux`, never the version-specific file a link points to. Only when pairmux is
+not on PATH is the running executable used; if its path contains a package manager's directory
+(`Cellar`, `Caskroom`, `uv/tools`, `pipx/venvs`, `site-packages`) or a version-number directory
+(such as `1.7.0`), the plan warns that the entry will break when pairmux is upgraded or moved, and
+that putting pairmux on PATH and rerunning fixes it. An executable that will not exist later (a
+`uvx` run, a `go run` build, anything in the temp directory) is never registered; setup skips MCP
+and asks you to install pairmux persistently (`uv tool install pairmux`). The plan says the server
+"can be registered"; only the results say "registered".
+
+**Safety rules for config files.**
+
+- An existing `pairmux` entry is never changed, whatever it runs. One that runs a `pairmux` (any
+  path) with `mcp serve` is reported `already registered`; anything else is reported and left
+  unchanged. One whose command is an absolute path that no longer exists (for example after an
+  upgrade removed a versioned directory) is reported `stale`, with the agent's remove-and-add
+  commands, or the replacement JSON for Cursor, under `manual steps`.
+- Codex's `config.toml` is appended to only when that is certain to stay valid: setup refuses when
+  `mcp_servers` is a root key or inline table, an array of tables, when a plain `[mcp_servers]`
+  table already defines `pairmux` as a key, or when the file has multi-line strings.
+- A JSON edit inserts the new member at a byte offset found by parsing the file; every other byte
+  (key order, unknown fields, formatting) stays as it was. A file with comments or trailing commas
+  (JSONC), a parse error, a non-object root or `mcpServers`, or a repeated key is not edited: setup
+  prints the snippet and the file path instead, and the step is `manual`.
+- Before an existing file is edited, it is copied to `<file>.pairmux-backup-<UTC timestamp>`. The
+  new content is written to a temporary file in the same directory and renamed over the old one,
+  keeping its permissions. A symlinked config (for example from a dotfiles manager) is followed and
+  the link is kept.
+- Agent CLIs run with no stdin and a 60-second deadline.
+
+Running setup again changes nothing that is already in place and says so (`unchanged`). A skill
+whose files differ from this executable's bundle is reported as `update` and refreshed.
+
+```bash
+pairmux --json setup --mcp
+```
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"planned","output":"pairmux setup (user-global; skill bundle from pairmux X.Y.Z)\nMCP server command: /home/alice/.local/bin/pairmux mcp serve (can be registered for claude-code, codex, cursor and opencode)\n38 other supported agents not detected (add one with --agent NAME)\n\nplan:\n  claude-code  skill install ~/.claude/skills/pairmux\n  claude-code  mcp   run     claude mcp add --scope user pairmux -- /home/alice/.local/bin/pairmux mcp serve  (writes ~/.claude.json)\n  codex        skill install ~/.agents/skills/pairmux\n  codex        mcp   run     codex mcp add pairmux -- /home/alice/.local/bin/pairmux mcp serve  (writes ~/.codex/config.toml)\n","next":["pairmux setup --yes --mcp   # apply this plan (nothing was written)"]}
+```
+
+| status | meaning |
+|---|---|
+| `dry-run` | `--dry-run`: the plan, nothing written. |
+| `planned` | No `--yes` and no person to ask: the plan, nothing written. |
+| `applied` | Every planned step was done. |
+| `partial` | The planned steps were done, and some steps need you (snippets under `manual steps`). |
+| `unchanged` | Nothing to do. |
+| `cancelled` | The person answered no. |
+
+A step that fails does not stop the others; the reply is then an `E_SETUP` error whose `output`
+lists every result. Exit codes: **0** for the statuses above, **1** for `E_SETUP` or an unknown
+agent, **2** for invalid flags.
 
 ### mcp serve
 

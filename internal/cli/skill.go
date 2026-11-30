@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
@@ -31,6 +32,10 @@ type skillTarget struct {
 	// agent is present. Empty means the parent of skillsDir.
 	detect          []string
 	projectRelative bool
+	// userSkillsDir, for a projectRelative target, is the agent's user-level
+	// skills directory (relative to $HOME). Only setup uses it; skill install
+	// keeps the project-relative destination.
+	userSkillsDir string
 }
 
 // skillTargets is the ordered registry of installable targets.
@@ -39,7 +44,7 @@ var skillTargets = []skillTarget{
 	{name: "codex", skillsDir: ".agents/skills", detect: []string{".codex", ".agents"}},
 	{name: "gemini", skillsDir: ".gemini/skills"},
 	{name: "antigravity", skillsDir: ".gemini/config/skills", detect: []string{".gemini/antigravity-cli", ".gemini/antigravity", ".gemini/config"}},
-	{name: "cursor", skillsDir: ".cursor/skills", projectRelative: true},
+	{name: "cursor", skillsDir: ".cursor/skills", projectRelative: true, userSkillsDir: ".cursor/skills"},
 	{name: "opencode", skillsDir: ".config/opencode/skills"},
 	{name: "copilot", skillsDir: ".copilot/skills"},
 	{name: "windsurf", skillsDir: ".codeium/windsurf/skills"},
@@ -231,21 +236,17 @@ func (c *Ctx) cmdSkillInstall(args []string) int {
 		}
 		installedDirs[cleanDir] = tgt
 		for _, f := range files {
-			dst := filepath.Join(dir, f.rel)
-			line := tgt + ": " + dst
+			line := tgt + ": " + filepath.Join(dir, f.rel)
 			if projRel {
 				line += "   (project-relative)"
 			}
 			lines = append(lines, line)
-			if dryRun {
-				continue
-			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return c.fail(output.CodeInternal, "create "+filepath.Dir(dst)+": "+err.Error(), "")
-			}
-			if err := writeSkillFile(dst, f.data); err != nil {
-				return c.fail(output.CodeInternal, "write "+dst+": "+err.Error(), "")
-			}
+		}
+		if dryRun {
+			continue
+		}
+		if err := installSkillBundle(dir, files); err != nil {
+			return c.fail(output.CodeInternal, err.Error(), "")
 		}
 	}
 
@@ -261,6 +262,36 @@ func (c *Ctx) cmdSkillInstall(args []string) int {
 			"pairmux skill install --target all",
 		},
 	})
+}
+
+// installSkillBundle writes every bundled file under dir (creating
+// directories as needed). It only ever writes the bundle's own filenames, so
+// a user's other files in the same directory are never touched. Shared by
+// skill install and setup.
+func installSkillBundle(dir string, files []skillFile) error {
+	for _, f := range files {
+		dst := filepath.Join(dir, f.rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return fmt.Errorf("create %s: %w", filepath.Dir(dst), err)
+		}
+		if err := writeSkillFile(dst, f.data); err != nil {
+			return fmt.Errorf("write %s: %w", dst, err)
+		}
+	}
+	return nil
+}
+
+// skillBundleStale counts the bundled files under dir that are missing or
+// differ from the embedded bundle; 0 means the installed skill is current.
+func skillBundleStale(dir string, files []skillFile) int {
+	n := 0
+	for _, f := range files {
+		got, err := os.ReadFile(filepath.Join(dir, f.rel))
+		if err != nil || !bytes.Equal(got, f.data) {
+			n++
+		}
+	}
+	return n
 }
 
 // skillAliasList renders the accepted aliases as "alias=target" pairs.
