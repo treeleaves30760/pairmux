@@ -24,7 +24,9 @@ type treeNode struct {
 	Notes   int
 	LastMod time.Time
 	Child   string // live endpoint this terminal drives, or ""
-	Last    bool   // last sibling in its layer (for tree drawing)
+	// Approval is the request waiting for a human on this terminal, or nil.
+	Approval *output.Approval
+	Last     bool // last sibling in its layer (for tree drawing)
 }
 
 // walkTree lists the terminals of this invocation's endpoint and, when
@@ -48,6 +50,7 @@ func (c *Ctx) walkLayer(m mux.Mux, prefix string, depth int, recurse bool, out *
 		n := treeNode{
 			Socket: m.SocketName(), Path: prefix + t.Name, Depth: depth, Term: t, Status: st,
 			Lock: lockHolderPID(t.Dir), Notes: len(readUnseenNotes(j)), Last: i == len(terms)-1,
+			Approval: pendingInfo(t.Dir),
 		}
 		if st == core.StatusRunning || st == core.StatusAwaitingInput {
 			if pending, ok, err := j.PendingCmd(); err == nil && ok {
@@ -73,6 +76,7 @@ func (n treeNode) row(withPath bool) output.TerminalRow {
 	r := output.TerminalRow{
 		Name: n.Term.Name, Status: string(n.Status), Mode: string(n.Term.Mode),
 		CurrentCmd: n.Pending, LockHolder: n.Lock, Notes: n.Notes, ChildSocket: n.Child,
+		Approval: n.Approval,
 	}
 	if !n.LastMod.IsZero() {
 		r.LastActivity = n.LastMod.UTC().Format(time.RFC3339)

@@ -294,9 +294,10 @@ func TestHelpText(t *testing.T) {
 	if !strings.Contains(s, "--json") {
 		t.Errorf("help should mention --json")
 	}
-	// 40, raised by one for each new command line since (notify: 41).
-	if lines := strings.Count(s, "\n"); lines > 41 {
-		t.Errorf("help has %d lines, want <= 41", lines)
+	// 40, raised by one for each new command line since (notify: 41;
+	// approve/deny and policy: 43).
+	if lines := strings.Count(s, "\n"); lines > 43 {
+		t.Errorf("help has %d lines, want <= 43", lines)
 	}
 }
 

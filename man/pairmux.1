@@ -223,6 +223,8 @@ kills a live terminal or deletes a dead one's journal,
 deletes every dead terminal's journal,
 .B m
 leaves a note,
+.B y
+decides a held\-back command (approve or deny),
 .B i
 sends a line,
 .B /
@@ -291,6 +293,55 @@ when
 .B PAIRMUX_NAME
 or an agent CLI's marker variable is set \(em a guardrail for cooperative
 agents, not a boundary, since the file is the user's.
+.TP
+.BR approve " \fINAME\fR [\fB\-\-id\fR \fIID\fR]"
+Type the command an approval policy held back on
+.I NAME
+into it, exactly as
+.B run
+would have (or deliver the held\-back
+.BR send ),
+and wake the agent waiting on the decision. Refused with
+.B E_HUMAN_ONLY
+inside a pairmux terminal, in an agent's tool shell, or without an interactive
+terminal on stdin. See
+.BR "APPROVAL POLICY" .
+.TP
+.BR deny " \fINAME\fR [\fIREASON\fR.\|.\|.] [\fB\-\-id\fR \fIID\fR]"
+Drop the held\-back command and leave the reason as a note for the agent.
+Run from an agent context, it is recorded and reported as
+.I withdrawn
+rather than as a human's
+.IR denied .
+.TP
+.BR policy " [show | check \fICMD\fR | init]"
+Show the approval policy file and its rules, report which rule a command
+matches without running it, or write the starter rules. These hold force
+pushes, recursive deletes of
+.IR / ,
+.IR ~ ,
+.BR $HOME ,
+.BR $TMPDIR ,
+.IR * ,
+.IR . ,
+.I ..
+or any absolute path (except a lone
+.B rm
+whose every target lies below
+.IR /tmp/ ,
+.IR /private/tmp/ ,
+.I /var/tmp/
+or
+.BR $TMPDIR/ ;
+.IR /tmp ,
+.I /tmp/*
+and
+.I /tmp/../etc
+stay held), kubectl and terraform changes, SQL drops, piped installers, disk
+writes,
+.B mkfs
+and
+.BR "chmod \-R 777" .
 .TP
 .B doctor
 Probe the environment. The first check,
@@ -408,6 +459,50 @@ the human's top layer.
 .B report
 is the single upward channel. The scope is a guardrail for cooperating agents,
 not a security boundary: all layers run as the same user.
+.SH APPROVAL POLICY
+An optional file of rules, one per line:
+.IR action " " regexp " [#" reason ].
+.I action
+is
+.B ask
+(hold the command for a human),
+.B deny
+(refuse it with
+.BR E_POLICY ),
+or
+.B allow
+(let it through; must match the whole text). The first matching rule decides;
+regexps are RE2.
+.B run
+matches its command and
+.B "send \-\-text"
+its text; an
+.B ask
+match types nothing, returns status
+.IR pending\-approval ,
+and the agent blocks with
+.BR "wait \-\-human" ,
+which wakes with
+.IR denied ,
+or follows an approved run to
+.IR done .
+While a request is pending, other
+.BR run " and " "send \-\-text"
+calls on that terminal fail with
+.BR E_BUSY .
+.B "new \-\-cmd"
+with a matching command is refused. A file that cannot be read or parsed
+makes every gated command fail with
+.B E_POLICY
+until it is fixed. Not matched: what a human types in an attached pane,
+commands inside scripts,
+.B "send \-\-key"
+input, and what a program terminal does once started. The policy is a
+guardrail for cooperating agents, not a sandbox: an agent running as the same
+user can run the command through its own shell, edit the file, or unset the
+environment that
+.B approve
+checks.
 .SH STATUSES
 .B peek
 and each
@@ -428,8 +523,11 @@ Action outcomes are distinct from terminal state. In particular,
 returns
 .IR done ,
 .IR running ,
+.IR awaiting-input ,
 or
-.IR awaiting-input ;
+.I pending\-approval
+(held by the approval policy; nothing typed; exit status 0, so scripts test
+the status field, not the exit status);
 the outer
 .BR log " and " ls
 status is
@@ -444,7 +542,12 @@ returns
 .IR human-done ,
 .IR dead ,
 or
-.IR timeout .
+.IR timeout ,
+and
+.I denied
+when it wakes on a human's denial of a held\-back command, or
+.I withdrawn
+when an agent dropped the request before a human decided.
 .PP
 .B update
 returns
@@ -770,6 +873,18 @@ is not given;
 .B "mcp serve"
 sets one per server process.
 .TP
+.B PAIRMUX_POLICY
+The approval policy file. Unset, it is
+.I policy
+in the pairmux config directory:
+.I $XDG_CONFIG_HOME/pairmux
+when that is an absolute path, else
+.I %AppData%\(rspairmux
+on Windows, else
+.IR ~/.config/pairmux .
+A missing file (or no home directory) means no policy; set, the file must
+exist.
+.TP
 .B PAIRMUX_NO_TUI
 When non\-empty, a bare
 .B ls
@@ -877,6 +992,14 @@ endpoints hash a separate identity.
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/index.jsonl
 Structured index of creation, command boundaries, aborted dispatches, and
 notes. Native tmux attachment is deliberately not an event.
+.TP
+.I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/approval.json
+The command waiting for a human's approve or deny, if any, with the rule that
+matched it.
+.TP
+.I ~/.config/pairmux/policy
+The approval policy; %AppData%\(rspairmux\(rspolicy on Windows (see
+.BR PAIRMUX_POLICY ).
 .TP
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/meta.json
 Terminal name, pane id, shell, completion mode, socket label, and creation time.
