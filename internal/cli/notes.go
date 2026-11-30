@@ -99,12 +99,17 @@ func notifyVerb(action string) string {
 // terminal UI — is driven entirely by send, so its last EvCmdEnd is from
 // whatever launched the program, if there ever was one. Without send as a
 // boundary a note stays unseen for the life of the terminal, and every wait
-// after the first returns it again instantly. Pure: unit-tested directly.
+// after the first returns it again instantly.
+//
+// EvApproval counts for the same reason: a command held for approval returns
+// the unseen notes in its reply, and the wait --human it then teaches must
+// block for the decision rather than hand those notes back. Pure: unit-tested
+// directly.
 func lastActedOn(evs []core.Event) time.Time {
 	var last time.Time
 	for _, ev := range evs {
 		switch ev.Type {
-		case core.EvCmdEnd, core.EvSent:
+		case core.EvCmdEnd, core.EvSent, core.EvApproval:
 			if ev.TS.After(last) {
 				last = ev.TS
 			}

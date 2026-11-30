@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/treeleaves30760/pairmux/internal/approval"
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/notify"
 	"github.com/treeleaves30760/pairmux/internal/output"
@@ -42,6 +43,7 @@ type summons struct {
 // concurrently with the desktop helper, and nothing here blocks on the network.
 func (c *Ctx) summonHuman(targets []*waitTarget) *summons {
 	paths := make([]string, len(targets))
+	var approvals []string
 	summoned := make([]push.Summoned, len(targets))
 	for i, t := range targets {
 		var attach string
@@ -49,6 +51,12 @@ func (c *Ctx) summonHuman(targets []*waitTarget) *summons {
 		// The project is the directory the terminal was created in, as recorded
 		// then; a terminal from before that was recorded names none.
 		summoned[i] = push.Summoned{Path: paths[i], Cwd: t.term.Meta.Cwd, Attach: attach}
+		// A command held by the approval policy is the usual reason for this
+		// summons: say so and give the decision command (never the command).
+		if approval.Pending(t.term.Dir) {
+			summoned[i].Approve = strings.Replace(attach, " attach ", " approve ", 1)
+			approvals = append(approvals, paths[i])
+		}
 	}
 	s := &summons{}
 
@@ -78,7 +86,11 @@ func (c *Ctx) summonHuman(targets []*waitTarget) *summons {
 	}
 
 	s.desktop = output.Delivery{Target: "desktop", Status: "sent"}
-	if err := desktopNotify("pairmux", fmt.Sprintf("terminal %s needs your attention", strings.Join(paths, ", "))); err != nil {
+	text := fmt.Sprintf("terminal %s needs your attention", strings.Join(paths, ", "))
+	if len(approvals) == len(paths) {
+		text = fmt.Sprintf("terminal %s has a command waiting for your approval", strings.Join(paths, ", "))
+	}
+	if err := desktopNotify("pairmux", text); err != nil {
 		s.desktop = output.Delivery{Target: "desktop", Status: "failed", Detail: err.Error()}
 	}
 	return s

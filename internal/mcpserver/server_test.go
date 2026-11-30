@@ -1081,3 +1081,16 @@ func TestFlagLikeTerminalArgumentsAreRejected(t *testing.T) {
 		t.Errorf("flag-like terminal arguments reached a child argv: %#v", calls)
 	}
 }
+
+// Deciding on a held-back command is for a human: approve, deny and the
+// policy file must never be reachable as MCP tools, whatever else is added.
+func TestApprovalDecisionsAreNotTools(t *testing.T) {
+	for _, tl := range tools() {
+		name := tl.definition.Name
+		for _, banned := range []string{"approve", "deny", "policy"} {
+			if strings.Contains(name, banned) {
+				t.Errorf("MCP tool %q exposes %s", name, banned)
+			}
+		}
+	}
+}

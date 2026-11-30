@@ -295,3 +295,10 @@ While a human is typing in a pane, the agent should not fight them for it. Once 
 handoff, it should `wait --human` rather than `run` or repeatedly `send`; `send` warns when a human
 is attached. Attaching alone is a live terminal operation and creates no event, so the note — not
 detach — is the machine-visible hand-back signal.
+
+## Commands that never prompt
+
+A handoff needs the program to ask for something. A force push or a `terraform destroy` asks for
+nothing. To have pairmux hold such commands for you before they are typed, set up an
+[approval policy](./approval-policy.md). The agent then blocks on the same `wait --human`, and you
+answer with `pairmux approve` or `pairmux deny`.

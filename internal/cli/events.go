@@ -76,7 +76,7 @@ func (c *Ctx) cmdEvents(args []string) int {
 	// states (removals always pass): "tell me when a worker needs me or dies".
 	only, statusS, ok := parseStatusFilter(statusS)
 	if !ok {
-		return c.usage(eventsUsage, "--status takes running, idle, awaiting-input and/or dead, comma-separated")
+		return c.usage(eventsUsage, "--status takes running, idle, awaiting-input, dead and/or pending-approval, comma-separated")
 	}
 	var timeout time.Duration
 	if timeoutS != "" {
@@ -180,7 +180,7 @@ func (c *Ctx) cmdEvents(args []string) int {
 		}
 		cur, curOrder := rowsByPath(nodes)
 		for _, ev := range diffFleet(prev, cur, curOrder) {
-			if len(only) > 0 && ev.Terminal != nil && (!only[ev.Terminal.Status] || ev.Type == "changed" && ev.From == "") {
+			if !keepFleetEvent(only, ev) {
 				continue
 			}
 			if !send(ev) {
@@ -206,7 +206,7 @@ func parseStatusFilter(s string) (only map[string]bool, canon string, ok bool) {
 			continue
 		}
 		switch core.Status(st) {
-		case core.StatusRunning, core.StatusIdle, core.StatusAwaitingInput, core.StatusDead:
+		case core.StatusRunning, core.StatusIdle, core.StatusAwaitingInput, core.StatusDead, statusPendingApproval:
 			only[st] = true
 			statuses = append(statuses, st)
 		default:
@@ -214,6 +214,36 @@ func parseStatusFilter(s string) (only map[string]bool, canon string, ok bool) {
 		}
 	}
 	return only, strings.Join(statuses, ","), true
+}
+
+// statusPendingApproval is the --status keyword for terminals with an approval
+// request waiting. It is not a terminal status — the terminal itself is idle,
+// since nothing was typed — but it is the change a human watching a fleet
+// most needs to hear about.
+const statusPendingApproval core.Status = "pending-approval"
+
+// keepFleetEvent applies --status: a change is kept when it leaves the
+// terminal in one of the given statuses (a status change, or an addition), or,
+// for pending-approval, when it brings a new approval request. Removals always
+// pass. Pure: unit-tested directly.
+func keepFleetEvent(only map[string]bool, ev output.Event) bool {
+	if len(only) == 0 || ev.Terminal == nil {
+		return true
+	}
+	if only[string(statusPendingApproval)] && ev.Terminal.Approval != nil &&
+		(ev.Type == "added" || containsString(ev.Changes, "approval")) {
+		return true
+	}
+	return only[ev.Terminal.Status] && !(ev.Type == "changed" && ev.From == "")
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 func rowsByPath(nodes []treeNode) (map[string]output.TerminalRow, []string) {
@@ -282,7 +312,19 @@ func rowChanges(a, b output.TerminalRow) []string {
 	if a.Mode != b.Mode {
 		out = append(out, "mode")
 	}
+	if approvalID(a.Approval) != approvalID(b.Approval) {
+		out = append(out, "approval")
+	}
 	return out
+}
+
+// approvalID identifies a row's pending request for change detection; an
+// unreadable one (no id) still differs from none.
+func approvalID(a *output.Approval) string {
+	if a == nil {
+		return ""
+	}
+	return "#" + a.ID
 }
 
 // endParentExited is the end reason (and, for --wait, the stop cause) when
@@ -315,6 +357,8 @@ func (c *Ctx) emitFleetChanges(evs []output.Event, tree bool, statusS string, ti
 			continue
 		}
 		switch {
+		case ev.Terminal.Approval != nil && (ev.Type == "added" || containsString(ev.Changes, "approval")):
+			next = append(next, "pairmux approve "+ev.Path+"   # or pairmux deny "+ev.Path+" <reason> — a human decides: "+ev.Terminal.Approval.Command)
 		case ev.Terminal.Status == string(core.StatusAwaitingInput):
 			next = append(next, "pairmux peek "+ev.Path+"   # it needs input: read the prompt before answering")
 		case ev.From == string(core.StatusRunning) && ev.Terminal.Status == string(core.StatusIdle):

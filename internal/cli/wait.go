@@ -65,6 +65,10 @@ type waitTarget struct {
 
 	lastStateCheck time.Time
 	peekHint       string
+
+	// approved is the decision note of an approved run the wait is now
+	// following to completion (see onNote); "" until one arrives.
+	approved string
 }
 
 // cmdWait blocks until one of its terminals satisfies a condition: the running
@@ -190,8 +194,10 @@ func (c *Ctx) cmdWait(args []string) int {
 	if waitNote {
 		for _, t := range targets {
 			if evs, err := t.j.Events(); err == nil {
-				if note, ok := latestUnseenNote(evs); ok {
-					return finish(t, noteEnvelope(t, note, human))
+				if note, ok := latestUnseenNoteEvent(evs); ok {
+					if env, done := t.onNote(evs, note, human); done {
+						return finish(t, env)
+					}
 				}
 			}
 		}
@@ -389,8 +395,11 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 	}
 	if spec.waitNote {
 		if evs, err := t.j.Events(); err == nil {
-			if note, ok := newNote(evs, t.baseEvents); ok {
-				return noteEnvelope(t, note, spec.human), true, 0, false
+			if note, ok := newNoteEvent(evs, t.baseEvents); ok {
+				t.baseEvents = len(evs) // consumed, whether it ends the wait or not
+				if env, done := t.onNote(evs, note, spec.human); done {
+					return env, true, 0, false
+				}
 			}
 		}
 	}
@@ -400,8 +409,14 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 			return output.Envelope{}, false, c.fail(output.CodeInternal, err.Error(), ""), true
 		}
 		if hit {
-			return completionEnvelope(t.j, res, t.completionFrom, t.completionEcho, t.completionFull,
-				t.completionStart, t.peekHint, !spec.human), true, 0, false
+			// An approved command is the agent's own, not a human's typing:
+			// its output is what run would have returned, so it is shown.
+			env := completionEnvelope(t.j, res, t.completionFrom, t.completionEcho, t.completionFull,
+				t.completionStart, t.peekHint, !spec.human || t.approved != "")
+			if t.approved != "" {
+				env.Notes = append(env.Notes, t.approved)
+			}
+			return env, true, 0, false
 		}
 	}
 	// A handoff need not have its prompt on screen when the wait is armed: an
@@ -496,12 +511,68 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 // because that is what it has meant since handoffs existed; --note on its own
 // reports what actually happened, which need not have been a human at all — a
 // sub-agent's own stop hook leaves notes through the same command.
-func noteEnvelope(t *waitTarget, note string, human bool) output.Envelope {
+//
+// A note that is a human's answer to an approval request reports the decision
+// itself — approved or denied — with what to do about it.
+func noteEnvelope(t *waitTarget, note core.Event, human bool) output.Envelope {
+	switch note.Decision {
+	case "approved":
+		// A followed run ends as "done" instead (onNote); this is an approved
+		// send, or a run whose start could not be found.
+		next := []string{t.peekHint}
+		if note.CmdID > 0 {
+			next = append([]string{fmt.Sprintf("pairmux log %s --cmd %d", t.name, note.CmdID)}, next...)
+		}
+		return output.Envelope{Status: "approved", Output: note.Text, Next: next}
+	case "denied":
+		return output.Envelope{Status: "denied", Output: note.Text, Next: []string{
+			"do NOT retry it or run it another way; change your approach, or ask the human what to do instead",
+			t.peekHint,
+		}}
+	case "withdrawn":
+		// An agent's deny: the human never decided. Say so, or the agent would
+		// treat a peer's withdrawal as a human's refusal.
+		return output.Envelope{Status: "withdrawn", Output: note.Text, Next: []string{
+			"an agent withdrew the request before a human decided; nothing ran, and it was not refused by the human",
+			"do NOT run it another way; if it is still needed, run it again to ask the human",
+			t.peekHint,
+		}}
+	}
 	status := "note"
 	if human {
 		status = "human-done"
 	}
-	return output.Envelope{Status: status, Output: note, Next: []string{t.peekHint}}
+	return output.Envelope{Status: status, Output: note.Text, Next: []string{t.peekHint}}
+}
+
+// onNote decides what a note that satisfied the note condition does. Most end
+// the wait (noteEnvelope). An approval of a held-back run does not: the
+// command is now running in the terminal, and what the agent was blocked for
+// is its result — so the wait follows it to completion and returns run's
+// "done" shape, the decision note attached. Telling the agent to start a
+// fresh wait --done instead would race the command: one that finishes in the
+// seconds before that wait is armed is never seen by it.
+func (t *waitTarget) onNote(evs []core.Event, note core.Event, human bool) (output.Envelope, bool) {
+	if note.Decision != "approved" || note.CmdID <= 0 || t.term.Meta.Shell == "" {
+		return noteEnvelope(t, note, human), true
+	}
+	var start *core.Event
+	for i := range evs {
+		if evs[i].Type == core.EvCmdStart && evs[i].CmdID == note.CmdID {
+			start = &evs[i]
+		}
+	}
+	if start == nil {
+		return noteEnvelope(t, note, human), true
+	}
+	t.approved = note.Text
+	t.completionFrom, t.completionEcho, t.completionStart = start.Offset, start.Text, start.TS
+	if t.term.Mode == core.ModeSentinel {
+		t.completionEcho = shellhooks.SentinelPrefix(t.term.Meta.Shell) + start.Text + shellhooks.SentinelSuffix(t.term.Meta.Shell)
+	}
+	t.completionFull = fmt.Sprintf("pairmux log %s --cmd %d", t.name, note.CmdID)
+	t.completion = detect.NewCompletionWatcher(start.Offset, t.term.Mode, shellhooks.SentinelHasBoundary(t.term.Meta.Shell))
+	return output.Envelope{}, false
 }
 
 // retryFlags rebuilds the condition flags of the wait being retried, in the
@@ -649,27 +720,44 @@ func matchShapedPattern(raw []byte, re *regexp.Regexp) (string, bool) {
 // sub-agent, wait for its reply" never blocked at all. Pure: unit-tested
 // directly.
 func latestUnseenNote(evs []core.Event) (string, bool) {
+	ev, ok := latestUnseenNoteEvent(evs)
+	return ev.Text, ok
+}
+
+// latestUnseenNoteEvent is latestUnseenNote returning the whole event, so an
+// approval decision (Decision set) can be told apart from an ordinary note.
+// EvApproval — a command held for approval — counts as the agent acting, like
+// in lastActedOn. Pure: unit-tested directly.
+func latestUnseenNoteEvent(evs []core.Event) (core.Event, bool) {
 	var acted time.Time
 	for _, ev := range evs {
 		switch ev.Type {
-		case core.EvCmdEnd, core.EvSent:
+		case core.EvCmdEnd, core.EvSent, core.EvApproval:
 			if ev.TS.After(acted) {
 				acted = ev.TS
 			}
 		}
 	}
-	text, found := "", false
+	var note core.Event
+	found := false
 	for _, ev := range evs {
 		if ev.Type == core.EvNote && (acted.IsZero() || ev.TS.After(acted)) {
-			text, found = ev.Text, true // keep scanning: the latest note wins
+			note, found = ev, true // keep scanning: the latest note wins
 		}
 	}
-	return text, found
+	return note, found
 }
 
 // newNote returns the text of the first EvNote recorded after the baseline
 // event count. Pure: unit-tested directly.
 func newNote(evs []core.Event, base int) (string, bool) {
+	ev, ok := newNoteEvent(evs, base)
+	return ev.Text, ok
+}
+
+// newNoteEvent is newNote returning the whole event. Pure: unit-tested
+// directly.
+func newNoteEvent(evs []core.Event, base int) (core.Event, bool) {
 	if base < 0 {
 		base = 0
 	}
@@ -678,10 +766,10 @@ func newNote(evs []core.Event, base int) (string, bool) {
 	}
 	for _, ev := range evs[base:] {
 		if ev.Type == core.EvNote {
-			return ev.Text, true
+			return ev, true
 		}
 	}
-	return "", false
+	return core.Event{}, false
 }
 
 // journalQuiet reports whether raw.log has been untouched for at least idle.

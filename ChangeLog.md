@@ -9,6 +9,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An opt-in approval policy holds chosen commands for a person to decide on.** A file of rules
+  (`policy` in the pairmux config directory — `~/.config/pairmux/`, `$XDG_CONFIG_HOME/pairmux/`,
+  `%AppData%\pairmux\` on Windows — or `$PAIRMUX_POLICY`) is matched against the command given to `run`
+  and the text given to `send --text`. An `ask` match types nothing: the reply has status
+  `pending-approval` and an additive `approval` object (command, rule, reason, file:line, requester),
+  and its `next` tells the agent to block with `wait <name> --human --notify` and not to retry or
+  reroute. A person then runs `pairmux approve <name>`, which types the command exactly as `run`
+  would have, or `pairmux deny <name> [reason]`, which leaves the reason as a note. The waiting
+  agent wakes with `denied`, or follows an approved run to completion and gets `done` with its exit
+  code and output. Like `running`, `pending-approval` exits 0 with `ok: true`, so a script tests
+  `status`, not the exit code. A `deny` rule refuses with the new error code `E_POLICY`, and an `allow` rule
+  must match the whole command. The first matching rule wins. `pairmux policy` shows the file,
+  `policy check "<cmd>"` tests a command without running it, and `policy init` writes starter rules
+  for force pushes, recursive deletes of roots, home, `$TMPDIR` or absolute paths (not relative targets such
+  as `node_modules`, and not a lone `rm` whose every target lies below `/tmp/`, `/private/tmp/`,
+  `/var/tmp/` or `$TMPDIR/`, while `/tmp`, `/tmp/*`, `/tmp/../etc` and chained commands stay held), `kubectl apply/delete`, `terraform apply/destroy`, `DROP`/`TRUNCATE`,
+  `curl … | sh`, `dd` to disk devices, `mkfs` and `chmod -R 777`. Without a policy file nothing
+  changes. A policy file that cannot be read or parsed makes every `run` and `send --text` fail with
+  `E_POLICY` until it is fixed.
+  - Pending requests show on `ls` rows (`approval`), in `watch` (`??`), in the TUI (⚑, and `y`
+    opens a dialog with the exact command and rule: `y` approves, `n` denies with a reason), and in
+    `events` (`approval` among `changes`; `--status pending-approval`). While a request is pending,
+    other `run` and `send --text` calls on that terminal fail with `E_BUSY`. `kill` drops the request.
+    `new --cmd` with a matching command is refused, because it cannot be held. There is no expiry;
+    `ls`, `watch` and the TUI show each request's age ("requested 12m ago"), and `approve` on a
+    request older than an hour says how old it was.
+  - An agent may `deny` its own request to withdraw it. A deny from an agent context is recorded
+    and reported as `withdrawn` (in its reply, the journal, and the waiting agent's `wait`), never
+    as a human's `denied`.
+  - `approve` refuses with the new error code `E_HUMAN_ONLY` inside any pairmux terminal, in an
+    agent's tool shell (`CLAUDECODE`, `CODEX_SANDBOX`, `GEMINI_CLI`, `OPENCODE`), and when stdin is
+    not an interactive terminal. `approve`, `deny` and `policy` are not MCP tools. The MCP tools
+    run the CLI, so the policy applies to them the same way.
+  - This is a guardrail for agents that cooperate, not a sandbox. An agent runs as the same user and
+    can run the command through its own shell, edit the policy, unset the variables `approve`
+    checks, or split or rephrase the command. The policy does not see what a person types in an
+    attached pane, commands inside scripts, `send --key` input, or what a program terminal runs once
+    started.
+
 - **`pairmux setup` connects the coding agents on this machine in one step.** It detects the agents
   in the home directory with the same checks as `skill install -t all`, prints a plan of what it
   will write where, and installs the skill for each through the same code as `skill install`.
