@@ -852,7 +852,8 @@ when set;
 .I %AppData%\(rspairmux\(rsnotify.conf
 on Windows). Holds credentials;
 .B "notify add"
-creates it with mode 0600.
+creates it with mode 0600 on Unix; on Windows it inherits its directory's
+access list.
 .TP
 .I <runtime-dir>/<socket>.sock
 The built\-in server's socket; see

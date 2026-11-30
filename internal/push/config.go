@@ -135,7 +135,7 @@ func ParseFile(r io.Reader) (targets []Target, problems []string) {
 // fileHeader starts a config file AppendTarget creates.
 const fileHeader = `# pairmux off-desk notifications for "pairmux wait --notify".
 # One target per line; lines starting with # are ignored. This file holds
-# credentials: keep it private (pairmux creates it owner-only).
+# credentials: keep it private (on macOS and Linux pairmux keeps it mode 0600).
 #
 #   https://ntfy.sh/<topic>                      kind detected from the host
 #   ntfy+https://ntfy.example.com/<topic>        explicit kind (self-hosted)
@@ -150,8 +150,10 @@ const fileHeader = `# pairmux off-desk notifications for "pairmux wait --notify"
 `
 
 // AppendTarget validates spec and appends it to the config file at path,
-// creating the file (owner-only) and its directory when missing. An existing
-// file is tightened to owner-only as well: it holds credentials.
+// creating the file and its directory when missing. On Unix the file is made
+// owner-only (0600), an existing one included: it holds credentials. On
+// Windows mode bits do not describe access, so nothing is changed there and
+// the file inherits its directory's access list (%AppData% is per-user).
 func AppendTarget(path, spec string) (Target, error) {
 	t, err := ParseTarget(spec)
 	if err != nil {

@@ -683,7 +683,10 @@ Configuration, highest precedence first: `PAIRMUX_NOTIFY` / `PAIRMUX_NOTIFY_CMD`
 replaces the file entirely; `PAIRMUX_NOTIFY=off` disables off-desk delivery), then the config file
 (`$XDG_CONFIG_HOME/pairmux/notify.conf`, else `%AppData%\pairmux\notify.conf` on Windows, else
 `~/.config/pairmux/notify.conf`): one target per line, `#` comments. `notify add` creates the file
-owner-only (`0600`) with a commented template, and tightens an existing file to `0600`. There is no
+with a commented template. On macOS and Linux it is mode `0600`, an existing file is tightened to
+`0600`, and `notify`/`doctor` flag a file other users can read. On Windows mode bits do not
+describe access: pairmux sets no access list, the file inherits that of its directory (`%AppData%`
+is private to the user by default), and no permission check is made. There is no
 flag that takes a target: a URL on a command line would land in `ps`, shell history and the agent's
 transcript. An invalid entry is skipped and reported by its position, never quoted.
 
@@ -720,7 +723,7 @@ Probe the environment. The first check, `backend`, names the selected backend, w
 server's socket path; it notes `tmux not installed (not required)` when relevant. The remaining
 checks cover state-namespace writability, per-shell completion tier (probed on an isolated throwaway
 endpoint of the selected backend), the notification backend, and the off-desk `notify` targets in
-effect (redacted; a skipped entry or a config file other users can read is an issue). A completed probe keeps `ok:true` and uses
+effect (redacted; a skipped entry, or on macOS and Linux a config file other users can read, is an issue). A completed probe keeps `ok:true` and uses
 `status:"ok"` when every required check passes or `status:"issues"` with a fix hint otherwise.
 Invalid arguments and invalid socket configuration still return a normal error envelope.
 

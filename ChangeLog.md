@@ -44,7 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   receives the notification in `PAIRMUX_NOTIFY_*` environment variables and on stdin and never in
   its command line. A URL's kind is detected from its host, or given as `<kind>+<url>`. Targets
   live in `~/.config/pairmux/notify.conf` (`$XDG_CONFIG_HOME/pairmux/`, `%AppData%\pairmux\` on
-  Windows), one per line, created owner-only, because `wait --notify` runs in the agent's process
+  Windows), one per line, created owner-only (mode `0600`; on Windows it inherits its directory's
+  access list), because `wait --notify` runs in the agent's process
   and an agent started from an IDE or an MCP host does not see the human's shell exports.
   `PAIRMUX_NOTIFY` and `PAIRMUX_NOTIFY_CMD` replace the file when set, and `PAIRMUX_NOTIFY=off`
   disables it. No flag takes a target. The new human command `pairmux notify` shows the targets in

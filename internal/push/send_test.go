@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -359,5 +360,45 @@ func TestHookShell(t *testing.T) {
 	win := hookShell("windows", "page-me")
 	if win[0] != "powershell.exe" || win[len(win)-2] != "-EncodedCommand" {
 		t.Fatalf("windows argv = %q", win)
+	}
+}
+
+// TestCommandHookWindows is the Windows counterpart of the POSIX hook tests:
+// the command line runs in PowerShell, the notification arrives in the
+// environment (never in the command line, so a hostile terminal name is inert
+// text), and only the exit status is reported.
+func TestCommandHookWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("PowerShell hook")
+	}
+	if _, err := exec.LookPath("powershell.exe"); err != nil {
+		t.Skip("powershell.exe not available")
+	}
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out.txt")
+	canary := filepath.Join(dir, "pwned")
+	t.Setenv("PMX_HOOK_OUT", out)
+	hostile := "$(New-Item -ItemType File -Path '" + canary + "');x"
+	msg := NewMessage("devbox", []Summoned{{Path: hostile, Cwd: `C:\src\shop-api`, Attach: "pairmux attach " + hostile}})
+	tg := mustTarget(t, "cmd Set-Content -LiteralPath $env:PMX_HOOK_OUT -Encoding ascii -Value "+
+		"($env:PAIRMUX_NOTIFY_TERMINALS + '|' + $env:PAIRMUX_NOTIFY_PROJECTS + '|' + $env:PAIRMUX_NOTIFY_HOST)")
+	res := Send(context.Background(), []Target{tg}, msg, 30*time.Second)
+	if !res[0].OK {
+		t.Fatalf("result = %+v", res[0])
+	}
+	if _, err := os.Stat(canary); err == nil {
+		t.Fatal("the terminal name was executed")
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := hostile + "|shop-api|devbox"; strings.TrimRight(string(got), "\r\n") != want {
+		t.Fatalf("hook saw %q, want %q", got, want)
+	}
+
+	res = Send(context.Background(), []Target{mustTarget(t, "cmd exit 3")}, sampleMessage(), 30*time.Second)
+	if res[0].OK || res[0].Err != "command exited with status 3" {
+		t.Fatalf("failing hook = %+v", res[0])
 	}
 }
