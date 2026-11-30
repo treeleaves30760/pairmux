@@ -670,7 +670,10 @@ func TestMCPHelperProcess(t *testing.T) {
 	}
 	if os.Getenv("GO_MCP_GRANDCHILD") == "1" {
 		signal.Ignore(syscall.SIGTERM)
-		select {}
+		// Publish the pid only once SIGTERM is ignored, so the test always
+		// exercises the survivor that needs the final group SIGKILL.
+		writeHelperPID(os.Getenv("GO_MCP_HELPER_PID_FILE"), os.Getpid())
+		blockForever()
 	}
 	if os.Getenv("GO_MCP_DETACHED_GRANDCHILD") == "1" {
 		if err := detachSession(); err != nil {
@@ -678,13 +681,8 @@ func TestMCPHelperProcess(t *testing.T) {
 			os.Exit(2)
 		}
 		signal.Ignore(syscall.SIGTERM, syscall.SIGHUP)
-		if err := os.WriteFile(os.Getenv("GO_MCP_HELPER_PID_FILE"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "write detached pid: %v\n", err)
-			os.Exit(2)
-		}
-		for {
-			time.Sleep(time.Hour)
-		}
+		writeHelperPID(os.Getenv("GO_MCP_HELPER_PID_FILE"), os.Getpid())
+		blockForever()
 	}
 	if os.Getenv("GO_MCP_HELPER_TREE") == "1" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestMCPHelperProcess$")
@@ -695,11 +693,7 @@ func TestMCPHelperProcess(t *testing.T) {
 			_, _ = fmt.Fprintf(os.Stderr, "start grandchild: %v\n", err)
 			os.Exit(2)
 		}
-		if err := os.WriteFile(os.Getenv("GO_MCP_HELPER_PID_FILE"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "write grandchild pid: %v\n", err)
-			os.Exit(2)
-		}
-		select {}
+		blockForever()
 	}
 	if os.Getenv("GO_MCP_HELPER_DETACHED_TREE") == "1" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestMCPHelperProcess$")
@@ -710,7 +704,7 @@ func TestMCPHelperProcess(t *testing.T) {
 			_, _ = fmt.Fprintf(os.Stderr, "start detached grandchild: %v\n", err)
 			os.Exit(2)
 		}
-		select {}
+		blockForever()
 	}
 	if stream := os.Getenv("GO_MCP_HELPER_BIG"); stream != "" {
 		if stream == "stdout" {
@@ -959,9 +953,41 @@ func waitClosed(t *testing.T, channel <-chan struct{}, description string) {
 	}
 }
 
+// blockForever parks a helper process until it is signalled. A bare select {}
+// is not enough: when every goroutine is blocked and no timer is pending, the
+// Go runtime aborts the process with "all goroutines are asleep - deadlock!",
+// which made the cancellation tests race against their own helpers exiting.
+// A pending timer keeps the deadlock detector quiet.
+func blockForever() {
+	for {
+		time.Sleep(time.Hour)
+	}
+}
+
+// writeHelperPID publishes pid atomically (write then rename), so a reader
+// polling for the file never observes it created but still empty.
+func writeHelperPID(path string, pid int) {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strconv.Itoa(pid)), 0o600); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "write helper pid: %v\n", err)
+		os.Exit(2)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "publish helper pid: %v\n", err)
+		os.Exit(2)
+	}
+}
+
+// helperDeadline bounds waits on helper-process conditions (a pid file
+// appearing, a cancelled Execute returning, a killed process vanishing). Each
+// wait ends as soon as its condition holds, so the bound only matters on
+// failure; it is generous because starting two Go test binaries under -race
+// on a loaded or throttled machine has been observed to take over 3s.
+const helperDeadline = 30 * time.Second
+
 func waitForPIDFile(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(helperDeadline)
 	for {
 		raw, err := os.ReadFile(path)
 		if err == nil {
