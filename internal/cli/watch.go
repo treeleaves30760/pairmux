@@ -84,6 +84,8 @@ type watchRow struct {
 	lock   int // holder pid; 0 = not held, -1 = held but pid unreadable
 	cmd    string
 	age    string
+	// approval is the command waiting for a human's approve/deny, or "".
+	approval string
 }
 
 // probeLockHolder reports the pid actually holding a terminal's write lock, 0
@@ -142,6 +144,12 @@ func (c *Ctx) renderWatchFrame() {
 		if pending, ok, err := j.PendingCmd(); err == nil && ok {
 			row.cmd = pending.Text
 		}
+		if a := pendingInfo(t.Dir); a != nil {
+			row.approval = a.Command
+			if ago := requestedAgo(a.RequestedAt); ago != "" {
+				row.approval += ", " + ago
+			}
+		}
 		if mt, ok := j.LastModified(); ok {
 			row.age = humanizeAge(time.Since(mt))
 		}
@@ -180,11 +188,17 @@ func writeWatchTable(b *strings.Builder, rows []watchRow) {
 		case core.StatusDead:
 			prefix = "xx "
 		}
+		if r.approval != "" {
+			prefix = "?? " // waiting for pairmux approve / deny
+		}
 		// The pending command is whatever its sender typed; show it, never run
 		// it as terminal control codes.
 		cmd := output.PrintableLine(r.cmd)
 		if cmd == "" {
 			cmd = "-"
+		}
+		if r.approval != "" {
+			cmd += "  [approve? " + output.PrintableLine(r.approval) + "]"
 		}
 		age := r.age
 		if age == "" {

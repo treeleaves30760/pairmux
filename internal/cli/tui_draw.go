@@ -457,8 +457,15 @@ func (a *tuiApp) draw() {
 		a.overlay(lines, w, "Keys · click anywhere to close", helpLines(), nil)
 	case modeConfirm:
 		a.hits = a.hits[:0]
-		body := wrap(a.confirm.msg, min(64, w-8))
-		a.overlay(lines, w, a.confirm.title, body, []bItem{a.btn("y", "yes"), a.btn("n", "no")})
+		body := a.confirm.body
+		if body == nil {
+			body = wrap(a.confirm.msg, min(64, w-8))
+		}
+		yes, no := "yes", "no"
+		if a.confirm.yesText != "" {
+			yes, no = a.confirm.yesText, a.confirm.noText
+		}
+		a.overlay(lines, w, a.confirm.title, body, []bItem{a.btn("y", yes), a.btn("n", no)})
 	case modeForm:
 		a.hits = a.hits[:0]
 		a.overlayForm(lines, w)
@@ -645,6 +652,9 @@ func (a *tuiApp) drawList(vis []visRow, y0, x0, w, h int) []string {
 			age = humanizeAge(time.Since(n.LastMod))
 		}
 		var badges []string
+		if n.Approval != nil {
+			badges = append(badges, gl("⚑", "?")+"approve?")
+		}
 		if n.Notes > 0 {
 			badges = append(badges, fmt.Sprintf("✉%d", n.Notes))
 		}
@@ -814,6 +824,13 @@ func (a *tuiApp) mouse(k tuiKey) {
 
 func (a *tuiApp) hintFor(n treeNode) tline {
 	g, _, _ := statusLook(n.Status)
+	if n.Approval != nil {
+		ago := ""
+		if s := requestedAgo(n.Approval.RequestedAt); s != "" {
+			ago = " (" + s + ")"
+		}
+		return tline{{" " + gl("⚑", "?") + " " + n.Path + " asks to run " + output.PrintableLine(n.Approval.Command) + ago + " — y to approve or deny", stAwait}}
+	}
 	switch n.Status {
 	case core.StatusAwaitingInput:
 		return tline{{" " + g + " " + n.Path + " is waiting for input — ⏎ attach to answer it, or i to send a line", stAwait}}
@@ -841,6 +858,7 @@ func helpLines() []string {
 		"d               kill a live terminal / delete a dead one",
 		"x               delete every dead terminal's journal",
 		"m               leave a note for the terminal's agent",
+		"y               decide a held-back command (⚑): approve or deny",
 		"i               send a line of input",
 		"space ← →       fold / unfold a terminal's sub-terminals",
 		"/               filter by path, command or status",

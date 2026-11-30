@@ -84,6 +84,16 @@ Explicit conditions can be combined; the first condition satisfied wins. A
 timeout is an outcome rather than an error: its next steps repeat the same wait,
 condition flags included, with double the deadline and never under 300 seconds
 for a handoff.
+.B \-\-notify
+summons the human: a desktop notification, plus every off\-desk target
+configured with
+.BR notify ,
+sent in the background while the wait blocks (each bounded to 5 seconds, never
+retried, skipped when the same terminal was pushed less than 60 seconds ago).
+The envelope that ends the wait lists each delivery in
+.I notified
+with the target redacted to its kind, scheme and host. A failed push never fails
+the wait.
 .TP
 .BR send " \fINAME\fR [\fB\-\-text\fR \fIS\fR] [\fB\-\-key\fR \fIK\fR] [\fB\-\-enter\fR]"
 Send raw input to an interactive program (REPL, TUI, or confirmation prompt).
@@ -180,6 +190,8 @@ kills a live terminal or deletes a dead one's journal,
 deletes every dead terminal's journal,
 .B m
 leaves a note,
+.B y
+decides a held\-back command (approve or deny),
 .B i
 sends a line,
 .B /
@@ -206,14 +218,108 @@ envelopes expose unseen messages in
 instead returns the message in
 .IR output .
 .TP
+.BR notify " [\fBstatus\fR | \fBadd\fR [\fITARGET\fR] | \fBtest\fR]"
+Configure where
+.B "wait \-\-notify"
+reaches the human away from the desk.
+.B status
+(the default) shows the targets in effect with credentials redacted;
+.B add
+appends a target to the config file, reading it from stdin when omitted so it
+stays out of shell history;
+.B test
+sends a test notification to the desktop and every target. A target is an
+.I http(s)
+URL whose kind is detected from its host (ntfy.sh, hooks.slack.com,
+discord.com webhooks, api.telegram.org with
+.IR ?chat_id= ,
+api.day.app, else a generic JSON webhook), a
+.IB kind + url
+with an explicit kind
+.RB ( ntfy ", " slack ", " discord ", " telegram ", " bark ", " webhook ),
+or
+.BI "cmd " "command line"
+run by
+.I /bin/sh \-c
+(PowerShell on Windows) with the notification in
+.BR PAIRMUX_NOTIFY_TITLE ,
+.BR PAIRMUX_NOTIFY_MESSAGE ,
+.BR PAIRMUX_NOTIFY_TERMINALS ,
+.BR PAIRMUX_NOTIFY_ATTACH ,
+.BR PAIRMUX_NOTIFY_PROJECTS ,
+.B PAIRMUX_NOTIFY_HOST
+and on stdin, never in its command line. A notification carries the terminal
+path as the human attaches to it, its project (the basename of the directory
+the terminal was created in, when recorded), the host name and the attach
+command; never terminal output, the prompt or a full path.
+.B add
+is for the human: it fails with
+.B E_HUMAN_ONLY
+when
+.BR PAIRMUX_SCOPE ,
+.B PAIRMUX_NAME
+or an agent CLI's marker variable is set \(em a guardrail for cooperative
+agents, not a boundary, since the file is the user's.
+.TP
+.BR approve " \fINAME\fR [\fB\-\-id\fR \fIID\fR]"
+Type the command an approval policy held back on
+.I NAME
+into it, exactly as
+.B run
+would have (or deliver the held\-back
+.BR send ),
+and wake the agent waiting on the decision. Refused with
+.B E_HUMAN_ONLY
+inside a pairmux terminal, in an agent's tool shell, or without an interactive
+terminal on stdin. See
+.BR "APPROVAL POLICY" .
+.TP
+.BR deny " \fINAME\fR [\fIREASON\fR.\|.\|.] [\fB\-\-id\fR \fIID\fR]"
+Drop the held\-back command and leave the reason as a note for the agent.
+Run from an agent context, it is recorded and reported as
+.I withdrawn
+rather than as a human's
+.IR denied .
+.TP
+.BR policy " [show | check \fICMD\fR | init]"
+Show the approval policy file and its rules, report which rule a command
+matches without running it, or write the starter rules. These hold force
+pushes, recursive deletes of
+.IR / ,
+.IR ~ ,
+.BR $HOME ,
+.BR $TMPDIR ,
+.IR * ,
+.IR . ,
+.I ..
+or any absolute path (except a lone
+.B rm
+whose every target lies below
+.IR /tmp/ ,
+.IR /private/tmp/ ,
+.I /var/tmp/
+or
+.BR $TMPDIR/ ;
+.IR /tmp ,
+.I /tmp/*
+and
+.I /tmp/../etc
+stay held), kubectl and terraform changes, SQL drops, piped installers, disk
+writes,
+.B mkfs
+and
+.BR "chmod \-R 777" .
+.TP
 .B doctor
 Probe the environment. The first check,
 .IR backend ,
 names the selected backend, why it was chosen, and the built\-in socket path
 or the tmux version, and notes when tmux is not installed (not required).
 Further checks cover state namespace writability, live shell\-integration
-tiers (probed on an isolated throwaway endpoint of the selected backend), and
-notification support.
+tiers (probed on an isolated throwaway endpoint of the selected backend),
+notification support, and the off\-desk
+.B notify
+targets in effect (redacted).
 .TP
 .BR skill " install [\fB\-\-target\fR \fITARGET\fR|all] [\fB\-\-dry\-run\fR]"
 Install the embedded Agent Skill for Claude Code, Codex, Gemini CLI, Cursor,
@@ -320,6 +426,50 @@ the human's top layer.
 .B report
 is the single upward channel. The scope is a guardrail for cooperating agents,
 not a security boundary: all layers run as the same user.
+.SH APPROVAL POLICY
+An optional file of rules, one per line:
+.IR action " " regexp " [#" reason ].
+.I action
+is
+.B ask
+(hold the command for a human),
+.B deny
+(refuse it with
+.BR E_POLICY ),
+or
+.B allow
+(let it through; must match the whole text). The first matching rule decides;
+regexps are RE2.
+.B run
+matches its command and
+.B "send \-\-text"
+its text; an
+.B ask
+match types nothing, returns status
+.IR pending\-approval ,
+and the agent blocks with
+.BR "wait \-\-human" ,
+which wakes with
+.IR denied ,
+or follows an approved run to
+.IR done .
+While a request is pending, other
+.BR run " and " "send \-\-text"
+calls on that terminal fail with
+.BR E_BUSY .
+.B "new \-\-cmd"
+with a matching command is refused. A file that cannot be read or parsed
+makes every gated command fail with
+.B E_POLICY
+until it is fixed. Not matched: what a human types in an attached pane,
+commands inside scripts,
+.B "send \-\-key"
+input, and what a program terminal does once started. The policy is a
+guardrail for cooperating agents, not a sandbox: an agent running as the same
+user can run the command through its own shell, edit the file, or unset the
+environment that
+.B approve
+checks.
 .SH STATUSES
 .B peek
 and each
@@ -340,8 +490,11 @@ Action outcomes are distinct from terminal state. In particular,
 returns
 .IR done ,
 .IR running ,
+.IR awaiting-input ,
 or
-.IR awaiting-input ;
+.I pending\-approval
+(held by the approval policy; nothing typed; exit status 0, so scripts test
+the status field, not the exit status);
 the outer
 .BR log " and " ls
 status is
@@ -355,7 +508,12 @@ returns
 .IR human-done ,
 .IR dead ,
 or
-.IR timeout .
+.IR timeout ,
+and
+.I denied
+when it wakes on a human's denial of a held\-back command, or
+.I withdrawn
+when an agent dropped the request before a human decided.
 .PP
 .B update
 returns
@@ -672,11 +830,41 @@ flag). Socket labels are validated before the backend runs.
 .B PAIRMUX_SCOPE
 Set inside every terminal: the highest endpoint its processes may address.
 .TP
+.B PAIRMUX_POLICY
+The approval policy file. Unset, it is
+.I policy
+in the pairmux config directory:
+.I $XDG_CONFIG_HOME/pairmux
+when that is an absolute path, else
+.I %AppData%\(rspairmux
+on Windows, else
+.IR ~/.config/pairmux .
+A missing file (or no home directory) means no policy; set, the file must
+exist.
+.TP
 .B PAIRMUX_NO_TUI
 When non\-empty, a bare
 .B ls
 always prints the listing instead of opening
 .BR tui .
+.TP
+.B PAIRMUX_NOTIFY
+Off\-desk targets for
+.BR "wait \-\-notify" ,
+separated by whitespace. When it or
+.B PAIRMUX_NOTIFY_CMD
+is set, the environment replaces the config file;
+.B off
+disables off\-desk delivery.
+.TP
+.B PAIRMUX_NOTIFY_CMD
+A command line run for each
+.BR "wait \-\-notify" ;
+see
+.BR notify .
+.TP
+.B XDG_CONFIG_HOME
+Base directory of the notify config file.
 .TP
 .B PAIRMUX_CONSOLE_PROBE
 Windows only. Set to
@@ -762,8 +950,33 @@ endpoints hash a separate identity.
 Structured index of creation, command boundaries, aborted dispatches, and
 notes. Native tmux attachment is deliberately not an event.
 .TP
+.I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/approval.json
+The command waiting for a human's approve or deny, if any, with the rule that
+matched it.
+.TP
+.I ~/.config/pairmux/policy
+The approval policy; %AppData%\(rspairmux\(rspolicy on Windows (see
+.BR PAIRMUX_POLICY ).
+.TP
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/meta.json
 Terminal name, pane id, shell, completion mode, socket label, and creation time.
+.TP
+.I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/push.stamp
+When the terminal's human was last pushed by
+.BR "wait \-\-notify" ;
+only its modification time is used, for the 60\-second rate limit.
+.TP
+.I ~/.config/pairmux/notify.conf
+Off\-desk notify targets, one per line,
+.B #
+comments
+.RI ( $XDG_CONFIG_HOME/pairmux/notify.conf
+when set;
+.I %AppData%\(rspairmux\(rsnotify.conf
+on Windows). Holds credentials;
+.B "notify add"
+creates it with mode 0600 on Unix; on Windows it inherits its directory's
+access list.
 .TP
 .I <runtime-dir>/<socket>.sock
 The built\-in server's socket; see

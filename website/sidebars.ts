@@ -17,6 +17,7 @@ const sidebars: SidebarsConfig = {
         'guides/long-running-commands',
         'guides/interactive-programs',
         'guides/human-collaboration',
+        'guides/approval-policy',
         'guides/multi-agent-sharing',
         'guides/agent-hierarchy',
         'guides/subagent-tree',

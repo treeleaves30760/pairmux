@@ -33,8 +33,12 @@ Ordinary non-interactive CLI commands reply through the **`pairmux.v1` envelope*
 | `PAIRMUX_SCOPE` | Set by pairmux inside every terminal: the highest layer its processes may address (its own child layer). Commands aimed above or beside it fail with `E_SCOPE`; see [Agent hierarchy](./guides/agent-hierarchy.md). |
 | `PAIRMUX_OWNER_SOCKET` | Set by pairmux inside every terminal: the endpoint that owns it, where `report` writes. |
 | `PAIRMUX_NAME` | Set by pairmux inside every terminal: its own name in the owner's layer. |
+| `PAIRMUX_POLICY` | v1.8.0+: path of the approval policy file. Unset: `policy` in the pairmux config directory — `$XDG_CONFIG_HOME/pairmux` when that is an absolute path, else `%AppData%\pairmux` on Windows, else `~/.config/pairmux` — where a missing file (or no home directory) means no policy. Set: the file must exist, or `run`/`send` refuse with `E_POLICY`. See [Approval policy](./guides/approval-policy.md). |
 | `PAIRMUX_NO_TUI` | When non-empty, a bare `ls` always prints the listing instead of opening `tui`. |
 | `PAIRMUX_SECRET_PROMPT_RE` | An RE2 pattern that extends (never replaces) secret-prompt recognition. |
+| `PAIRMUX_NOTIFY` | v1.8.0+: off-desk targets for `wait --notify`, separated by whitespace (see [`notify`](#notify-v180)). When it or `PAIRMUX_NOTIFY_CMD` is set, the environment replaces the config file. `off` disables off-desk delivery, the file included. |
+| `PAIRMUX_NOTIFY_CMD` | v1.8.0+: a command line run (by `/bin/sh -c`, or PowerShell on Windows) for each `wait --notify`; the notification reaches it in `PAIRMUX_NOTIFY_*` variables and on stdin. |
+| `XDG_CONFIG_HOME` | v1.8.0+: root of the notify config file: `$XDG_CONFIG_HOME/pairmux/notify.conf`, else `%AppData%\pairmux\notify.conf` on Windows, else `~/.config/pairmux/notify.conf`. |
 | `PAIRMUX_CONSOLE_PROBE` | Windows only. `0`, `off`, `false` or `no` stops pairmux from starting the short-lived helper (`pairmux __console-probe`) that reads a pseudo console's input mode for prompt detection; classification then uses wording alone. Any other value, or unset, leaves it on. |
 
 Journals live in an isolated hash per endpoint under `<root>/.sockets/`: for tmux, of the canonical `TMUX_TMPDIR`, uid, and socket; built-in endpoints hash a separate identity, so equal terminal names on the two backends never collide, and each backend lists only its own terminals, live or dead. For the conventional default tmux endpoint only, journals from the historical `<root>/<terminal>/` layout remain readable in place; pairmux never migrates them implicitly.
@@ -57,6 +61,8 @@ Two fields are always present — `schema` and `ok`. Everything else is omitted 
 | `terminals` | array | The `ls` listing (one object per terminal). |
 | `notes` | array of string | Unseen human messages left via `pairmux note`. |
 | `events` | array | Fleet changes from `events --wait`; see [events](#events). |
+| `approval` | object | v1.8.0+: a command an [approval policy](./guides/approval-policy.md) rule matched: `id`, `kind` (`run`, `send`, or `new`), `command` (the exact text), `action`, `rule`, `reason`, `source` (file:line), `requested_at`, `requester`, and on `approve` the `cmd_id` it was started as. On `run`/`send` with status `pending-approval`, on `ls` rows with a request waiting, on `approve`/`deny`, on `policy check`, and on an `E_POLICY` error. |
+| `notified` | array | v1.8.0+: how `wait --notify` (or `notify test`) summoned the human: one `{target, status, detail?}` per delivery; see [wait](#wait). |
 | `next` | array of string | Ordered contextual hints. Obey prose safety entries, replace placeholders, then run the first applicable command. |
 | `error` | object | Present when `ok` is `false`; see [Errors](#errors). |
 
@@ -96,7 +102,7 @@ Terminal statuses are returned directly by `peek`, appear in each `ls` row, and 
 | `dead` | The pane is gone; the journal is retained. |
 | `unknown` | The pane is live but pairmux cannot yet derive a confident state, for example during fresh sentinel activity or when the journal cannot be read. Usually transient; observe again before writing. |
 
-Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; `new --cmd` immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, or `awaiting-input`; `peek` returns the derived terminal status; `send`, `note`, and `kill` return `sent`, `noted`, and `killed`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; v1.8.0+ `setup` returns `dry-run`, `planned`, `applied`, `partial`, `unchanged` or `cancelled`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, `human-done`, `dead`, or `timeout`.
+Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; `new --cmd` immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, `awaiting-input`, or (v1.8.0+) `pending-approval` (an approval policy held the command back and nothing was typed; `send --text` can return it too); `peek` returns the derived terminal status; `send`, `note`, and `kill` return `sent`, `noted`, and `killed`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; v1.8.0+ `setup` returns `dry-run`, `planned`, `applied`, `partial`, `unchanged` or `cancelled`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, `human-done`, `dead`, or `timeout`, plus (v1.8.0+) `denied` or `approved` when the note it woke on is a human's decision on a held-back command (an approved `run` is followed to completion and returns `done`), and `withdrawn` when an agent dropped the request before a human decided. `approve` returns `approved`, `deny` returns `denied` (or `withdrawn` when run from an agent context), and `policy check` returns `ask`, `deny`, `allow`, `no-match`, or `no-policy`.
 
 ### Errors
 
@@ -121,6 +127,8 @@ pairmux --json peek nonexistent
 | `E_UPDATE` | v0.6.0+: persistent uv ownership, supported version, uv execution, or or post-update verification failed. Follow the recovery hint. |
 | `E_SETUP` | v1.8.0+: `setup` could not complete a step it planned (an agent CLI failed, a config file could not be written). `output` lists every step's result; completed steps are not repeated on the next run. |
 | `E_SCOPE` | The caller runs inside a pairmux terminal and addressed a layer above or beside its own scope. Drive your own layer and below; tell your owner with `report`. |
+| `E_POLICY` | v1.8.0+: the [approval policy](./guides/approval-policy.md) refused the command (a `deny` rule, or an `ask` rule on `new --cmd`), or the policy file cannot be read or parsed, in which case `run` and `send --text` refuse everything until it is fixed. |
+| `E_HUMAN_ONLY` | v1.8.0+: a command reserved for a person (`notify add`, `approve`) was run from an agent context — `PAIRMUX_SCOPE`, `PAIRMUX_NAME`, or an agent CLI's marker variable is set. Ask the human to run it. `approve` also refuses when stdin is not an interactive terminal. A guardrail for cooperative agents, not a boundary. |
 | `E_INTERNAL` | An unexpected internal error. |
 
 ---
@@ -170,6 +178,7 @@ pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]
   shell consumed (`run t git commit -m "two words"`) can never be silently re-split.
 - `--timeout` — Go duration (e.g. `90s`, `5m`). Default `60s`. If the deadline arrives without completion or a recognized prompt, the reply is `status: running`, not an error.
 - `--head N` / `--tail N` — how many leading/trailing lines to keep (defaults 50 / 200). Middle lines are elided with a `truncated` pointer.
+- v1.8.0+: with an [approval policy](./guides/approval-policy.md), a command an `ask` rule matches is not typed: the reply is `status: pending-approval` with an `approval` object, and the agent blocks with `wait <name> --human` for the human's `approve` or `deny`. A `deny` rule fails with `E_POLICY`. `pending-approval` exits 0 with `ok: true`, like `running`: a script must test `status`, not `$?` (for example `jq -e '.status=="done"'`). While a request is pending, every `run` and `send --text` on that terminal fails with `E_BUSY`. `--timeout` does not apply to a held command.
 
 Completed:
 
@@ -259,7 +268,15 @@ pairmux wait <name> [--idle MS] [--pattern RE] [--done] [--human] [--notify] [--
   command finished outright (`status: done` with its `exit_code`). A prompt never resolves a
   `--human` wait, and a re-prompt after a rejected answer keeps it blocked. No `output` is returned
   for those two outcomes — see the note below.
-- `--notify` — fire a desktop notification to summon a human (best-effort: `osascript` on macOS, `notify-send` on Linux, Windows PowerShell on Windows).
+- `--notify` — summon a human: a desktop notification (best-effort: `osascript` on macOS,
+  `notify-send` on Linux, Windows PowerShell on Windows), plus, from v1.8.0, every off-desk target
+  the human configured with [`notify`](#notify-v180) (ntfy, Slack, Discord, Telegram, Bark, a JSON webhook, or a
+  command). Off-desk pushes are sent in the background while the wait blocks, all at once, each
+  bounded to 5 seconds, never retried. The envelope that ends the wait reports each delivery in
+  `notified` — `target` (`desktop`, or the target's kind plus scheme and host, never its path,
+  query or token), `status` (`sent`, `failed`, `skipped` when the same terminal was pushed less than
+  60 seconds ago, or `cancelled` when the wait ended before the push finished) and an optional
+  `detail`. A failed push never fails the wait. The desktop notification is not rate-limited.
 - `--timeout` — overall deadline (default `300s`). First condition satisfied wins. A `timeout` is an
   outcome, not an error: its `next` repeats the *same* wait — every condition flag preserved — with
   double the deadline, floored at `300s` for a handoff, because a handoff is paced by a person.
@@ -335,7 +352,7 @@ pairmux --json wait build --done --timeout 600s
 
 ### send
 
-Deliver raw input to the program in a terminal: text, then keys, then Enter (in that order). Does not take the write lock, so it can answer a running program.
+Deliver raw input to the program in a terminal: text, then keys, then Enter (in that order). Does not take the write lock, so it can answer a running program. v1.8.0+: `--text` is matched against the [approval policy](./guides/approval-policy.md) like a `run` command; `--key` is never matched.
 
 ```text
 pairmux send <name> [--text S] [--key K ...] [--enter]
@@ -392,7 +409,7 @@ pairmux --json log build --grep "hello"
 
 ### ls
 
-List every terminal with its derived status, mode, current command, lock holder, unseen-note count, and last-activity time. `--tree` (alias `-r`) also lists every live layer below — the terminals your terminals are driving, and theirs — with a `path` on each row that addresses it (`worker/tests`). A row whose terminal drives a layer carries `child_socket`. `list` is an alias.
+List every terminal with its derived status, mode, current command, lock holder, unseen-note count, and last-activity time. `--tree` (alias `-r`) also lists every live layer below — the terminals your terminals are driving, and theirs — with a `path` on each row that addresses it (`worker/tests`). A row whose terminal drives a layer carries `child_socket`, and (v1.8.0+) one with a held-back command carries `approval` (the text listing shows `[approval: <command>, requested 12m ago]`). `list` is an alias.
 
 ```text
 pairmux ls [--tree] [--plain]
@@ -448,7 +465,7 @@ pairmux events [--tree] [--wait] [--status S,S] [--max N] [--timeout D] [--inter
 |---|---|
 | `--tree` (`-r`) | also follow every live layer below; rows are addressed by `path` |
 | `--wait` | return one envelope after the first change: `status` is `changed`, `timeout`, or `interrupted` (a signal such as Ctrl-C or SIGTERM, or `--exit-with-parent`, stopped it before anything changed; exit code 0), `events` lists the changes, and `next` says what to do. The default timeout is 10m |
-| `--status S,S` | report only `added` and `changed` events that leave a terminal in one of these states: `running`, `idle`, `awaiting-input`, `dead` (removals always pass) |
+| `--status S,S` | report only `added` and `changed` events that leave a terminal in one of these states: `running`, `idle`, `awaiting-input`, `dead` (removals always pass). v1.8.0+: `pending-approval` is not a terminal state but is accepted here: it keeps changes that bring a new [approval request](./guides/approval-policy.md) |
 | `--max N` | stop after N changes (the stream ends with an `end` line) |
 | `--timeout D` | stop after D, a Go duration such as `30s` or `10m` (the stream ends with an `end` line, and `--wait` replies `timeout`) |
 | `--interval D` | how often to sample the fleet; default 1s |
@@ -640,13 +657,126 @@ pairmux --json run build "echo resumed"
 {"schema":"pairmux.v1","ok":true,"status":"done","terminal":"build","mode":"hooks","exit_code":0,"duration_ms":101,"output":"resumed","notes":["use the staging token, not prod"]}
 ```
 
+### approve (v1.8.0+)
+
+Run the command an [approval policy](./guides/approval-policy.md) held back on a terminal, exactly
+as `run` would have started it (or deliver the held-back `send`), and wake the agent waiting on the
+decision. It does not wait for the command; the agent's `wait --human` follows it to completion.
+`--id` pins the request you read, so a request that replaced it is not approved by mistake.
+
+```text
+pairmux approve <name> [--id ID]
+```
+
+Only a person may approve. It fails with `E_HUMAN_ONLY` inside a pairmux terminal
+(`PAIRMUX_SCOPE`/`PAIRMUX_NAME` set), in an agent's tool shell (`CLAUDECODE`, `CODEX_SANDBOX`,
+`GEMINI_CLI`, `OPENCODE`), and when stdin is not an interactive terminal. It is not an MCP tool.
+These checks stop an agent approving its own request in the normal course of things; they are
+environment checks that a determined process can get around. If a command is still running in the
+terminal, approve fails with `E_BUSY` and the request stays pending.
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"approved","terminal":"build","mode":"hooks","approval":{"id":"ce2aa9361fc7","kind":"run","command":"git push --force","action":"ask","rule":"...","reason":"force push rewrites remote history","source":"/home/me/.config/pairmux/policy:13","requested_at":"2026-12-01T09:12:40Z","requester":"pid 4242, agent shell ($CLAUDECODE)","cmd_id":7},"next":["pairmux attach build   # watch it","pairmux peek build"]}
+```
+
+### deny (v1.8.0+)
+
+Drop the held-back command and leave the reason for the agent as a note. Anyone may deny, the agent
+included (to withdraw a request): it is the direction that runs nothing.
+
+```text
+pairmux deny <name> [reason...] [--id ID]
+```
+
+The agent's `wait --human` wakes with status `denied` and the reason in `output`. Run from an agent
+context (`PAIRMUX_SCOPE`, `PAIRMUX_NAME`, or an agent tool-shell variable set), it is not a human's
+decision: the reply, the journal note, and the waiting agent's `wait` all say `withdrawn` instead.
+
+### policy (v1.8.0+)
+
+Show, test, or create the approval policy file. None of these touch a terminal.
+
+```text
+pairmux policy [show]           # path and rules, or no-policy
+pairmux policy check "<cmd>"    # which rule (if any) a command matches; nothing is run
+pairmux policy init             # write the starter rules; refuses to overwrite
+```
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"ask","approval":{"command":"git push --force","action":"ask","rule":"...","reason":"force push rewrites remote history","source":"/home/me/.config/pairmux/policy:13"},"next":["run would hold it until a human runs pairmux approve"]}
+```
+
+### notify (v1.8.0+)
+
+Configure and test where `wait --notify` reaches you when you are away from the desk. This is a
+human command; `note` is the different thing — a message to the agent. **New in v1.8.0**: on
+v1.7.0 and older, `pairmux notify` is an unknown command and `wait --notify` sends only the desktop
+notification, with no `notified` field.
+
+```text
+pairmux notify                 # show the targets in effect, credentials redacted
+pairmux notify add [TARGET]    # append a target to the config file (read from stdin when omitted)
+pairmux notify test            # send a test notification to the desktop and every target
+```
+
+A target is one of:
+
+| target | delivery |
+|--------|----------|
+| `https://ntfy.sh/<topic>` | ntfy: `POST` of the message as text, with `Title`, `Tags: computer` and `Priority: high` headers |
+| `https://hooks.slack.com/services/...` | Slack incoming webhook: `{"text": ...}` |
+| `https://discord.com/api/webhooks/...` | Discord webhook: `{"content": ...}` |
+| `https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>` | Telegram `sendMessage`: `{"chat_id": ..., "text": ...}`; other query parameters (e.g. `message_thread_id`) are passed through |
+| `https://api.day.app/<device key>` | Bark: `{"title": ..., "body": ..., "group": "pairmux"}` |
+| any other `http(s)://` URL | generic webhook: `{"schema":"pairmux.notify.v1","title","message","host","terminals":[...],"projects":[...],"attach":[...]}` (`projects` aligned with `terminals`, `""` when unknown) (`"test": true` from `notify test`) |
+| `<kind>+<url>` | an explicit kind (`ntfy`, `slack`, `discord`, `telegram`, `bark`, `webhook`) for a URL whose host is not recognised, e.g. a self-hosted `ntfy+https://ntfy.example.com/alerts` |
+| `cmd <command line>` | runs the command with `/bin/sh -c` (PowerShell on Windows). The notification is in `PAIRMUX_NOTIFY_TITLE`, `PAIRMUX_NOTIFY_MESSAGE`, `PAIRMUX_NOTIFY_TERMINALS` (space-separated), `PAIRMUX_NOTIFY_ATTACH` (one command per line), `PAIRMUX_NOTIFY_PROJECTS` (one per line, aligned with the terminals, empty when unknown), `PAIRMUX_NOTIFY_HOST`, and `PAIRMUX_NOTIFY_TEST=1` for a test; stdin carries the title and message. The command line is never built from the notification. Its output is discarded and only its exit status is reported. `PAIRMUX_NOTIFY` and `PAIRMUX_NOTIFY_CMD` are removed from its environment. |
+
+Configuration, highest precedence first: `PAIRMUX_NOTIFY` / `PAIRMUX_NOTIFY_CMD` (either one set
+replaces the file entirely; `PAIRMUX_NOTIFY=off` disables off-desk delivery), then the config file
+(`$XDG_CONFIG_HOME/pairmux/notify.conf`, else `%AppData%\pairmux\notify.conf` on Windows, else
+`~/.config/pairmux/notify.conf`): one target per line, `#` comments. `notify add` creates the file
+with a commented template. On macOS and Linux it is mode `0600`, an existing file is tightened to
+`0600`, and `notify`/`doctor` flag a file other users can read. On Windows mode bits do not
+describe access: pairmux sets no access list, the file inherits that of its directory (`%AppData%`
+is private to the user by default), and no permission check is made. There is no
+flag that takes a target: a URL on a command line would land in `ps`, shell history and the agent's
+transcript. An invalid entry is skipped and reported by its position, never quoted.
+
+What a notification contains: the terminal(s) as you would address them from the top of the tree
+(`worker/tests` for a sub-agent's terminal); each terminal's project, the basename of the directory
+it was created in (recorded by `new` as `cwd` in its metadata; a terminal created before that was
+recorded names none); the host name; and the command that attaches (`pairmux attach worker/tests`,
+or `pairmux --socket S attach NAME` for an endpoint that is not below the default one). Never
+terminal output, the prompt, or a full path. There is no option to leave the project out; for a
+different message use a `cmd` target.
+
+`notify add` is for the human. It fails with `E_HUMAN_ONLY` when any agent marker is set —
+`PAIRMUX_SCOPE`, `PAIRMUX_NAME`, or a variable agent CLIs export to their tool shells (`CLAUDECODE`,
+`CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`, `GEMINI_CLI`, `OPENCODE`) — whether or not stdin
+is a terminal. `notify` and `notify test` work everywhere. This is a guardrail for cooperative
+agents, not a boundary: the file belongs to the user and any process running as the user can edit
+it. No MCP tool configures targets.
+
+`notify` and `note` are one letter apart: `pairmux notify deploy "..."`, where `deploy` is a
+terminal (or more words follow), fails with a hint to use `pairmux note deploy "<text>"`, and
+`pairmux note add|test|status ...` with no terminal of that name points at `pairmux notify`.
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"sent","output":"source: /home/me/.config/pairmux/notify.conf\ntargets:\n  ntfy https://ntfy.sh\n","notified":[{"target":"desktop","status":"sent"},{"target":"ntfy https://ntfy.sh","status":"sent"}]}
+```
+
+`notify test` reports `status: issues` when any delivery failed. `doctor` lists the targets in
+effect (redacted) under `off-desk notify`.
+
 ### doctor
 
 Probe the environment. The first check, `backend`, names the selected backend, why it was chosen
 (for example `tmux is installed` or `tmux is not installed`), and the tmux version or the built-in
 server's socket path; it notes `tmux not installed (not required)` when relevant. The remaining
 checks cover state-namespace writability, per-shell completion tier (probed on an isolated throwaway
-endpoint of the selected backend), and the notification backend. A completed probe keeps `ok:true` and uses
+endpoint of the selected backend), the notification backend, and the off-desk `notify` targets in
+effect (redacted; a skipped entry, or on macOS and Linux a config file other users can read, is an issue). A completed probe keeps `ok:true` and uses
 `status:"ok"` when every required check passes or `status:"issues"` with a fix hint otherwise.
 Invalid arguments and invalid socket configuration still return a normal error envelope.
 

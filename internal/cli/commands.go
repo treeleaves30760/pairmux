@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/treeleaves30760/pairmux/internal/approval"
 	"github.com/treeleaves30760/pairmux/internal/backend"
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/detect"
@@ -99,6 +100,14 @@ func (c *Ctx) cmdNew(args []string) int {
 		}
 	}
 
+	// A program terminal's command cannot be held for approval — there is no
+	// terminal to hold it in yet — so a matching rule refuses it instead.
+	if cmdOverride != "" {
+		if rc, refused := c.gateNewCmd(cmdOverride); refused {
+			return rc
+		}
+	}
+
 	shell := shellName()
 	var cmdVec []string
 	metaShell := shell
@@ -151,6 +160,12 @@ func (c *Ctx) cmdNew(args []string) int {
 		if wd, err := os.Getwd(); err == nil {
 			cwd = wd
 		}
+	}
+	// The recorded directory is only ever read for its basename (the project an
+	// off-desk notification names); the pane gets cwd exactly as given.
+	metaCwd := cwd
+	if abs, err := filepath.Abs(cwd); err == nil && cwd != "" {
+		metaCwd = abs
 	}
 
 	// Pre-create the journal dir and a 0600 raw.log BEFORE opening the window so
@@ -220,7 +235,7 @@ func (c *Ctx) cmdNew(args []string) int {
 	// is exactly the cost this avoids. A failure is not fatal — classification
 	// falls back to reading the wording of the prompt, as it always did.
 	paneTTY, _ := c.Mux.PaneTTY(paneID)
-	meta := core.Meta{Name: name, PaneID: paneID, Tty: paneTTY, Shell: metaShell, Mode: mode, Socket: c.Mux.SocketName(), CreatedAt: time.Now().UTC()}
+	meta := core.Meta{Name: name, PaneID: paneID, Tty: paneTTY, Shell: metaShell, Mode: mode, Socket: c.Mux.SocketName(), CreatedAt: time.Now().UTC(), Cwd: metaCwd}
 	if err := j.WriteMeta(meta); err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
@@ -399,6 +414,11 @@ func (c *Ctx) cmdRun(args []string) int {
 		return c.fail(output.CodeBadArgs, "this terminal runs a program, not a shell",
 			"this terminal runs a program, not a shell — use pairmux send / peek")
 	}
+	// The approval policy (approval_gate.go) decides before anything is
+	// locked or typed: a held-back command must never reach the pane.
+	if rc, stop := c.gate(name, term, heldInput{kind: approval.KindRun, text: cmd}); stop {
+		return rc
+	}
 
 	j, err := journal.Open(term.Dir)
 	if err != nil {
@@ -422,47 +442,13 @@ func (c *Ctx) cmdRun(args []string) int {
 	// appended after this point are merged in at envelope time.
 	baseEvents, notes := notesBaseline(j)
 
-	// Lazy settlement: a prior run that timed out left its cmd_start unmatched.
-	// Settle it if it has since finished; refuse if it is genuinely still running.
 	bounded := shellhooks.SentinelHasBoundary(term.Meta.Shell)
-	if pending, ok, perr := j.PendingCmd(); perr == nil && ok {
-		res, _ := waitDone(j, pending.Offset, mode, bounded, 0, term.Meta.Tty)
-		if res.Outcome != detect.OutcomeDone {
-			return c.fail(output.CodeBusy, "a command is still running", fmt.Sprintf("pairmux peek %s", name))
-		}
-		ec := res.ExitCode
-		_ = j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: pending.CmdID, ExitCode: &ec, Offset: res.MarkStart})
+	if rc, failed := c.settleForDispatch(name, term, j); failed {
+		return rc
 	}
-
-	cmdID, err := j.NextCmdID()
-	if err != nil {
-		return c.fail(output.CodeInternal, err.Error(), "")
-	}
-	sendOffset := j.Size()
-
-	// In sentinel mode the shell substitutes its last-status variable into an
-	// OSC 7779 marker so completion is detectable without hooks (cmd.exe also
-	// gets a prefix that clears that variable first). Drop the exact sent bytes
-	// (prefix and suffix included) when shaping so the echoed line disappears.
-	sent := cmd
-	if mode == core.ModeSentinel {
-		sent = shellhooks.SentinelPrefix(term.Meta.Shell) + cmd + shellhooks.SentinelSuffix(term.Meta.Shell)
-	}
-	if err := recordAndSendCommand(j, core.Event{
-		Type: core.EvCmdStart, CmdID: cmdID, Offset: sendOffset, Text: cmd,
-	}, func() error {
-		return c.Mux.SendLiteral(term.PaneID, sent)
-	}, func() error {
-		return c.Mux.SendKeys(term.PaneID, "Enter")
-	}); err != nil {
-		var sendErr *runSendError
-		if !errors.As(err, &sendErr) || sendErr.Stage == runSendRecord || sendErr.AbortErr != nil {
-			return c.fail(output.CodeInternal, err.Error(), "inspect the terminal journal before retrying")
-		}
-		if sendErr.Stage == runSendEnter {
-			return c.fail(output.CodeTmux, sendErr.Err.Error(), runSendEnterHint(name))
-		}
-		return c.muxErr(sendErr.Err)
+	cmdID, sendOffset, sent, rc, failed := c.dispatchCommand(name, term, j, cmd)
+	if failed {
+		return rc
 	}
 
 	start := time.Now()
@@ -508,6 +494,62 @@ func (c *Ctx) cmdRun(args []string) int {
 	}
 	env.Next = appendGuard(env.Next, j, name)
 	return c.emit(env)
+}
+
+// settleForDispatch is run's lazy settlement, shared with approve: a prior
+// run that timed out left its cmd_start unmatched. Settle it if it has since
+// finished; refuse (E_BUSY) if it is genuinely still running. The caller holds
+// the write lock.
+func (c *Ctx) settleForDispatch(name string, term *state.Terminal, j *journal.Journal) (rc int, failed bool) {
+	bounded := shellhooks.SentinelHasBoundary(term.Meta.Shell)
+	if pending, ok, perr := j.PendingCmd(); perr == nil && ok {
+		res, _ := waitDone(j, pending.Offset, term.Mode, bounded, 0, term.Meta.Tty)
+		if res.Outcome != detect.OutcomeDone {
+			return c.fail(output.CodeBusy, "a command is still running", fmt.Sprintf("pairmux peek %s", name)), true
+		}
+		ec := res.ExitCode
+		_ = j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: pending.CmdID, ExitCode: &ec, Offset: res.MarkStart})
+	}
+	return 0, false
+}
+
+// dispatchCommand records cmd_start and types cmd into the terminal, exactly
+// as run starts a command; approve uses it for an approved request, so the
+// agent's later wait --done and log --cmd N see an ordinary command. The
+// caller holds the write lock and has settled any earlier command. sent is the
+// exact text typed (sentinel decoration included), for shaping.
+func (c *Ctx) dispatchCommand(name string, term *state.Terminal, j *journal.Journal, cmd string) (cmdID int, sendOffset int64, sent string, rc int, failed bool) {
+	cmdID, err := j.NextCmdID()
+	if err != nil {
+		return 0, 0, "", c.fail(output.CodeInternal, err.Error(), ""), true
+	}
+	sendOffset = j.Size()
+
+	// In sentinel mode the shell substitutes its last-status variable into an
+	// OSC 7779 marker so completion is detectable without hooks (cmd.exe also
+	// gets a prefix that clears that variable first). Drop the exact sent bytes
+	// (prefix and suffix included) when shaping so the echoed line disappears.
+	sent = cmd
+	if term.Mode == core.ModeSentinel {
+		sent = shellhooks.SentinelPrefix(term.Meta.Shell) + cmd + shellhooks.SentinelSuffix(term.Meta.Shell)
+	}
+	if err := recordAndSendCommand(j, core.Event{
+		Type: core.EvCmdStart, CmdID: cmdID, Offset: sendOffset, Text: cmd,
+	}, func() error {
+		return c.Mux.SendLiteral(term.PaneID, sent)
+	}, func() error {
+		return c.Mux.SendKeys(term.PaneID, "Enter")
+	}); err != nil {
+		var sendErr *runSendError
+		if !errors.As(err, &sendErr) || sendErr.Stage == runSendRecord || sendErr.AbortErr != nil {
+			return 0, 0, "", c.fail(output.CodeInternal, err.Error(), "inspect the terminal journal before retrying"), true
+		}
+		if sendErr.Stage == runSendEnter {
+			return 0, 0, "", c.fail(output.CodeTmux, sendErr.Err.Error(), runSendEnterHint(name)), true
+		}
+		return 0, 0, "", c.muxErr(sendErr.Err), true
+	}
+	return cmdID, sendOffset, sent, 0, false
 }
 
 type runSendStage string
@@ -803,6 +845,13 @@ func (c *Ctx) cmdSend(args []string) int {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
 	running := deriveTerminalStatus(j, term.Alive, term.Mode, term.Meta.Shell == "") == core.StatusRunning
+	// Only --text is matched: keys name keystrokes, not commands (see
+	// approval_gate.go for what the policy does not see).
+	if seen["text"] && text != "" {
+		if rc, stop := c.gate(name, term, heldInput{kind: approval.KindSend, text: text, keys: keys, enter: enter}); stop {
+			return rc
+		}
+	}
 
 	// Serialize against other senders only (see AcquireSendLock): a send must
 	// still get through a held write lock, or a handoff prompt could never be
@@ -965,6 +1014,7 @@ func (c *Ctx) cmdKill(args []string) int {
 		_ = c.Mux.KillWindowOf(term.PaneID) // ignore: pane may already be gone
 	}
 	removePaneEnv(term.Dir)
+	dropApproval(term.Dir)
 	if j, err := journal.Open(term.Dir); err == nil {
 		_ = j.AppendEvent(core.Event{Type: core.EvNote, Text: "killed"})
 	}
@@ -1000,6 +1050,7 @@ func (c *Ctx) killAll() int {
 			if term, err := state.ResolveAt(c.Mux, c.StateDir, p.Name); err == nil {
 				dir = term.Dir
 			}
+			dropApproval(dir)
 			if j, err := journal.Open(dir); err == nil {
 				_ = j.AppendEvent(core.Event{Type: core.EvNote, Text: "killed"})
 			}

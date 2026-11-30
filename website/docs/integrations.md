@@ -64,10 +64,13 @@ pairmux events --tree
 
 Every line has `schema` (`pairmux.events.v1`), `seq` (1, 2, 3 … within one stream) and `ts`
 (RFC 3339, UTC). `changes` lists fields from this set: `status`, `current_cmd`, `lock_holder`,
-`notes`, `child_socket`, `mode`.
+`notes`, `child_socket`, `mode`, `approval` (v1.8.0+: a request from an
+[approval policy](./guides/approval-policy.md) appeared or was decided; the row's `approval` object
+holds it).
 
 `--status S,S` keeps only the `added` and `changed` events that leave a terminal in one of the
-listed states. `removed` events always pass, and `--status` does not filter the `snapshot`.
+listed states. `pending-approval` (v1.8.0+) is accepted as well and keeps changes that bring a new approval
+request. `removed` events always pass, and `--status` does not filter the `snapshot`.
 
 A terminal that dies stays in the listing with status `dead` because its journal is retained. You
 receive a `changed` event whose `from` is the previous status and whose `terminal.status` is `dead`.
