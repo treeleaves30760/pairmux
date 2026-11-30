@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -327,5 +329,55 @@ func TestApprovalAppliesThroughMCP(t *testing.T) {
 	listed, _ := pmx(t, e, "ls")
 	if len(listed.Terminals) != 1 || listed.Terminals[0].Approval == nil {
 		t.Fatalf("ls after MCP run: %+v", listed.Terminals)
+	}
+}
+
+// TestApprovalNotifySummonsForTheDecision: the pending-approval reply's own
+// next step, wait --human --notify, pushes to the off-desk target; the push
+// says an approval is waiting and how to decide, and never quotes the command.
+func TestApprovalNotifySummonsForTheDecision(t *testing.T) {
+	e := newEnv(t, bashShell)
+	withApprovalPolicy(t)
+	bodies := make(chan []byte, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies <- b
+	}))
+	defer srv.Close()
+	conf := filepath.Join(e.home, ".config", "pairmux", "notify.conf")
+	if err := os.MkdirAll(filepath.Dir(conf), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(conf, []byte("webhook+"+srv.URL+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pmx(t, e, "new", "--name", "t1")
+	const cmd = "echo approve-me secret-cmd-text"
+	if env, _ := pmx(t, e, "run", "t1", cmd); env.Status != "pending-approval" ||
+		!strings.Contains(strings.Join(env.Next, "\n"), "--human --notify") {
+		t.Fatalf("gated run: %+v", env)
+	}
+	env, code := pmx(t, e, "wait", "t1", "--human", "--notify", "--timeout", "3s")
+	if code != 0 || env.Status != "timeout" {
+		t.Fatalf("wait --human --notify: code=%d env=%+v", code, env)
+	}
+	var b []byte
+	select {
+	case b = <-bodies:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no push received")
+	}
+	var payload struct {
+		Title   string `json:"title"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(b, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload.Message, "waiting for your approval") ||
+		!strings.Contains(payload.Message, " approve t1 (or deny)") ||
+		!strings.Contains(payload.Message, " attach t1") ||
+		strings.Contains(string(b), "secret-cmd-text") || strings.Contains(string(b), "approve-me") {
+		t.Fatalf("push = %s", b)
 	}
 }

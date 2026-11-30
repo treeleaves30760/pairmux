@@ -42,6 +42,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/treeleaves30760/pairmux/internal/confdir"
 )
 
 // Env names an explicit policy file. When it is set the file must exist.
@@ -155,34 +157,38 @@ func splitReason(s string) (pattern, reason string) {
 	return s, ""
 }
 
-// DefaultPath is where the policy lives when PAIRMUX_POLICY is unset:
-// $XDG_CONFIG_HOME/pairmux/policy, else ~/.config/pairmux/policy. Kept to this
-// one function so the config-directory choice lives in one place.
-func DefaultPath() string {
-	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
-		return filepath.Join(d, "pairmux", "policy")
+// DefaultPath is where the policy lives when PAIRMUX_POLICY is unset: the file
+// "policy" in the pairmux user config directory (confdir.Dir). It fails only
+// when there is no such directory to name (no home directory).
+func DefaultPath() (string, error) {
+	d, err := confdir.Dir()
+	if err != nil {
+		return "", err
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".config", "pairmux", "policy")
-	}
-	return filepath.Join(".config", "pairmux", "policy")
+	return filepath.Join(d, "policy"), nil
 }
 
 // Path returns the policy file in effect and whether it was named explicitly
-// through PAIRMUX_POLICY.
-func Path() (path string, explicit bool) {
+// through PAIRMUX_POLICY. err is DefaultPath's: with nothing explicit and no
+// config directory there is no policy file to name.
+func Path() (path string, explicit bool, err error) {
 	if p := os.Getenv(Env); p != "" {
-		return p, true
+		return p, true, nil
 	}
-	return DefaultPath(), false
+	path, err = DefaultPath()
+	return path, false, err
 }
 
 // Load reads the policy in effect. It returns (nil, nil) when no policy is
-// configured: the default file does not exist. Every other failure — an
-// explicit PAIRMUX_POLICY that does not exist, an unreadable file, a malformed
-// line — is an error the caller must treat as "refuse".
+// configured: the default file does not exist, or there is no config
+// directory for it to exist in. Every other failure — an explicit
+// PAIRMUX_POLICY that does not exist, an unreadable file, a malformed line —
+// is an error the caller must treat as "refuse".
 func Load() (*Policy, error) {
-	path, explicit := Path()
+	path, explicit, err := Path()
+	if err != nil {
+		return nil, nil // never explicit: PAIRMUX_POLICY set always names a path
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) && !explicit {
@@ -197,6 +203,8 @@ func Load() (*Policy, error) {
 // enough that routine work does not stop for approval; the false positives and
 // negatives it accepts are spelled out beside it.
 const Starter = `# pairmux approval policy — see https://pairmux-docs.treeleaves30760.com/guides/approval-policy
+# Lives at $XDG_CONFIG_HOME/pairmux/policy or ~/.config/pairmux/policy
+# (%AppData%\pairmux\policy on Windows), unless $PAIRMUX_POLICY names a file.
 #
 # <action> <regexp>  #reason
 #   ask    park the command until a human runs pairmux approve / deny

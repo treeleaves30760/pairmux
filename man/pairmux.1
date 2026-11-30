@@ -832,10 +832,15 @@ Set inside every terminal: the highest endpoint its processes may address.
 .TP
 .B PAIRMUX_POLICY
 The approval policy file. Unset, it is
-.I $XDG_CONFIG_HOME/pairmux/policy
-or
-.IR ~/.config/pairmux/policy ,
-and a missing file means no policy; set, the file must exist.
+.I policy
+in the pairmux config directory:
+.I $XDG_CONFIG_HOME/pairmux
+when that is an absolute path, else
+.I %AppData%\(rspairmux
+on Windows, else
+.IR ~/.config/pairmux .
+A missing file (or no home directory) means no policy; set, the file must
+exist.
 .TP
 .B PAIRMUX_NO_TUI
 When non\-empty, a bare
@@ -950,7 +955,7 @@ The command waiting for a human's approve or deny, if any, with the rule that
 matched it.
 .TP
 .I ~/.config/pairmux/policy
-The approval policy (see
+The approval policy; %AppData%\(rspairmux\(rspolicy on Windows (see
 .BR PAIRMUX_POLICY ).
 .TP
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/meta.json

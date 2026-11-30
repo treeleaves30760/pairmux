@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **An opt-in approval policy holds chosen commands for a person to decide on.** A file of rules
-  (`~/.config/pairmux/policy`, or `$PAIRMUX_POLICY`) is matched against the command given to `run`
+  (`policy` in the pairmux config directory — `~/.config/pairmux/`, `$XDG_CONFIG_HOME/pairmux/`,
+  `%AppData%\pairmux\` on Windows — or `$PAIRMUX_POLICY`) is matched against the command given to `run`
   and the text given to `send --text`. An `ask` match types nothing: the reply has status
   `pending-approval` and an additive `approval` object (command, rule, reason, file:line, requester),
   and its `next` tells the agent to block with `wait <name> --human --notify` and not to retry or

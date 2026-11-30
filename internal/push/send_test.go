@@ -361,3 +361,15 @@ func TestHookShell(t *testing.T) {
 		t.Fatalf("windows argv = %q", win)
 	}
 }
+
+func TestNewMessageApprovalWaiting(t *testing.T) {
+	m := NewMessage("box", []Summoned{{Path: "deploy", Attach: "pairmux attach deploy", Approve: "pairmux approve deploy"}})
+	if !strings.Contains(m.Body, "waiting for your approval") || !strings.Contains(m.Body, "Decide: pairmux approve deploy") ||
+		!strings.Contains(m.Body, "Attach: pairmux attach deploy") {
+		t.Fatalf("body = %q", m.Body)
+	}
+	m = NewMessage("box", []Summoned{{Path: "a", Attach: "pairmux attach a", Approve: "pairmux approve a"}, {Path: "b", Attach: "pairmux attach b"}})
+	if !strings.Contains(m.Body, "a: pairmux attach a (approval waiting: pairmux approve a)") || strings.Contains(m.Body, "approve b") {
+		t.Fatalf("body = %q", m.Body)
+	}
+}

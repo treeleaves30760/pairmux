@@ -487,7 +487,11 @@ func (c *Ctx) cmdPolicy(args []string) int {
 	if len(pos) > 0 {
 		sub, pos = pos[0], pos[1:]
 	}
-	path, explicit := policy.Path()
+	path, explicit, pathErr := policy.Path()
+	if pathErr != nil && (sub == "init" || sub == "show" || sub == "path") {
+		return c.fail(output.CodeInternal, "no pairmux config directory: "+pathErr.Error(),
+			"set PAIRMUX_POLICY to the policy file's path")
+	}
 	switch sub {
 	case "show", "path":
 		if len(pos) > 0 {

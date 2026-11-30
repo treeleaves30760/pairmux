@@ -5,6 +5,9 @@ description: "Hold an agent's destructive commands, such as a force push or terr
 
 # Approval policy
 
+*v1.8.0+.* On v1.7.0 and older there is no policy file: `approve`, `deny` and `policy` are unknown
+commands, and `run` and `send` never return `pending-approval`.
+
 A handoff starts when a program asks for something, such as a password or a `[y/N]`. Many dangerous
 commands never ask: `git push --force`, `rm -rf ~/projects`, `terraform destroy`, `kubectl delete`,
 `DROP TABLE`. An approval policy is a short list of rules that pairmux checks before `run` types a
@@ -39,7 +42,7 @@ push into a pairmux terminal is stopped and has to ask.
 ## Turn it on
 
 ```bash
-pairmux policy init          # writes starter rules to ~/.config/pairmux/policy
+pairmux policy init          # writes starter rules to ~/.config/pairmux/policy (see below)
 pairmux policy               # shows the file and its rules
 pairmux policy check "git push --force origin main"
 ```
@@ -60,7 +63,7 @@ next:
 | | |
 |---|---|
 | `PAIRMUX_POLICY` set | that file. It must exist: a missing file is an error, not "no policy". |
-| otherwise | on Linux and macOS, `$XDG_CONFIG_HOME/pairmux/policy`, else `~/.config/pairmux/policy`. A missing file means no policy. |
+| otherwise | `policy` in the pairmux config directory: `$XDG_CONFIG_HOME/pairmux/` when that is an absolute path, else `%AppData%\pairmux\` on Windows, else `~/.config/pairmux/` (macOS included). A missing file, or no home directory to find it in, means no policy. |
 
 There is one file per user. There is no per-project file.
 
@@ -154,6 +157,10 @@ echo "$out" | jq -e '.status=="done" and .exit_code==0' >/dev/null || { echo "no
 ```bash
 pairmux --json wait deploy --human --notify --timeout 600s
 ```
+
+With `--notify`, the desktop notification says the terminal has a command waiting for your
+approval, and an [off-desk push](./human-collaboration.md#reach-me-when-im-away) says the same and gives the
+`pairmux approve deploy` and `pairmux attach deploy` commands. It never includes the command itself.
 
 **3. A person sees it.** `pairmux ls` shows
 `[approval: git push --force origin main, requested 2m ago]` on the row.

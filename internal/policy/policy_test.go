@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -117,8 +118,30 @@ func TestLoadDefaultMissingIsNoPolicy(t *testing.T) {
 	if err != nil || p != nil {
 		t.Fatalf("Load() = %v, %v; want nil, nil", p, err)
 	}
-	if got := DefaultPath(); got != filepath.Join(dir, "pairmux", "policy") {
-		t.Errorf("DefaultPath = %q", got)
+	if got, err := DefaultPath(); err != nil || got != filepath.Join(dir, "pairmux", "policy") {
+		t.Errorf("DefaultPath = %q, %v", got, err)
+	}
+}
+
+// With no home directory there is no default policy — the same as a missing
+// file — but an explicit PAIRMUX_POLICY still fails closed.
+func TestLoadWithoutConfigDir(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	if runtime.GOOS == "windows" {
+		t.Setenv("APPDATA", "") // where confdir looks on Windows
+	}
+	t.Setenv(Env, "")
+	if _, err := DefaultPath(); err == nil {
+		t.Skip("this platform still finds a home directory with HOME unset")
+	}
+	if p, err := Load(); p != nil || err != nil {
+		t.Fatalf("Load() without a config dir = %v, %v; want nil, nil", p, err)
+	}
+	t.Setenv(Env, filepath.Join(t.TempDir(), "absent"))
+	if _, err := Load(); err == nil {
+		t.Fatal("an explicit missing policy loaded without error")
 	}
 }
 

@@ -56,6 +56,10 @@ type Summoned struct {
 	Cwd string
 	// Attach is the command that attaches to it.
 	Attach string
+	// Approve, when set, is the command that approves the command an
+	// approval policy is holding on it (pairmux approve ...). The held
+	// command itself is never sent.
+	Approve string
 }
 
 // maxProject bounds a project name, in runes.
@@ -105,12 +109,20 @@ func NewMessage(host string, terminals []Summoned) Message {
 	var b strings.Builder
 	if len(terminals) == 1 {
 		m.Title = "pairmux: " + labels[0] + " needs you"
-		fmt.Fprintf(&b, "Terminal %s on %s needs you.\nAttach: %s", labels[0], host, m.Attach[0])
+		if a := terminals[0].Approve; a != "" {
+			fmt.Fprintf(&b, "Terminal %s on %s has a command waiting for your approval.\nDecide: %s (or deny)\nAttach: %s",
+				labels[0], host, a, m.Attach[0])
+		} else {
+			fmt.Fprintf(&b, "Terminal %s on %s needs you.\nAttach: %s", labels[0], host, m.Attach[0])
+		}
 	} else {
 		m.Title = "pairmux: " + strings.Join(labels, ", ") + " need you"
 		fmt.Fprintf(&b, "Terminals on %s need you.", host)
 		for i := range terminals {
 			fmt.Fprintf(&b, "\n%s: %s", labels[i], m.Attach[i])
+			if a := terminals[i].Approve; a != "" {
+				fmt.Fprintf(&b, " (approval waiting: %s)", a)
+			}
 		}
 	}
 	m.Body = b.String()
