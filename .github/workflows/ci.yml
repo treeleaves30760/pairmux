@@ -231,7 +231,9 @@ jobs:
           PAIRMUX_TEST_UV: uv
         run: python -m unittest discover -v -s packaging/pypi -p 'test_pairmux_build_backend.py'
 
-  # tmux-backed suite behind the `integration` build tag.
+  # tmux-backed suite behind the `integration` build tag. ./test/... includes
+  # the mux.Mux conformance suite (test/conformance), which runs here against
+  # every backend available: tmux and the built-in multiplexer.
   integration:
     strategy:
       fail-fast: false
@@ -256,8 +258,9 @@ jobs:
 
   # The same integration suite on pairmux's built-in multiplexer: PTY on
   # macOS/Linux, ConPTY on Windows (where the harness drives PowerShell).
-  # PAIRMUX_IT_BACKEND=builtin selects it even where tmux is installed. The
-  # tmux job above is unchanged.
+  # PAIRMUX_IT_BACKEND=builtin selects it even where tmux is installed, and
+  # limits the mux.Mux conformance suite (test/conformance) to the built-in
+  # backend.
   builtin-integration:
     strategy:
       fail-fast: false
