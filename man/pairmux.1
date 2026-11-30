@@ -228,6 +228,61 @@ The
 .I all
 target writes only to agent configuration directories that already exist.
 .TP
+.BR setup " [\fB\-\-agent\fR \fIA\fR[,\fIB\fR]] [\fB\-\-mcp\fR | \fB\-\-no\-mcp\fR] [\fB\-\-no\-skill\fR] [\fB\-\-yes\fR] [\fB\-\-dry\-run\fR]"
+Connect pairmux to the coding agents found in the home directory: install the
+skill for each (as
+.B skill install
+does) and, with
+.BR \-\-mcp ,
+register
+.B pairmux mcp serve
+user\-globally for Claude Code, Codex, Cursor and OpenCode. MCP is off by
+default; the skill and the MCP server expose the same operations, and the
+skill alone is enough for an agent with a shell tool. Cursor's skill is
+user\-level: reported as covered when the skill is in
+.I ~/.claude/skills
+(which Cursor also reads), else installed to
+.IR ~/.cursor/skills ;
+.B skill install \-t cursor
+stays project\-relative. The plan is
+printed first. At a person's terminal setup asks before writing; otherwise
+(an agent, a pipe,
+.BR \-\-json )
+it only prints the plan (status
+.IR planned )
+unless
+.B \-\-yes
+is given, and never waits for input.
+.B \-\-dry\-run
+writes nothing.
+.B \-\-agent
+(also
+.BR \-t / \-\-target )
+limits setup to named skill targets. An agent's own CLI
+.RB ( claude ", " codex ", " opencode )
+registers the server when it is on PATH; otherwise a JSON or TOML file is
+edited only when the edit is certain to keep it valid, after a timestamped
+.I .pairmux\-backup\-
+copy, and setup never edits
+.IR ~/.claude.json .
+A file it will not edit (comments, a parse error, an unknown shape) is left
+alone and the snippet is printed instead. An existing entry is never changed,
+so a second run reports
+.IR unchanged ;
+an entry whose absolute command no longer exists is reported
+.I stale
+with the commands that replace it. The registered command is the absolute path
+of the
+.B pairmux
+found on PATH, as found (not a link's versioned target); without one, the
+running executable is used, with a warning when its path looks
+version\-specific.
+Statuses:
+.IR dry\-run ", " planned ", " applied ", " partial
+(a step needs the human), \fIunchanged\fR, \fIcancelled\fR; a failed step
+returns
+.BR E_SETUP .
+.TP
 .BR mcp " serve"
 Serve typed pairmux tools over the Model Context Protocol newline\-delimited
 stdio transport. Standard output is reserved for JSON\-RPC messages.

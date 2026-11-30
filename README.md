@@ -106,6 +106,14 @@ Try it safely with a fake prompt:
 ## Teach your agent
 
 ```bash
+pairmux setup
+```
+
+It finds the coding agents on this machine, shows what it will write, and installs the skill for
+each; `--mcp` also registers the MCP server. It needs pairmux 1.8.0 or later. On older versions, or
+to install only the skill:
+
+```bash
 pairmux skill install --target all   # every supported agent whose config directory exists
 ```
 
