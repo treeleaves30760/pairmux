@@ -66,6 +66,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   against Claude Code, Codex and OpenCode in a temporary home directory on macOS; Windows is not
   tested yet.
 
+- **`wait --notify` reaches a human who is away from the desk.** Besides the desktop notification,
+  it now pushes to every off-desk target the human configured: ntfy, a Slack or Discord webhook, a
+  Telegram bot, Bark, a generic JSON webhook (`pairmux.notify.v1`), or `cmd <command line>`, which
+  receives the notification in `PAIRMUX_NOTIFY_*` environment variables and on stdin and never in
+  its command line. A URL's kind is detected from its host, or given as `<kind>+<url>`. Targets
+  live in `~/.config/pairmux/notify.conf` (`$XDG_CONFIG_HOME/pairmux/`, `%AppData%\pairmux\` on
+  Windows), one per line, created owner-only (mode `0600`; on Windows it inherits its directory's
+  access list), because `wait --notify` runs in the agent's process
+  and an agent started from an IDE or an MCP host does not see the human's shell exports.
+  `PAIRMUX_NOTIFY` and `PAIRMUX_NOTIFY_CMD` replace the file when set, and `PAIRMUX_NOTIFY=off`
+  disables it. No flag takes a target. The new human command `pairmux notify` shows the targets in
+  effect, `notify add` appends one (read from stdin when omitted, so it stays out of shell
+  history), and `notify test` sends a test to each; `doctor` lists them. A notification carries
+  the terminal as the human attaches to it from the top of the tree (`worker/tests` for a
+  sub-agent's terminal), its project (the basename of the directory the terminal was created in,
+  which `new` now records as `cwd` in the terminal's metadata), the host name and the attach
+  command, never terminal output, the prompt or a full path. A different message is a `cmd`
+  target's job. `notify add` is for the human: it fails with the new `E_HUMAN_ONLY` where `PAIRMUX_SCOPE`,
+  `PAIRMUX_NAME` or an agent CLI's marker variable is set. That is a guardrail for cooperative
+  agents, not a boundary. `notify <terminal> ...` and `note add|test|status ...` point at each
+  other. Pushes run in the background while the wait blocks, all at once, bounded
+  to 5 seconds each, through the default HTTP transport (`HTTPS_PROXY` applies), and are never
+  retried. A push for the same terminal within 60 seconds of the last is skipped. The envelope
+  that ends the wait gains an additive `notified` array (`target`, `status`: `sent`, `failed`,
+  `skipped` or `cancelled`, optional `detail`). Targets in it, in `doctor` and in errors are
+  redacted to kind, scheme and host. A failed push never fails the wait. The MCP `pairmux_wait`
+  tool's `notify` parameter does the same.
+
 - **Promo images in English and Traditional Chinese.** `assets/promo/` holds a README banner and
   post images for X and Threads (`*.png` and `*.zh-TW.png`), rendered from `promo.html` by
   `render.sh` (headless Chrome). The copy is plainer: "real terminal" instead of PTY jargon.

@@ -36,6 +36,9 @@ Ordinary non-interactive CLI commands reply through the **`pairmux.v1` envelope*
 | `PAIRMUX_PEEK_AS` | The caller identity `peek --diff` keeps its baseline under when `--as` is not given. `mcp serve` sets one per server process. |
 | `PAIRMUX_NO_TUI` | When non-empty, a bare `ls` always prints the listing instead of opening `tui`. |
 | `PAIRMUX_SECRET_PROMPT_RE` | An RE2 pattern that extends (never replaces) secret-prompt recognition. |
+| `PAIRMUX_NOTIFY` | v1.8.0+: off-desk targets for `wait --notify`, separated by whitespace (see [`notify`](#notify-v180)). When it or `PAIRMUX_NOTIFY_CMD` is set, the environment replaces the config file. `off` disables off-desk delivery, the file included. |
+| `PAIRMUX_NOTIFY_CMD` | v1.8.0+: a command line run (by `/bin/sh -c`, or PowerShell on Windows) for each `wait --notify`; the notification reaches it in `PAIRMUX_NOTIFY_*` variables and on stdin. |
+| `XDG_CONFIG_HOME` | v1.8.0+: root of the notify config file: `$XDG_CONFIG_HOME/pairmux/notify.conf`, else `%AppData%\pairmux\notify.conf` on Windows, else `~/.config/pairmux/notify.conf`. |
 | `PAIRMUX_CONSOLE_PROBE` | Windows only. `0`, `off`, `false` or `no` stops pairmux from starting the short-lived helper (`pairmux __console-probe`) that reads a pseudo console's input mode for prompt detection; classification then uses wording alone. Any other value, or unset, leaves it on. |
 
 Journals live in an isolated hash per endpoint under `<root>/.sockets/`: for tmux, of the canonical `TMUX_TMPDIR`, uid, and socket; built-in endpoints hash a separate identity, so equal terminal names on the two backends never collide, and each backend lists only its own terminals, live or dead. For the conventional default tmux endpoint only, journals from the historical `<root>/<terminal>/` layout remain readable in place; pairmux never migrates them implicitly.
@@ -58,6 +61,7 @@ Two fields are always present — `schema` and `ok`. Everything else is omitted 
 | `terminals` | array | The `ls` listing (one object per terminal). |
 | `notes` | array of string | Unseen human messages left via `pairmux note`. |
 | `events` | array | Fleet changes from `events --wait`; see [events](#events). |
+| `notified` | array | v1.8.0+: how `wait --notify` (or `notify test`) summoned the human: one `{target, status, detail?}` per delivery; see [wait](#wait). |
 | `next` | array of string | Ordered contextual hints. Obey prose safety entries, replace placeholders, then run the first applicable command. |
 | `error` | object | Present when `ok` is `false`; see [Errors](#errors). |
 
@@ -122,6 +126,7 @@ pairmux --json peek nonexistent
 | `E_UPDATE` | v0.6.0+: persistent uv ownership, supported version, uv execution, or or post-update verification failed. Follow the recovery hint. |
 | `E_SETUP` | v1.8.0+: `setup` could not complete a step it planned (an agent CLI failed, a config file could not be written). `output` lists every step's result; completed steps are not repeated on the next run. |
 | `E_SCOPE` | The caller runs inside a pairmux terminal and addressed a layer above or beside its own scope. Drive your own layer and below; tell your owner with `report`. |
+| `E_HUMAN_ONLY` | v1.8.0+: a command reserved for a person (`notify add`) was run from an agent context — `PAIRMUX_SCOPE`, `PAIRMUX_NAME`, or an agent CLI's marker variable is set. Ask the human to run it. A guardrail for cooperative agents, not a boundary. |
 | `E_INTERNAL` | An unexpected internal error. |
 
 ---
@@ -296,7 +301,15 @@ pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]]
   command finished outright (`status: done` with its `exit_code`). A prompt never resolves a
   `--human` wait, and a re-prompt after a rejected answer keeps it blocked. No `output` is returned
   for those two outcomes — see the note below.
-- `--notify` — fire a desktop notification to summon a human (best-effort: `osascript` on macOS, `notify-send` on Linux, Windows PowerShell on Windows).
+- `--notify` — summon a human: a desktop notification (best-effort: `osascript` on macOS,
+  `notify-send` on Linux, Windows PowerShell on Windows), plus, from v1.8.0, every off-desk target
+  the human configured with [`notify`](#notify-v180) (ntfy, Slack, Discord, Telegram, Bark, a JSON webhook, or a
+  command). Off-desk pushes are sent in the background while the wait blocks, all at once, each
+  bounded to 5 seconds, never retried. The envelope that ends the wait reports each delivery in
+  `notified` — `target` (`desktop`, or the target's kind plus scheme and host, never its path,
+  query or token), `status` (`sent`, `failed`, `skipped` when the same terminal was pushed less than
+  60 seconds ago, or `cancelled` when the wait ended before the push finished) and an optional
+  `detail`. A failed push never fails the wait. The desktop notification is not rate-limited.
 - `--timeout` — overall deadline (default `300s`). First condition satisfied wins. A `timeout` is an
   outcome, not an error: its `next` repeats the *same* wait — every condition flag preserved — with
   double the deadline, floored at `300s` for a handoff, because a handoff is paced by a person.
@@ -687,13 +700,77 @@ pairmux --json run build "echo resumed"
 {"schema":"pairmux.v1","ok":true,"status":"done","terminal":"build","mode":"hooks","exit_code":0,"duration_ms":101,"output":"resumed","notes":["use the staging token, not prod"]}
 ```
 
+### notify (v1.8.0+)
+
+Configure and test where `wait --notify` reaches you when you are away from the desk. This is a
+human command; `note` is the different thing — a message to the agent. **New in v1.8.0**: on
+v1.7.0 and older, `pairmux notify` is an unknown command and `wait --notify` sends only the desktop
+notification, with no `notified` field.
+
+```text
+pairmux notify                 # show the targets in effect, credentials redacted
+pairmux notify add [TARGET]    # append a target to the config file (read from stdin when omitted)
+pairmux notify test            # send a test notification to the desktop and every target
+```
+
+A target is one of:
+
+| target | delivery |
+|--------|----------|
+| `https://ntfy.sh/<topic>` | ntfy: `POST` of the message as text, with `Title`, `Tags: computer` and `Priority: high` headers |
+| `https://hooks.slack.com/services/...` | Slack incoming webhook: `{"text": ...}` |
+| `https://discord.com/api/webhooks/...` | Discord webhook: `{"content": ...}` |
+| `https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>` | Telegram `sendMessage`: `{"chat_id": ..., "text": ...}`; other query parameters (e.g. `message_thread_id`) are passed through |
+| `https://api.day.app/<device key>` | Bark: `{"title": ..., "body": ..., "group": "pairmux"}` |
+| any other `http(s)://` URL | generic webhook: `{"schema":"pairmux.notify.v1","title","message","host","terminals":[...],"projects":[...],"attach":[...]}` (`projects` aligned with `terminals`, `""` when unknown) (`"test": true` from `notify test`) |
+| `<kind>+<url>` | an explicit kind (`ntfy`, `slack`, `discord`, `telegram`, `bark`, `webhook`) for a URL whose host is not recognised, e.g. a self-hosted `ntfy+https://ntfy.example.com/alerts` |
+| `cmd <command line>` | runs the command with `/bin/sh -c` (PowerShell on Windows). The notification is in `PAIRMUX_NOTIFY_TITLE`, `PAIRMUX_NOTIFY_MESSAGE`, `PAIRMUX_NOTIFY_TERMINALS` (space-separated), `PAIRMUX_NOTIFY_ATTACH` (one command per line), `PAIRMUX_NOTIFY_PROJECTS` (one per line, aligned with the terminals, empty when unknown), `PAIRMUX_NOTIFY_HOST`, and `PAIRMUX_NOTIFY_TEST=1` for a test; stdin carries the title and message. The command line is never built from the notification. Its output is discarded and only its exit status is reported. `PAIRMUX_NOTIFY` and `PAIRMUX_NOTIFY_CMD` are removed from its environment. |
+
+Configuration, highest precedence first: `PAIRMUX_NOTIFY` / `PAIRMUX_NOTIFY_CMD` (either one set
+replaces the file entirely; `PAIRMUX_NOTIFY=off` disables off-desk delivery), then the config file
+(`$XDG_CONFIG_HOME/pairmux/notify.conf`, else `%AppData%\pairmux\notify.conf` on Windows, else
+`~/.config/pairmux/notify.conf`): one target per line, `#` comments. `notify add` creates the file
+with a commented template. On macOS and Linux it is mode `0600`, an existing file is tightened to
+`0600`, and `notify`/`doctor` flag a file other users can read. On Windows mode bits do not
+describe access: pairmux sets no access list, the file inherits that of its directory (`%AppData%`
+is private to the user by default), and no permission check is made. There is no
+flag that takes a target: a URL on a command line would land in `ps`, shell history and the agent's
+transcript. An invalid entry is skipped and reported by its position, never quoted.
+
+What a notification contains: the terminal(s) as you would address them from the top of the tree
+(`worker/tests` for a sub-agent's terminal); each terminal's project, the basename of the directory
+it was created in (recorded by `new` as `cwd` in its metadata; a terminal created before that was
+recorded names none); the host name; and the command that attaches (`pairmux attach worker/tests`,
+or `pairmux --socket S attach NAME` for an endpoint that is not below the default one). Never
+terminal output, the prompt, or a full path. There is no option to leave the project out; for a
+different message use a `cmd` target.
+
+`notify add` is for the human. It fails with `E_HUMAN_ONLY` when any agent marker is set —
+`PAIRMUX_SCOPE`, `PAIRMUX_NAME`, or a variable agent CLIs export to their tool shells (`CLAUDECODE`,
+`CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`, `GEMINI_CLI`, `OPENCODE`) — whether or not stdin
+is a terminal. `notify` and `notify test` work everywhere. This is a guardrail for cooperative
+agents, not a boundary: the file belongs to the user and any process running as the user can edit
+it. No MCP tool configures targets.
+
+`notify` and `note` are one letter apart: `pairmux notify deploy "..."`, where `deploy` is a
+terminal (or more words follow), fails with a hint to use `pairmux note deploy "<text>"`, and
+`pairmux note add|test|status ...` with no terminal of that name points at `pairmux notify`.
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"sent","output":"source: /home/me/.config/pairmux/notify.conf\ntargets:\n  ntfy https://ntfy.sh\n","notified":[{"target":"desktop","status":"sent"},{"target":"ntfy https://ntfy.sh","status":"sent"}]}
+```
+
+`notify test` reports `status: issues` when any delivery failed. `doctor` lists the targets in
+effect (redacted) under `off-desk notify`.
+
 ### doctor
 
 Probe the environment. The first check, `backend`, names the selected backend, why it was chosen
 (for example `tmux is installed` or `tmux is not installed`), and the tmux version or the built-in
 server's socket path; it notes `tmux not installed (not required)` when relevant. The remaining
 checks cover state-namespace writability, per-shell completion tier (probed on an isolated throwaway
-endpoint of the selected backend), and the notification backend. A completed probe keeps `ok:true` and uses
+endpoint of the selected backend), the notification backend, and the off-desk `notify` targets in
+effect (redacted; a skipped entry, or on macOS and Linux a config file other users can read, is an issue). A completed probe keeps `ok:true` and uses
 `status:"ok"` when every required check passes or `status:"issues"` with a fix hint otherwise.
 Invalid arguments and invalid socket configuration still return a normal error envelope.
 

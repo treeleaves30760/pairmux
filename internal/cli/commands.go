@@ -153,6 +153,12 @@ func (c *Ctx) cmdNew(args []string) int {
 			cwd = wd
 		}
 	}
+	// The recorded directory is only ever read for its basename (the project an
+	// off-desk notification names); the pane gets cwd exactly as given.
+	metaCwd := cwd
+	if abs, err := filepath.Abs(cwd); err == nil && cwd != "" {
+		metaCwd = abs
+	}
 
 	// Pre-create the journal dir and a 0600 raw.log BEFORE opening the window so
 	// pipe-pane can attach with minimal delay (reduces the window in which the
@@ -221,7 +227,7 @@ func (c *Ctx) cmdNew(args []string) int {
 	// is exactly the cost this avoids. A failure is not fatal — classification
 	// falls back to reading the wording of the prompt, as it always did.
 	paneTTY, _ := c.Mux.PaneTTY(paneID)
-	meta := core.Meta{Name: name, PaneID: paneID, Tty: paneTTY, Shell: metaShell, Mode: mode, Socket: c.Mux.SocketName(), CreatedAt: time.Now().UTC()}
+	meta := core.Meta{Name: name, PaneID: paneID, Tty: paneTTY, Shell: metaShell, Mode: mode, Socket: c.Mux.SocketName(), CreatedAt: time.Now().UTC(), Cwd: metaCwd}
 	if err := j.WriteMeta(meta); err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
