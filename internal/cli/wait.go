@@ -12,7 +12,6 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/detect"
 	"github.com/treeleaves30760/pairmux/internal/journal"
-	"github.com/treeleaves30760/pairmux/internal/notify"
 	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/shape"
 	"github.com/treeleaves30760/pairmux/internal/shellhooks"
@@ -159,9 +158,13 @@ func (c *Ctx) cmdWait(args []string) int {
 	}
 
 	var extraNext []string
+	var summoned *summons
 	finish := func(t *waitTarget, e output.Envelope) int {
 		e.Terminal = t.name
 		e.Mode = string(t.term.Mode)
+		if summoned != nil {
+			e.Notified = summoned.deliveries()
+		}
 		if len(extraNext) > 0 {
 			e.Next = append(append([]string{}, extraNext...), e.Next...)
 		}
@@ -195,7 +198,10 @@ func (c *Ctx) cmdWait(args []string) int {
 	}
 
 	if notifyHuman {
-		if err := notify.Notify("pairmux", fmt.Sprintf("terminal %s needs your attention", strings.Join(names, ", "))); err != nil {
+		// Off-desk pushes go out in the background (see summonHuman); their
+		// outcome rides on whatever envelope ends the wait, as notified.
+		summoned = c.summonHuman(targets)
+		if summoned.desktop.Status != "sent" && !summoned.offDesk {
 			extraNext = append(extraNext, "notification failed — check the terminal manually")
 		}
 	}

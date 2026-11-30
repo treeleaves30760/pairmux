@@ -95,7 +95,7 @@ func Main(args []string) int {
 // noTerminalCommand reports commands that work without a multiplexer.
 func noTerminalCommand(cmd string) bool {
 	switch cmd {
-	case "help", "--help", "-h", "version", "--version", "doctor", "skill", "setup", "update":
+	case "help", "--help", "-h", "version", "--version", "doctor", "skill", "setup", "update", "notify":
 		return true
 	}
 	return false
@@ -140,6 +140,8 @@ func (c *Ctx) dispatch(rest []string) int {
 		return c.cmdNote(args)
 	case "report":
 		return c.cmdReport(args)
+	case "notify":
+		return c.cmdNotify(args)
 	case "tui", "ui":
 		return c.cmdTUI(args)
 	case "doctor":
@@ -318,6 +320,7 @@ human commands:
   attach [name]            take over a terminal (Ctrl-b d)   e.g. pairmux attach build
   watch  [--interval 2s]   live dashboard (Ctrl-C quits)     e.g. pairmux watch
   note   <name> <text...>  leave a message for the agent     e.g. pairmux note build "fixed the token"
+  notify [add|test]        off-desk push for wait --notify   e.g. pairmux notify test
   doctor                   probe backend + shell integration e.g. pairmux doctor
   update                   reinstall this uv tool from PyPI  e.g. pairmux update
   setup [--mcp] [--agent A] [--yes|--dry-run]  connect your coding agents   e.g. pairmux setup
