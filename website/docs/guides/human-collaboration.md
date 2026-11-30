@@ -77,7 +77,8 @@ pairmux --json wait review --human --notify --timeout 5m
 ```
 
 `--notify` uses `osascript` on macOS, `notify-send` on Linux, or Windows PowerShell on Windows,
-and is best-effort. `wait --human`
+and is best-effort. It also pushes to your phone or chat when you have set that up — see
+[Reach me when I'm away](#reach-me-when-im-away). `wait --human`
 returns on a note, on the handoff resolving without one (below), on pane death, or on the deadline;
 its default timeout is 300 seconds. A `status: timeout` means the human has not come yet: the `next`
 repeats that exact wait — conditions preserved, deadline doubled, never under 300 seconds — so
@@ -104,6 +105,73 @@ default), prompt with `Read-Host` instead; the handoff, attach, and note steps a
 ```bash
 pairmux --json peek review
 ```
+
+## Reach me when I'm away
+
+A desktop notification only helps if you are at the desk. Configure an off-desk target once and every
+`wait --notify` also goes there. With [ntfy](https://ntfy.sh) (subscribe to the same topic in its
+phone app; pick a long, unguessable topic name — anyone who knows it can read it):
+
+```bash
+pairmux notify add             # paste https://ntfy.sh/<your-unguessable-topic>, then Enter
+pairmux notify test            # your phone should buzz
+pairmux notify                 # what is configured (credentials redacted)
+```
+
+`notify add` reads the target from stdin so it stays out of your shell history, and writes it to
+`~/.config/pairmux/notify.conf` (`$XDG_CONFIG_HOME/pairmux/`, or `%AppData%\pairmux\` on
+Windows), created owner-only. Slack, Discord and Telegram webhooks, Bark, a generic JSON webhook,
+and `cmd <command line>` (anything you can script: mail, a pager, a home-automation call) work the
+same way; the [CLI reference](../cli-reference.md#notify) lists the formats.
+
+A file, rather than only an environment variable, because `wait --notify` runs in the *agent's*
+process, not your shell. An agent started from an IDE, a desktop app or an MCP host never sees your
+`~/.zshrc` exports. A sub-agent in a pairmux terminal does inherit the environment of whoever created
+that terminal, but that is only as good as the top of the chain. The file is read by every pairmux
+process running as you. `PAIRMUX_NOTIFY` (targets, space-separated) and `PAIRMUX_NOTIFY_CMD`
+override it per process when set, and `PAIRMUX_NOTIFY=off` silences off-desk delivery.
+
+**What is sent.** The terminal as you would attach to it from the top of the tree (a sub-agent's
+terminal is `worker/tests`, however deep the agent that waited), its project — the basename of the
+directory the terminal was created in, so `review` in one checkout is told from `review` in
+another — your host name, and the attach command:
+
+```text
+pairmux: worker/tests (shop-api) needs you
+Terminal worker/tests (shop-api) on devbox needs you.
+Attach: pairmux attach worker/tests
+```
+
+A wait over several terminals puts each on its own line, with its own project. A terminal created by
+a pairmux older than this feature has no recorded directory and names no project. Never terminal
+output, the prompt text, or a full path: the message leaves your machine, and the screen around a
+password prompt can hold things that must not. What you need to see is in the terminal you attach to.
+There is no switch to drop the project; if you want a different message, use a `cmd` target and
+compose it from the `PAIRMUX_NOTIFY_*` variables.
+
+**What the agent learns.** The envelope that ends the wait carries `notified`, one entry per
+delivery with the target redacted to its kind and host:
+
+```json
+"notified":[{"target":"desktop","status":"sent"},{"target":"ntfy https://ntfy.sh","status":"sent"}]
+```
+
+A push that fails is reported as `failed` and never fails or delays the wait; pushes are sent in the
+background while the wait blocks, at most 5 seconds each, and not retried. The timed-out wait's
+`next` already repeats `--notify`, so the summons is re-sent on each retry; a push for the same
+terminal within 60 seconds of the last one is `skipped`, which stops an agent looping on short waits
+from flooding your phone.
+
+Only you add targets: `notify add` is refused when it runs where an agent does (inside a pairmux
+terminal, or in a shell an agent CLI started — `CLAUDECODE`, `CODEX_SANDBOX`, `GEMINI_CLI`,
+`OPENCODE`), because a target an agent picked could be its own webhook or a `cmd` line that later
+runs in your other sessions. Agents may still run `pairmux notify` and `pairmux notify test`. This is
+a guardrail for cooperative agents, not a boundary: the file is yours, and anything running as you
+can edit it.
+
+Webhook URLs and bot tokens are credentials. pairmux never prints them (envelopes, `doctor` and
+errors show scheme and host only) and never passes them on a command line. They are not hidden from
+the agent: it runs as you and can read the file and its own environment.
 
 ## Secret prompts
 

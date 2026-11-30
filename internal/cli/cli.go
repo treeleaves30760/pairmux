@@ -95,7 +95,7 @@ func Main(args []string) int {
 // noTerminalCommand reports commands that work without a multiplexer.
 func noTerminalCommand(cmd string) bool {
 	switch cmd {
-	case "help", "--help", "-h", "version", "--version", "doctor", "skill", "update":
+	case "help", "--help", "-h", "version", "--version", "doctor", "skill", "update", "notify":
 		return true
 	}
 	return false
@@ -140,6 +140,8 @@ func (c *Ctx) dispatch(rest []string) int {
 		return c.cmdNote(args)
 	case "report":
 		return c.cmdReport(args)
+	case "notify":
+		return c.cmdNotify(args)
 	case "tui", "ui":
 		return c.cmdTUI(args)
 	case "doctor":

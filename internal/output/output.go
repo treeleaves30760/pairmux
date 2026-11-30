@@ -86,6 +86,18 @@ type Event struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// Delivery is one outcome of summoning the human (wait --notify, notify
+// test): the desktop notification, or one off-desk target. Target never
+// carries a credential — an off-desk target is its kind plus scheme and host
+// ("ntfy https://ntfy.sh"), a command hook just "cmd".
+type Delivery struct {
+	Target string `json:"target"`
+	// Status is sent, failed, skipped (rate-limited), or cancelled (the wait
+	// ended before the delivery finished, so the human was no longer needed).
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
 // ErrInfo is the error detail for a failed command.
 type ErrInfo struct {
 	Code    string `json:"code"`
@@ -107,8 +119,9 @@ type Envelope struct {
 	Output     string        `json:"output,omitempty"`
 	Truncated  *TruncInfo    `json:"truncated,omitempty"`
 	Terminals  []TerminalRow `json:"terminals,omitempty"`
-	Notes      []string      `json:"notes,omitempty"`  // human messages (pairmux note) the agent hasn't seen
-	Events     []Event       `json:"events,omitempty"` // fleet changes (events --wait)
+	Notes      []string      `json:"notes,omitempty"`    // human messages (pairmux note) the agent hasn't seen
+	Events     []Event       `json:"events,omitempty"`   // fleet changes (events --wait)
+	Notified   []Delivery    `json:"notified,omitempty"` // how the human was summoned (wait --notify)
 	Next       []string      `json:"next,omitempty"`
 	Error      *ErrInfo      `json:"error,omitempty"`
 }
@@ -239,6 +252,20 @@ func human(e Envelope) string {
 		for _, n := range e.Notes {
 			b.WriteString("  ")
 			b.WriteString(n)
+			b.WriteByte('\n')
+		}
+	}
+
+	// Summons outcomes (wait --notify, notify test).
+	if len(e.Notified) > 0 {
+		b.WriteString("notified:\n")
+		for _, d := range e.Notified {
+			b.WriteString("  ")
+			b.WriteString(pad(d.Status, 9))
+			b.WriteString(d.Target)
+			if d.Detail != "" {
+				b.WriteString("  (" + d.Detail + ")")
+			}
 			b.WriteByte('\n')
 		}
 	}
