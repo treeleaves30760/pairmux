@@ -240,7 +240,8 @@ history. They can produce large replies by design, because the selector is the c
 Separately, pairmux watches for a command that has gone **quiet with a prompt-shaped last line** — `[y/N]`, `password:`, a pager's `--More--`/`(END)`, "press any key". This refines `running` into the `awaiting-input` status. It is surfaced as a status only; pairmux never auto-answers.
 
 Secret-shaped prompts — password/passphrase/passcode, PIN, OTP/MFA/verification codes, API keys,
-tokens, and the standard sudo password translations for common locales — are classified as
+tokens, and the standard sudo password translations for common locales (zh, de, fr, ja, es, pt,
+ko, ru) — are classified as
 **secrets**. Instead of a "send this answer" hint, the reply says `do NOT guess or type secrets` and
 points at human handoff (`wait --human --notify`, which ends on a note or once the prompt is
 answered). The secret verdict comes from the pane's line discipline — echo suppressed while the

@@ -89,6 +89,12 @@ The stream covers one layer: the endpoint you run it against (`--socket`, `PAIRM
 default). With `--tree` it covers that layer and every live layer below, which is what a front end
 almost always wants.
 
+For a quick look from a shell, reduce each line to what changed:
+
+```bash
+pairmux events --tree | jq -c '{type, path, status: .terminal.status}'
+```
+
 ## Act: `pairmux --json <command>`
 
 Every action a front end offers is a pairmux command, run as a child process with `--json`, which
