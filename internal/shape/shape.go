@@ -42,8 +42,17 @@ var promptSPRe = regexp.MustCompile(`(?:\x1b\[[0-9;]*m)*%(?:\x1b\[[0-9;]*m)*[ ]{
 
 // CollapseCR resolves carriage-return overwrites the way a terminal would: a \r
 // returns the cursor to column zero so later bytes overwrite earlier ones. It
-// first normalises CRLF (\r\n) to LF, then for every resulting line keeps only
-// the content after the final remaining \r.
+// splits on LF, drops the run of \r that ends each LF-terminated line, then keeps
+// only the content after the final remaining \r. A run of \r before LF is the
+// line ending, not an overwrite: on a cooked tty a program that writes "\r\n"
+// reaches the journal as "\r\r\n" (ONLCR adds a \r), and a terminal shows the
+// line intact. Normalising only a single "\r\n" left "one\r" and lost the line.
+//
+// The model is last-segment-wins, not a cell-by-cell overwrite: "abcdef\rxy\n"
+// gives "xy", where a terminal would show "xycdef". Redraws normally erase the
+// line (ESC[K) or pad it, so a tail left from an earlier frame is noise. A final
+// line with no LF that ends in \r is still cleared ("47%\r" gives ""): zsh's
+// PROMPT_SP padding relies on that.
 //
 // A pre-pass rewrites each PROMPT_SP trailer (promptSPRe) to a single "\n":
 // its visual meaning is "keep the partial content, continue on a fresh line",
@@ -63,9 +72,12 @@ var promptSPRe = regexp.MustCompile(`(?:\x1b\[[0-9;]*m)*%(?:\x1b\[[0-9;]*m)*[ ]{
 func CollapseCR(b []byte) []byte {
 	b = promptSPRe.ReplaceAll(b, []byte("\n"))
 	b = dropEscapes(b)
-	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 	lines := bytes.Split(b, []byte("\n"))
 	for i, line := range lines {
+		if i < len(lines)-1 {
+			line = bytes.TrimRight(line, "\r") // \r+\n is a line end, not an overwrite
+		}
+		lines[i] = line
 		if idx := bytes.LastIndexByte(line, '\r'); idx >= 0 {
 			lines[i] = line[idx+1:]
 		}

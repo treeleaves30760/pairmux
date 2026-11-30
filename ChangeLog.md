@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   post images for X and Threads (`*.png` and `*.zh-TW.png`), rendered from `promo.html` by
   `render.sh` (headless Chrome). The copy is plainer: "real terminal" instead of PTY jargon.
 
+### Fixed
+
+- **Output lines a program ends with `\r\n` itself are no longer lost.** On a cooked tty such a
+  line reaches the journal as `line\r\r\n`; carriage-return collapsing treated the extra `\r` as an
+  overwrite and kept nothing, so `run` output, `log` (including `--cmd` and `--grep`), `peek`,
+  `wait --pattern`, `wait --done` output, the TUI preview and prompt detection all missed those
+  lines. A run of `\r` immediately before `\n` is now read as the line ending. Views of the
+  rendered screen were not affected.
+
 ## [1.7.0] - 2026-11-27
 
 ### Added
