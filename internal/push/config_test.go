@@ -81,7 +81,12 @@ func TestLoadReportsBadEntriesByNumber(t *testing.T) {
 	}
 }
 
-func TestAppendTargetCreatesOwnerOnlyFile(t *testing.T) {
+// TestAppendTarget checks the cross-platform contract — the file and its
+// directory are created, valid targets are appended under one header, a bad
+// one is rejected without touching the file — and, where mode bits mean
+// something (not Windows, whose ACLs they do not describe), that the file is
+// owner-only and an append tightens a loosened one.
+func TestAppendTarget(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", "notify.conf")
 	if _, err := AppendTarget(path, "https://ntfy.sh/one"); err != nil {
 		t.Fatal(err)
@@ -89,10 +94,18 @@ func TestAppendTargetCreatesOwnerOnlyFile(t *testing.T) {
 	if _, err := AppendTarget(path, "cmd page-me"); err != nil {
 		t.Fatal(err)
 	}
+	before, _ := os.ReadFile(path)
 	if _, err := AppendTarget(path, "not a target"); err == nil {
 		t.Fatal("bad target appended")
 	}
-	if runtime.GOOS != "windows" {
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatal("a rejected target changed the file")
+	}
+	if runtime.GOOS == "windows" {
+		if LoosePermissions(path) {
+			t.Fatal("LoosePermissions must not judge Windows mode bits")
+		}
+	} else {
 		st, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
@@ -109,13 +122,12 @@ func TestAppendTargetCreatesOwnerOnlyFile(t *testing.T) {
 		if !LoosePermissions(path) {
 			t.Fatal("0644 not reported as loose")
 		}
-		// Appending tightens a loosened file again.
-		if _, err := AppendTarget(path, "https://ntfy.sh/two"); err != nil {
-			t.Fatal(err)
-		}
-		if LoosePermissions(path) {
-			t.Fatal("append left the file readable by others")
-		}
+	}
+	if _, err := AppendTarget(path, "https://ntfy.sh/two"); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && LoosePermissions(path) {
+		t.Fatal("append left the file readable by others")
 	}
 	cfg := load(envOf(nil), path)
 	if kinds(cfg.Targets) != "ntfy,cmd,ntfy" || len(cfg.Problems) != 0 {
@@ -124,6 +136,15 @@ func TestAppendTargetCreatesOwnerOnlyFile(t *testing.T) {
 	data, _ := os.ReadFile(path)
 	if strings.Count(string(data), "# pairmux off-desk notifications") != 1 {
 		t.Fatalf("header written %d times", strings.Count(string(data), "# pairmux off-desk notifications"))
+	}
+}
+
+// TestParseFileCRLF: a config file saved by a Windows editor has CRLF lines.
+func TestParseFileCRLF(t *testing.T) {
+	targets, problems := ParseFile(strings.NewReader("# c\r\nhttps://ntfy.sh/a\r\n\r\ncmd page-me --now\r\n"))
+	if kinds(targets) != "ntfy,cmd" || len(problems) != 0 || targets[1].Cmd != "page-me --now" ||
+		targets[0].URL.Path != "/a" {
+		t.Fatalf("targets=%+v problems=%v", targets, problems)
 	}
 }
 

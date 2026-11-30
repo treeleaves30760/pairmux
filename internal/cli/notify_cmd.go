@@ -107,8 +107,11 @@ func isNotifyAction(s string) bool {
 	return false
 }
 
-// terminalExists reports, without emitting anything, whether ref names a
-// terminal (live or dead) — a plain name in this layer or a path below it.
+// terminalExists reports, without emitting anything and without asking the
+// multiplexer, whether ref names a terminal (live or dead) — a plain name in
+// this layer or a path below it. It reads state only, so with no tmux, no
+// server or an unusable backend it still answers (false unless state says
+// otherwise) instead of failing.
 func (c *Ctx) terminalExists(ref string) bool {
 	segs := strings.Split(ref, "/")
 	for _, s := range segs {
@@ -116,16 +119,11 @@ func (c *Ctx) terminalExists(ref string) bool {
 			return false
 		}
 	}
-	m := c.Mux
-	if len(segs) > 1 {
-		socket := c.Mux.SocketName()
-		for _, s := range segs[:len(segs)-1] {
-			socket = state.ChildSocket(socket, s)
-		}
-		m = c.layer(socket)
+	socket := c.Mux.SocketName()
+	for _, s := range segs[:len(segs)-1] {
+		socket = state.ChildSocket(socket, s)
 	}
-	_, err := state.ResolveAt(m, c.StateDir, segs[len(segs)-1])
-	return err == nil
+	return state.Known(c.StateDir, c.Mux.Backend(), socket, segs[len(segs)-1])
 }
 
 // describePush renders the configuration in effect, credentials redacted.

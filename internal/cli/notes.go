@@ -31,6 +31,12 @@ func (c *Ctx) cmdNote(args []string) int {
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
 	}
+	// `note add|test|status ...` with no such terminal is almost certainly a
+	// notify command. Decided from state alone, before any multiplexer call, so
+	// the hint does not depend on tmux being installed.
+	if isNotifyAction(pos[0]) && !c.terminalExists(pos[0]) {
+		return c.fail(output.CodeNoTerminal, fmt.Sprintf("no terminal %q", pos[0]), notifyMixupHint(pos[0]))
+	}
 	name := pos[0]
 	if rc, rejected := c.resolveTarget(&name); rejected {
 		return rc
@@ -40,9 +46,6 @@ func (c *Ctx) cmdNote(args []string) int {
 	term, err := state.ResolveAt(c.Mux, c.StateDir, name)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
-			if isNotifyAction(pos[0]) {
-				return c.fail(output.CodeNoTerminal, fmt.Sprintf("no terminal %q", pos[0]), notifyMixupHint(pos[0]))
-			}
 			return c.noTerminal(name)
 		}
 		return c.muxErr(err)

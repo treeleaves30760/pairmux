@@ -121,7 +121,8 @@ pairmux notify                 # what is configured (credentials redacted)
 
 `notify add` reads the target from stdin so it stays out of your shell history, and writes it to
 `~/.config/pairmux/notify.conf` (`$XDG_CONFIG_HOME/pairmux/`, or `%AppData%\pairmux\` on
-Windows), created owner-only. Slack, Discord and Telegram webhooks, Bark, a generic JSON webhook,
+Windows), created owner-only on macOS and Linux (mode `0600`; on Windows it inherits your
+profile directory's access list). Slack, Discord and Telegram webhooks, Bark, a generic JSON webhook,
 and `cmd <command line>` (anything you can script: mail, a pager, a home-automation call) work the
 same way; the [CLI reference](../cli-reference.md#notify-v180) lists the formats.
 
