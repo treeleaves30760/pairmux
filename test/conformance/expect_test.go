@@ -45,6 +45,24 @@ func differ[T any](t *testing.T, e *endpoint, id, what string, got, wantTmux, wa
 		what, e.kind, got, want, label, id, d.Summary)
 }
 
+// osBug asserts a known bug that only one OS shows, on one backend: got must
+// be buggy on that OS and fixed (!buggy) elsewhere. Seeing the fixed value
+// where the bug is expected means it was fixed: remove the entry.
+func osBug(t *testing.T, e *endpoint, id, what string, got, buggy bool) {
+	t.Helper()
+	if _, ok := deviationByID[id]; !ok {
+		t.Fatalf("deviation %q is not in the deviation table", id)
+	}
+	if got == buggy {
+		return
+	}
+	if buggy {
+		t.Errorf("%s (%s): known bug %q is no longer observed; remove it from the table", what, e.kind, id)
+	} else {
+		t.Errorf("%s (%s): got %v; known bug %q now shows on this OS too (a NEW difference)", what, e.kind, got, id)
+	}
+}
+
 // TestDeviationTable keeps the table honest: every entry names both
 // behaviours and the file:line that causes it, and IDs are unique.
 func TestDeviationTable(t *testing.T) {

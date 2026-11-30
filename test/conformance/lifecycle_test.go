@@ -4,8 +4,10 @@ package conformance
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -273,30 +275,44 @@ func TestNewWindowShell(t *testing.T) {
 	unixOnly(t, "the default shell there is cmd.exe; covered by the CLI integration suite")
 	eachBackend(t, func(t *testing.T, e *endpoint) {
 		p := e.create(t, "shell", nil)
-		info, ok := e.listed(t, p.id)
-		same(t, e, "shell listed", ok, true)
+		// On tmux the pane starts as the pairmux helper (__pane-exec), which
+		// reads the environment hand-off and only then execs the shell; a
+		// shell has no start gate. Until that exec, CurrentCmd is the helper's
+		// name and typed input is only echoed by the tty, so wait for the shell
+		// itself: CurrentCmd no longer the helper, and its prompt on screen.
+		var info mux.PaneInfo
+		waitFor(t, waitLong, "the shell to replace the pane helper", func() (bool, string) {
+			var ok bool
+			info, ok = e.listed(t, p.id)
+			return ok && info.CurrentCmd != "pmxconf", fmt.Sprintf("%+v", info)
+		})
+		e.waitScreen(t, p, "$")
 		// tmux reports the process name the OS has for the pane's foreground
-		// process (macOS runs /bin/sh as bash); the built-in server reports the
-		// base name of the argv it started (deviation current-command).
+		// process (macOS runs /bin/sh as bash; Linux reports the name it was
+		// executed by, sh); the built-in server reports the base name of the
+		// argv it started (deviation current-command).
 		if e.builtin() {
 			same(t, e, "shell CurrentCmd", info.CurrentCmd, "sh")
-		} else if info.CurrentCmd != "sh" && info.CurrentCmd != "bash" && info.CurrentCmd != "dash" {
-			t.Errorf("shell CurrentCmd (tmux): %q, want the /bin/sh process name", info.CurrentCmd)
+		} else if want := map[string]string{"darwin": "bash"}[runtime.GOOS]; want != "" {
+			same(t, e, "shell CurrentCmd", info.CurrentCmd, want)
+		} else {
+			same(t, e, "shell CurrentCmd", info.CurrentCmd, "sh")
 		}
-		// The quotes split the marker so the echoed command line cannot match.
+		// The quotes split the marker so the echoed command line cannot match;
+		// the result is searched anywhere in a row, after whatever prompt.
 		if err := e.m.SendLiteral(p.id, `echo "ze""ro=[$0]"`); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.m.SendKeys(p.id, "Enter"); err != nil {
 			t.Fatal(err)
 		}
-		screen := e.waitScreen(t, p, "zero=[")
+		zeroRe := regexp.MustCompile(`zero=\[[^]]*\]`)
 		var zero string
-		for _, l := range strings.Split(screen, "\n") {
-			if strings.HasPrefix(l, "zero=[") {
-				zero = l
-			}
-		}
+		waitFor(t, waitLong, "the shell to print $0", func() (bool, string) {
+			screen, err := e.m.CapturePane(p.id, 0)
+			zero = zeroRe.FindString(screen)
+			return err == nil && zero != "", screen
+		})
 		differ(t, e, "shell-login", "$0 of the default shell", zero, "zero=[-sh]", "zero=[/bin/sh]")
 
 		if err := e.m.SendLiteral(p.id, exe+" "+fixtureCmd+" sleep\n"); err != nil {
@@ -445,6 +461,17 @@ func TestKillServerKillsAll(t *testing.T) {
 		sock := e.socketPaths()[0]
 		_, err := os.Lstat(sock)
 		differ(t, e, "tmux-socket-left", "socket file after KillServer", err == nil, true, false)
+		if e.builtin() {
+			// The log is removed on a clean exit on Unix; on Windows it stays
+			// (known bug windows-log-left).
+			logPath := e.socketPaths()[2]
+			waitFor(t, waitLong, "log to settle", func() (bool, string) {
+				_, err := os.Lstat(logPath)
+				return err != nil || runtime.GOOS == "windows", ""
+			})
+			_, err := os.Lstat(logPath)
+			osBug(t, e, "windows-log-left", "server log file after a clean exit", err == nil, runtime.GOOS == "windows")
+		}
 		for pid, role := range fixturePIDs(e.pidDir) {
 			waitFor(t, waitLong, role+" to die with the server", func() (bool, string) { return !alive(pid), "" })
 		}

@@ -18,6 +18,7 @@ import (
 // while CapturePane, PaneScreen, PaneAudience and ListManaged run alongside
 // without error.
 func TestConcurrentOnePane(t *testing.T) {
+	unixOnly(t, inputOnWindows)
 	eachBackend(t, func(t *testing.T, e *endpoint) {
 		k := newKeylog(t, e, false)
 		const senders, per = 8, 25

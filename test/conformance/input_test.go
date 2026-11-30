@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// inputOnWindows is why the byte-exact input tests do not run on Windows.
+const inputOnWindows = "byte-exact input through ConPTY is not part of this suite (unverified)"
+
 // keylog is a pane running the key-logger fixture: every byte the program
 // reads is appended to file, so input is compared byte for byte.
 type keylog struct {
@@ -23,7 +26,6 @@ type keylog struct {
 
 func newKeylog(t *testing.T, e *endpoint, app bool) *keylog {
 	t.Helper()
-	unixOnly(t, "byte-exact input through ConPTY is not part of this suite (unverified)")
 	k := &keylog{e: e, file: filepath.Join(e.dir, fmt.Sprintf("keys-%d", e.seq.Add(1)))}
 	args := []string{k.file}
 	if app {
@@ -62,6 +64,7 @@ func (k *keylog) received(t *testing.T, n int, send func() error) []byte {
 // empty string sends nothing and is not an error. Text over ~16 KiB differs
 // (known bug literal-size-limit).
 func TestSendLiteral(t *testing.T) {
+	unixOnly(t, inputOnWindows)
 	eachBackend(t, func(t *testing.T, e *endpoint) {
 		k := newKeylog(t, e, false)
 		cases := []struct{ name, text string }{
@@ -124,6 +127,7 @@ var sendKeyBytes = func() map[string]string {
 // DECCKM (application cursor) mode. Home/End (deviation home-end) and a name
 // outside the allowlist (deviation unknown-key) differ.
 func TestSendKeys(t *testing.T) {
+	unixOnly(t, inputOnWindows)
 	eachBackend(t, func(t *testing.T, e *endpoint) {
 		k := newKeylog(t, e, false)
 		// Raw mode: C-c, C-z, C-s and C-q are bytes here, not signals or flow control.
