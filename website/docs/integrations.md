@@ -18,6 +18,7 @@ handling) instead of reimplementing them.
 | a GUI, dashboard or editor panel | `pairmux events --tree` (stream) | `pairmux --json <command>` |
 | a supervisor agent (shell tool) | `pairmux events --tree --wait` | `pairmux <command>` |
 | a supervisor agent (MCP) | the `pairmux_events` tool | the other `pairmux_*` tools |
+| a coding agent on your own machine | — | [`pairmux setup`](./cli-reference.md#setup-v180) (v1.8.0+; skill, optional MCP) |
 | a plugin that teaches an agent pairmux | — | [`pairmux skill install`](./skills.md) |
 
 ## Follow: `pairmux events`
@@ -88,6 +89,12 @@ The rows are the `ls` rows: `name`, `status` (`running`, `idle`, `awaiting-input
 The stream covers one layer: the endpoint you run it against (`--socket`, `PAIRMUX_SOCKET`, or the
 default). With `--tree` it covers that layer and every live layer below, which is what a front end
 almost always wants.
+
+For a quick look from a shell, reduce each line to what changed:
+
+```bash
+pairmux events --tree | jq -c '{type, path, status: .terminal.status}'
+```
 
 ## Act: `pairmux --json <command>`
 
@@ -211,8 +218,14 @@ Answering a credential prompt is the human's job, done by attaching.
 
 ## MCP and skills
 
+To connect the coding agents on your own machine, run `pairmux setup` (v1.8.0+): it installs the skill for
+each detected agent, and with `--mcp` registers the MCP server with Claude Code, Codex, Cursor and
+OpenCode (see the [CLI reference](./cli-reference.md#setup-v180)). The rest of this section is the
+manual form, which also works on v1.7.0 and older.
+
 `pairmux mcp serve` exposes the same operations as typed MCP tools over stdio (`pairmux_new`,
 `pairmux_run`, `pairmux_wait`, `pairmux_events`, …) for any MCP client. Each tool returns the
-`pairmux.v1` envelope as structured content. `pairmux skill install` installs the agent skill that
+`pairmux.v1` envelope as structured content. Configure a client to launch `pairmux` with the
+arguments `["mcp", "serve"]`; the surrounding key varies by client. `pairmux skill install` installs the agent skill that
 teaches an agent when and how to use all of this, including how to supervise sub-agents. See
 [Agent Skills](./skills.md).

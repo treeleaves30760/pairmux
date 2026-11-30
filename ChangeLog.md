@@ -37,10 +37,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PAIRMUX_PEEK_AS` (which `mcp serve` sets once per server process), else the pairmux terminal the
   caller runs in, else `default`, so one agent's look does not consume another's diff. MCP:
   `diff` and `as` on `pairmux_peek`.
+- **`pairmux setup` connects the coding agents on this machine in one step.** It detects the agents
+  in the home directory with the same checks as `skill install -t all`, prints a plan of what it
+  will write where, and installs the skill for each through the same code as `skill install`.
+  With `--mcp` it also registers `pairmux mcp serve` user-globally with Claude Code, Codex, Cursor
+  and OpenCode; MCP is off by default: the skill and the MCP server expose the same operations, and
+  the 12 MCP tool schemas (about 10 KB) load into every session while the skill's front matter is
+  about 1 KB. Registration goes through the agent's own CLI when it is on PATH (`claude mcp add --scope
+  user`, `codex mcp add`, `opencode mcp add --global`). Otherwise Cursor's `mcp.json` gets a JSON
+  insertion that leaves every other byte unchanged and Codex's `config.toml` gets an appended
+  `[mcp_servers.pairmux]` table, each after a timestamped backup and through an atomic rename. A
+  file with comments, a parse error or an unknown shape is not edited, `~/.claude.json` is never
+  edited, and in those cases setup prints the snippet and the path instead. The registered command
+  is the absolute path of the `pairmux` found on PATH, as found rather than a link's
+  version-specific target; without one, the running executable is used, with a warning in the plan
+  when its path looks version-specific (Homebrew `Cellar`, uv's tool directory, a version-number
+  directory). A temporary executable (a `uvx` run) is never registered. An existing entry is never
+  changed, so a second run reports `unchanged`; one whose command no longer exists is reported
+  `stale` with the commands that replace it. Cursor's skill is installed at user level: setup
+  reports it as covered when the skill is in `~/.claude/skills`, which Cursor also reads, and
+  otherwise installs to `~/.cursor/skills`. This follows Cursor's documentation and was not checked
+  against a running Cursor; `skill install -t cursor` stays project-relative. The top-level help and the
+  README's "Teach your agent" section now lead with `pairmux setup`. At a person's terminal setup asks
+  before writing; run by an agent, through a pipe or with `--json`, it never prompts and writes
+  only with `--yes` (status `planned` otherwise). `--dry-run` writes nothing, and `--agent`,
+  `--no-skill` and `--no-mcp` narrow it. A failed step is reported as the new `E_SETUP` error code
+  after the other steps have run. The MCP registration through each agent's CLI was checked
+  against Claude Code, Codex and OpenCode in a temporary home directory on macOS; Windows is not
+  tested yet.
 
 - **Promo images in English and Traditional Chinese.** `assets/promo/` holds a README banner and
   post images for X and Threads (`*.png` and `*.zh-TW.png`), rendered from `promo.html` by
   `render.sh` (headless Chrome). The copy is plainer: "real terminal" instead of PTY jargon.
+
+### Changed
+
+- **The README is a short front page, with a Traditional Chinese twin.** `README.md` drops from
+  779 to about 130 lines: what pairmux is for, install one-liners (`uv tool install pairmux` first),
+  a quickstart, the human-handoff example, when to use it, and links. `README.zh-TW.md` has the same
+  structure, and each file links to the other. The reference material it carried (update policy,
+  Windows details, platform notes, RPM and APT migration, installing from a clone, backends, the
+  envelope, completion modes, state, skills and MCP) lives on the documentation site, which gains
+  the few parts it lacked: "Why pairmux" and "When to use it" in Getting Started, a safe
+  secret-handoff rehearsal in the human collaboration guide, the sudo locales pairmux recognizes,
+  and an `events` one-liner in Integrations.
+### Fixed
+
+- **Output lines a program ends with `\r\n` itself are no longer lost.** On a cooked tty such a
+  line reaches the journal as `line\r\r\n`; carriage-return collapsing treated the extra `\r` as an
+  overwrite and kept nothing, so `run` output, `log` (including `--cmd` and `--grep`), `peek`,
+  `wait --pattern`, `wait --done` output, the TUI preview and prompt detection all missed those
+  lines. A run of `\r` immediately before `\n` is now read as the line ending. Views of the
+  rendered screen were not affected.
 
 ## [1.7.0] - 2026-11-27
 
