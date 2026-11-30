@@ -281,7 +281,7 @@ func TestHelpText(t *testing.T) {
 	c.printHelp()
 	s := buf.String()
 	for _, cmd := range []string{"new", "run", "peek", "wait", "send", "log", "ls", "kill",
-		"attach", "watch", "note", "doctor", "update", "skill install", "mcp serve"} {
+		"attach", "watch", "note", "doctor", "update", "setup", "skill install", "mcp serve"} {
 		if !strings.Contains(s, cmd) {
 			t.Errorf("help missing %q", cmd)
 		}

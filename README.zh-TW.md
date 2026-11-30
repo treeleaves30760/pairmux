@@ -103,6 +103,13 @@ pairmux --json note deploy "entered the staging password"      # optional: tell 
 ## 教會你的 agent
 
 ```bash
+pairmux setup
+```
+
+它會找出這台電腦上的 coding agent，先列出要寫入的內容，再為每個 agent 安裝 skill；加上 `--mcp`
+也會註冊 MCP server。需要 pairmux 1.8.0 以上版本。使用較舊的版本，或只想安裝 skill 時：
+
+```bash
 pairmux skill install --target all   # every supported agent whose config directory exists
 ```
 

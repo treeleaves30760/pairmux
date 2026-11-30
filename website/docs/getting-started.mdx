@@ -449,6 +449,51 @@ completion-detection tier each shell reaches. Fish 4+ emits compatible OSC 133 m
 without a ready mark degrades to a `$status` sentinel. PowerShell reports `hooks-no-C`. See
 [Concepts](./concepts.md#completion-detection-and-the-idle-backstop).
 
+## Connect your coding agent
+
+From **v1.8.0**, one command teaches the coding agents on this machine to use pairmux (on v1.7.0
+and older, use the [by-hand steps](#by-hand) below):
+
+```bash
+pairmux setup
+```
+
+It finds the agents installed in your home directory (Claude Code, Codex, OpenCode, Gemini CLI and
+the other [skill targets](./skills.md)), prints what it will write where, asks, and then installs
+the pairmux [skill](./skills.md) for each. Restart the agent and ask it something like *"Use
+pairmux to open a Python REPL, compute 2\*\*100 in it, and leave it open for me"*; then run
+`pairmux ls` to watch or take over the terminal it opened.
+
+- `pairmux setup --dry-run` shows the plan and writes nothing; `--agent codex` limits it to one
+  agent; `--yes` applies without asking.
+- `pairmux setup --mcp` also registers `pairmux mcp serve` as an MCP server with Claude Code,
+  Codex, Cursor and OpenCode. It is optional: the skill and the MCP server expose the same
+  operations, and the skill drives them through the agent's shell tool. An MCP client loads all 12
+  tool schemas (about 10 KB) into every session, while the skill costs about 1 KB of front matter
+  until it is used. Use MCP when your client prefers typed tools or has no shell tool.
+- Cursor gets the skill at user level: it also reads `~/.claude/skills/`, so when Claude Code's copy
+  is there setup does not add a second one; otherwise it installs to `~/.cursor/skills/`.
+- Run by an agent, or with output piped, setup never prompts: it prints the plan and the
+  `pairmux setup --yes` command that applies it.
+- Running it again changes nothing that is already set up. It uses each agent's own CLI
+  (`claude mcp add`, `codex mcp add`, `opencode mcp add`) when it is on PATH, backs up any config
+  file it edits, and prints the snippet for you instead of editing a file it cannot change safely.
+  See the [CLI reference](./cli-reference.md#setup-v180) for the exact rules.
+
+### By hand
+
+This works on every version, including v1.7.0. `pairmux skill install -t <agent>` (or `-t all`)
+installs the skill alone. For MCP, add
+this server to your client's MCP configuration (the surrounding key varies by client); use an
+absolute path if the client is a GUI app that does not see your shell's PATH:
+
+```json
+{
+  "command": "pairmux",
+  "args": ["mcp", "serve"]
+}
+```
+
 ## Quick start
 
 Every command that emits a single pairmux response accepts `--json` for a machine-readable
@@ -540,6 +585,7 @@ straight to the pane; see [human collaboration](./guides/human-collaboration.md#
 - [CLI Reference](./cli-reference.md) — every command and flag, plus the full envelope schema.
 - [Concepts](./concepts.md) — why pairmux is built the way it is: the two terminal backends, endpoint-isolated journals, completion modes, and the idle backstop.
 - [Long-running commands guide](./guides/long-running-commands.md) — the complete run/wait/peek playbook.
+- [`pairmux setup`](./cli-reference.md#setup-v180) (v1.8.0+) — connect your coding agents (skill, optional MCP) in one step.
 - [Agent Skills](./skills.md) — install targets and the repeatable cross-agent benchmark runner.
 - [Agent hierarchy](./guides/agent-hierarchy.md) — agents that run their own sub-agents, and how to supervise them.
 - [The TUI](./guides/tui.md) — a tour of the console where you watch and steer the agent tree.
