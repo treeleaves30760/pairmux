@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
 func intp(v int) *int     { return &v }
@@ -330,5 +331,28 @@ func TestHumanExportBlock(t *testing.T) {
 	Emit(&b, false, Envelope{OK: true, Status: "exported", Export: &ExportInfo{Path: "-", Format: "html"}})
 	if !strings.Contains(b.String(), "redaction OFF") {
 		t.Errorf("no-redact not shown:\n%s", b.String())
+	}
+}
+
+func TestApprovalAgeInListing(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	cases := map[string]string{
+		"2026-12-01T11:59:30Z": "30s",
+		"2026-12-01T11:48:00Z": "12m",
+		"2026-12-01T09:00:00Z": "3h",
+		"2026-11-28T12:00:00Z": "3d",
+		"2026-12-01T12:05:00Z": "0s", // clock skew
+		"nope":                 "",
+	}
+	for in, want := range cases {
+		if got := approvalAge(in, now); got != want {
+			t.Errorf("approvalAge(%q) = %q, want %q", in, got, want)
+		}
+	}
+	var b strings.Builder
+	writeTerminals(&b, []TerminalRow{{Name: "t", Status: "idle", Mode: "hooks",
+		Approval: &Approval{Command: "git push -f", RequestedAt: time.Now().Add(-90 * time.Minute).UTC().Format(time.RFC3339)}}})
+	if !strings.Contains(b.String(), "[approval: git push -f, requested 1h ago]") {
+		t.Errorf("listing = %q", b.String())
 	}
 }

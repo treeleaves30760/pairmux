@@ -56,6 +56,11 @@ const (
 	// acted, which is what tells a later wait that the note it was answering
 	// has been dealt with.
 	EvSent EventType = "sent"
+	// EvApproval records that an approval policy rule held a command back for
+	// a human's decision instead of sending it (Text says which). Like EvSent
+	// it marks the agent acting: the notes delivered with that reply are seen.
+	// The decision itself is an EvNote carrying Decision.
+	EvApproval EventType = "approval"
 )
 
 // Event is one line of index.jsonl.
@@ -66,6 +71,9 @@ type Event struct {
 	Offset   int64     `json:"offset,omitempty"` // byte offset into raw.log
 	ExitCode *int      `json:"exit_code,omitempty"`
 	Text     string    `json:"text,omitempty"` // command line, or note body
+	// Decision marks an EvNote as a human's answer to an approval request:
+	// "approved" or "denied". Empty on every other event.
+	Decision string `json:"decision,omitempty"`
 }
 
 // Meta is meta.json for one terminal.
@@ -82,4 +90,8 @@ type Meta struct {
 	Mode      Mode      `json:"mode"`
 	Socket    string    `json:"socket"`
 	CreatedAt time.Time `json:"created_at"`
+	// Cwd is the absolute directory the terminal was created in (new --cwd, else
+	// the creating process's). Off-desk notifications name its basename as the
+	// project. Empty for terminals created before it was recorded.
+	Cwd string `json:"cwd,omitempty"`
 }
