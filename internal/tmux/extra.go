@@ -29,9 +29,16 @@ func (c *Client) HasSession() bool {
 // doctor's cleanup of throwaway sockets, and the teardown of a nested layer's
 // endpoint, which belongs to exactly one terminal and dies with it. Never the
 // endpoint the caller is itself working on.
+//
+// Like KillWindowOf it also ends the process group of every pane's program,
+// which tmux's hang-up alone does not (see procs.go).
 func (c *Client) KillServer() error {
-	_, err := c.run("kill-server")
-	return err
+	groups := c.paneGroups("-a")
+	if _, err := c.run("kill-server"); err != nil {
+		return err
+	}
+	c.hangUp(groups)
+	return nil
 }
 
 // PaneTTY returns the terminal device backing a pane. A pane keeps the same

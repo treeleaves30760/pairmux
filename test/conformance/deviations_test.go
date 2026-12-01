@@ -74,11 +74,15 @@ var deviations = []deviation{
 		Cause: "internal/tmux/tmux.go:232 internal/muxd/keys.go:103"},
 
 	// Lifecycle.
-	{ID: "kill-process-group", Bug: true,
-		Summary: "BUG (macOS observed; Linux not asserted): tmux KillWindowOf/KillServer leave a process the pane's program started in its own process group running",
-		Tmux:    "the pane's program gets SIGHUP; a child in its process group survives (reparented to launchd)",
-		Builtin: "the whole process group gets SIGHUP, then SIGKILL after a grace period",
-		Cause:   "internal/tmux/tmux.go:298-300 internal/pty/pty_unix.go:180-189"},
+	{ID: "kill-busy-program", Summary: "KillWindowOf/KillServer on a pane whose program is still running 2s after the hang-up (it ignores SIGHUP, or a shell's exit trap is still running)",
+		Tmux:    "left running, with its group, to finish its hang-up handling; the rest of a group is signalled only once its program has exited",
+		Builtin: "SIGKILL to the whole group after 2s, the program included",
+		Cause:   "internal/tmux/procs_unix.go:47 internal/pty/pty_unix.go:185-188"},
+	{ID: "kill-server-sigkill", Bug: true,
+		Summary: "BUG (built-in, Unix): KillServer does not SIGKILL a pane's process group that outlives SIGHUP: the server exits as soon as every pane's program has, before the SIGKILL its pty started 2s earlier is due",
+		Tmux:    "every pane's process group gets SIGHUP, then SIGKILL after 2s (KillServer waits for it)",
+		Builtin: "SIGHUP only; a group member that ignores SIGHUP survives the server",
+		Cause:   "internal/pty/pty_unix.go:185-188 internal/muxd/server.go:321-332"},
 
 	{ID: "late-server-revival", Bug: true,
 		Summary: "BUG (intermittent): after concurrent EnsureSession calls, a server spawned by a losing call can take the endpoint over once KillServer has stopped the winner, so a server answers again after KillServer (it idles out after 30s)",

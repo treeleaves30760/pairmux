@@ -35,6 +35,9 @@ type Client struct {
 	runner runner
 	// input runs commands that read standard input (load-buffer -).
 	input inputRunner
+	// procs signals the process groups of killed panes (see procs.go); nil
+	// signals nothing.
+	procs paneProcs
 	// noPasteS records a tmux too old for paste-buffer -S (see SendLiteral).
 	noPasteS atomic.Bool
 	// paneExec overrides paneexec.Executable, for tests.
@@ -56,7 +59,7 @@ func New(socket string) *Client {
 	if socket == "" {
 		socket = core.DefaultSocket
 	}
-	return &Client{Socket: socket, runner: execRunner, input: execInputRunner}
+	return &Client{Socket: socket, runner: execRunner, input: execInputRunner, procs: osProcs{}}
 }
 
 var _ mux.Mux = (*Client)(nil)
@@ -320,10 +323,15 @@ func (c *Client) ListManaged() ([]PaneInfo, error) {
 	return infos, nil
 }
 
-// KillWindowOf kills the window containing the given pane.
+// KillWindowOf kills the window containing the given pane, and then the
+// process group of each of its panes' programs (see procs.go).
 func (c *Client) KillWindowOf(paneID string) error {
-	_, err := c.run("kill-window", "-t", paneID)
-	return err
+	groups := c.paneGroups("-t", paneID)
+	if _, err := c.run("kill-window", "-t", paneID); err != nil {
+		return err
+	}
+	c.hangUp(groups)
+	return nil
 }
 
 // AttachArgv returns the argv a caller would exec to attach interactively.
