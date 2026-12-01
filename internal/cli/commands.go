@@ -504,7 +504,7 @@ func (c *Ctx) cmdRun(args []string) int {
 func (c *Ctx) settleForDispatch(name string, term *state.Terminal, j *journal.Journal) (rc int, failed bool) {
 	bounded := shellhooks.SentinelHasBoundary(term.Meta.Shell)
 	if pending, ok, perr := j.PendingCmd(); perr == nil && ok {
-		res, _ := waitDone(j, pending.Offset, term.Mode, bounded, 0, term.Meta.Tty)
+		res := settledCompletion(j, pending.Offset, term.Mode, bounded)
 		if res.Outcome != detect.OutcomeDone {
 			return c.fail(output.CodeBusy, "a command is still running", fmt.Sprintf("pairmux peek %s", name)), true
 		}
@@ -512,6 +512,28 @@ func (c *Ctx) settleForDispatch(name string, term *state.Terminal, j *journal.Jo
 		_ = j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: pending.CmdID, ExitCode: &ec, Offset: res.MarkStart})
 	}
 	return 0, false
+}
+
+// settledCompletion reports the completion of a command whose output began at
+// from, if raw.log already holds it. It asks only that — whether the command
+// has finished — so it agrees with DeriveStatus, which is what peek and ls
+// show: a terminal reported idle always has a completion to settle.
+//
+// It deliberately does not use waitDone. That is run's prompt-aware wait, and
+// a prompt is no evidence about a command that may have finished long ago:
+// the shell's own idle prompt can classify as one (bash's line editor holds
+// the tty in raw mode, which after two quiet seconds reads as a parked
+// program), and a single-scan settlement that let the prompt check run before
+// accepting a C-less completion refused every later run with E_BUSY for as
+// long as the terminal stayed quiet.
+func settledCompletion(j *journal.Journal, from int64, mode core.Mode, bounded bool) detect.RunResult {
+	var res detect.RunResult
+	if mode == core.ModeHooks {
+		res, _ = detect.WaitCompletionCorrelated(j, from, 0, 0, true)
+	} else {
+		res, _ = detect.WaitCompletion(j, from, mode, bounded, 0, 0)
+	}
+	return res
 }
 
 // dispatchCommand records cmd_start and types cmd into the terminal, exactly
@@ -638,8 +660,7 @@ func quotedCommandHint(tokens []string) string {
 // spoof completion. bash 3.2 emits no C, which the correlated wait covers by
 // accepting a lone D after a short grace. Sentinel mode takes the sentinel, or
 // with bounded (shellhooks.SentinelHasBoundary) the boundary printed after it.
-// A zero timeout degenerates to a single read-only scan (used for lazy
-// settlement).
+// Lazy settlement does not use it: see settledCompletion.
 func waitDone(j *journal.Journal, from int64, mode core.Mode, bounded bool, timeout time.Duration, tty string) (detect.RunResult, error) {
 	if mode == core.ModeHooks {
 		return detect.WaitCommandCorrelated(j, from, timeout, 0, true, tty)

@@ -210,7 +210,8 @@ func waitCompletion(j *journal.Journal, from int64, mode core.Mode, bounded bool
 		poll = defaultPoll
 	}
 	want := completionKind(mode)
-	deadline := time.Now().Add(timeout)
+	started := time.Now()
+	deadline := started.Add(timeout)
 	var bs *boundedSentinel
 	if bounded && mode == core.ModeSentinel {
 		bs = &boundedSentinel{}
@@ -251,7 +252,7 @@ func waitCompletion(j *journal.Journal, from int64, mode core.Mode, bounded bool
 			}
 		}
 		if stopOnPrompt && (bs == nil || bs.held == nil) {
-			if status, prompt := Classify(j, core.StatusRunning, mode, tty); status == core.StatusAwaitingInput {
+			if status, prompt := classifyCommand(j, tty, started); status == core.StatusAwaitingInput {
 				return RunResult{
 					Outcome: OutcomeAwaitingInput, ExitCode: -1, MarkStart: -1,
 					EndOffset: off, Prompt: prompt,

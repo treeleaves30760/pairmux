@@ -223,7 +223,20 @@ func Refine(j *journal.Journal, st core.Status, mode core.Mode) (core.Status, st
 // one terminal at once. mode is accepted for signature stability; the rules do
 // not vary by it.
 func Classify(j *journal.Journal, st core.Status, mode core.Mode, tty string) (core.Status, Prompt) {
-	return classifyAfter(j, st, tty, refineQuiet)
+	return classifyAfter(j, st, tty, refineQuiet, time.Time{})
+}
+
+// classifyCommand is Classify for a wait on a command started at started. The
+// terminal cannot have been quiet *for this command* longer than the command
+// has existed, so silence is measured from the later of the journal's last
+// write and started. Without that floor a terminal left idle for a while
+// before the command was typed read as long-quiet on the wait's first poll —
+// before the shell had even echoed the command — and bash's own line editor,
+// which holds the tty in raw mode at its prompt, classified as a program
+// parked on a keystroke: run reported awaiting-input for a command that had
+// not started.
+func classifyCommand(j *journal.Journal, tty string, started time.Time) (core.Status, Prompt) {
+	return classifyAfter(j, core.StatusRunning, tty, refineQuiet, started)
 }
 
 // ClassifyPending is Classify without the settle gate, for a caller that has to
@@ -242,13 +255,16 @@ func Classify(j *journal.Journal, st core.Status, mode core.Mode, tty string) (c
 // branches keep their own, longer, silence thresholds, so a working command is
 // no more likely to be called a prompt than before.
 func ClassifyPending(j *journal.Journal, st core.Status, mode core.Mode, tty string) (core.Status, Prompt) {
-	return classifyAfter(j, st, tty, 0)
+	return classifyAfter(j, st, tty, 0, time.Time{})
 }
 
 // classifyAfter is Classify with its settle requirement as a parameter. quiet is
 // still measured and still passed down, so the branches that gate on a duration
 // of their own are unaffected by relaxing this one.
-func classifyAfter(j *journal.Journal, st core.Status, tty string, settle time.Duration) (core.Status, Prompt) {
+//
+// notBefore, when set, is the earliest moment silence can be counted from (see
+// classifyCommand).
+func classifyAfter(j *journal.Journal, st core.Status, tty string, settle time.Duration, notBefore time.Time) (core.Status, Prompt) {
 	if st != core.StatusRunning {
 		return st, Prompt{}
 	}
@@ -259,6 +275,9 @@ func classifyAfter(j *journal.Journal, st core.Status, tty string, settle time.D
 	// A zero settle is "no gate", not "a gate of zero": output written this
 	// instant — or, on a machine whose clock the test moved, in the future —
 	// leaves quiet at or below zero, and must still be classifiable.
+	if mt.Before(notBefore) {
+		mt = notBefore
+	}
 	quiet := time.Since(mt)
 	if settle > 0 && quiet < settle {
 		return st, Prompt{}
@@ -394,7 +413,8 @@ func waitCompletionCorrelated(j *journal.Journal, from int64, timeout, poll time
 	if poll <= 0 {
 		poll = defaultPoll
 	}
-	deadline := time.Now().Add(timeout)
+	started := time.Now()
+	deadline := started.Add(timeout)
 
 	sc := NewScanner(from)
 	off := from
@@ -438,8 +458,12 @@ func waitCompletionCorrelated(j *journal.Journal, from int64, timeout, poll time
 		if heldD != nil && !now.Before(graceUntil) {
 			return doneResult(*heldD), nil
 		}
-		if stopOnPrompt {
-			if status, prompt := Classify(j, core.StatusRunning, core.ModeHooks, tty); status == core.StatusAwaitingInput {
+		// A held D is a completion waiting out its grace, and a completion beats
+		// a prompt (as in waitCompletion's bounded-sentinel case): by the time
+		// the shell has printed D its prompt is on screen, and that prompt is
+		// not a question the command is asking.
+		if stopOnPrompt && heldD == nil {
+			if status, prompt := classifyCommand(j, tty, started); status == core.StatusAwaitingInput {
 				return RunResult{
 					Outcome: OutcomeAwaitingInput, ExitCode: -1, MarkStart: -1,
 					EndOffset: off, Prompt: prompt,
