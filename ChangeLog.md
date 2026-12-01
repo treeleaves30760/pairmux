@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-01
+
+pairmux 1.8.0 adds `pairmux setup`, which connects the coding agents on a machine in one step, and
+an opt-in approval policy that holds chosen commands until a person approves or denies them.
+`wait --notify` now also pushes to off-desk targets (ntfy, Slack, Discord, Telegram, Bark, webhooks
+or a command), so a person away from the desk is told. For an agent driving another agent's
+terminal UI, `wait --stable` waits for the screen to settle and `peek --diff` returns only the rows
+that changed; `pairmux export` turns a terminal's journal into a redacted asciicast or HTML replay,
+and a new guide covers resuming a fleet after the coding agent stops mid-task.
+
 ### Added
 
 - **The README opens with a recording of the handoff.** An agent's `pairmux run` stops at a
@@ -79,8 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     as a human's `denied`.
   - `approve` refuses with the new error code `E_HUMAN_ONLY` inside any pairmux terminal, in an
     agent's tool shell (`CLAUDECODE`, `CODEX_SANDBOX`, `GEMINI_CLI`, `OPENCODE`), and when stdin is
-    not an interactive terminal. `approve`, `deny` and `policy` are not MCP tools. The MCP tools
-    run the CLI, so the policy applies to them the same way.
+    not an interactive terminal; its hint gives the agent the same wait as `pending-approval`.
+    `approve`, `deny` and `policy` are not MCP tools. The MCP tools run the CLI, so the policy
+    applies to them the same way.
   - This is a guardrail for agents that cooperate, not a sandbox. An agent runs as the same user and
     can run the command through its own shell, edit the policy, unset the variables `approve`
     checks, or split or rephrase the command. The policy does not see what a person types in an
@@ -157,14 +168,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Redaction is on by default and best effort. Rules run on the text a viewer reads, with escape
     sequences taken out, so a secret split across writes or coloured in the middle is still found,
     and each masked character is replaced by as many cells of `*` (or `#` for identity), so the
-    layout is kept. It masks the rest of a line after a password-style prompt, PEM private keys,
+    layout is kept. It masks the answer after a password-style prompt, PEM private keys,
     AWS, GitHub, GitLab, OpenAI/Anthropic, Slack, Google, Stripe and npm tokens, JWTs,
     `Authorization`/`Bearer` credentials, URL credentials, `password=`-style values, and the home
     directory, user name and host name (`--keep-identity` keeps them). `--redact RE` adds patterns;
     `--no-redact` must be asked for. Command lines and notes go through the same rules. OSC, DCS and
     similar strings (window titles, hyperlinks, clipboard writes) and device queries are always
-    dropped. Every export reports what each rule masked and reminds that the file must be reviewed
-    before it is shared. The guide lists what redaction does not catch.
+    dropped. A prompt's answer (and a `password=`-style value) is masked on the prompt's own row,
+    following the cursor with pairmux's terminal emulator: moving to another row, jumping more than
+    three columns or clearing the screen ends it, so text a program paints on other rows (another
+    tmux pane, a status line) is not masked, while an answer drawn after the cursor comes back to
+    the prompt's row still is. Every export reports what each rule masked and reminds that the file
+    must be reviewed before it is shared. The guide lists what redaction does not catch.
   - `raw.log` has no timestamps. On tmux, export reconstructs timing from the journal's events
     (`timing: reconstructed`) and says so. The built-in backend now records `raw.timing` beside
     `raw.log`: when each chunk was written (about one record per 10 ms) and pane resizes, so its
@@ -192,7 +207,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `wait --human` retries with `--notify` added when it was missing, and that `<command> --help` is
   plain text. The top-level help lists `wait --note` and several terminal names, and mentions
   `<command> --help`.
-
 - **The embedded skill covers the 1.8 commands.** `skills/pairmux/` is synced from pairmux-skills.
   Its most important addition is a rule for `pending-approval`: nothing ran, so the agent must not
   retry, rephrase or reroute the command (its own shell, a script, `send`), and blocks with the
@@ -220,15 +234,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`export` no longer masks rows a program paints after a password prompt.** The `secret-prompt`
-  and `assignment` rules mask "the rest of the line" after wording such as `Password:`, and a line
-  ran to the next newline, so text drawn on other rows with cursor moves (another tmux pane, a
-  status line) was masked although nothing secret was on it. Export now follows the cursor with
-  pairmux's terminal emulator: a move to another row, a jump of more than three columns or a
-  cleared screen ends the line. An answer drawn after the cursor came back to the prompt's row
-  stays masked: the prompt opens an answer field on its row that masks text later drawn there,
-  until the row is left by a line feed, redrawn from its start, or the screen is cleared. Text
-  further right on that row (a pane beside it) is outside the field.
 - **Output lines a program ends with `\r\n` itself are no longer lost.** On a cooked tty such a
   line reaches the journal as `line\r\r\n`; carriage-return collapsing treated the extra `\r` as an
   overwrite and kept nothing, so `run` output, `log` (including `--cmd` and `--grep`), `peek`,
@@ -253,7 +258,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   took 0.2 to 0.4 s. A cmdlet from another module is still found the slow way; import that module
   explicitly in the command line. The first PowerShell started on a freshly booted machine can
   still take several seconds (2 to 4 s on the x64 runner, 9 to 23 s on ARM64).
-
 - **`wait --done` no longer misses a command that finished before the wait started.** After `run`
   returned `running` or `awaiting-input`, a command that finished before the `wait --done` its `next`
   pointed to (a prompt answered with `send` typically finishes within milliseconds) was treated as an
@@ -263,17 +267,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of being handed the same one again, and the command's `cmd_end` carries the time it was
   observed rather than the time of the next `run`. A finished command followed by a `run` the
   approval policy held back resolves neither `--done` nor `--human`: the agent has moved on, and the
-  wait it is told to run is for the decision.
-- **`wait --done --idle` no longer reports `idle` for a finished command on bash 3.2.** On a shell
-  that writes no command-start mark (macOS's `/bin/bash`), a command that finished while no `run` or
-  `wait` was listening, on a terminal quiet for longer than `--idle`, made `wait --done --idle N`
-  return `idle`; the completion stayed unreported, and the next `wait --done` returned it. The
-  wait holds such a completion for 250 ms in case the start mark is only late, and the idle check
-  answered first. Nothing that is judged from a quiet terminal (`--idle`, `--stable`, an answered
-  `--human` prompt, a pane that has died, or another terminal of the same wait) now answers while a
-  completion is held, so the wait returns `done` with the exit code and output, as it did on zsh.
-  A deadline that comes during the hold returns `done` too, instead of `timeout`. A shell that is
-  idle with nothing pending still returns `idle` at once.
+  wait it is told to run is for the decision. On a shell that writes no command-start mark (macOS's
+  `/bin/bash`), the completion is held for 250 ms in case the mark is only late; while it is held,
+  nothing judged from a quiet terminal (`--idle`, `--stable`, an answered `--human` prompt, a dead
+  pane, another terminal of the same wait) answers, so `wait --done --idle` returns `done` there as
+  on zsh, and a deadline during the hold returns `done` instead of `timeout`.
 - **Hints name a nested terminal by the path the caller used.** A reply about a terminal addressed
   as a path (`lead/reviewer`) put the path back only into a suggested command that opened the hint.
   A command inside a sentence kept the leaf name, which does not exist where the caller is: `wait
@@ -282,7 +280,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `note`. The retry of a timed-out wait on several paths kept the path only for the first name; it
   now lists them as one comma list (`pairmux wait lead/a,lead/b ...`), the form the usage line
   shows. The message `attach` prints when a human detaches now names the path too.
-
 - **`send --text` delivers text over 16 KiB on tmux.** tmux carries a command line to its server
   in one message of at most 16 KiB, so a larger `send --text` (or `run` command) failed with
   "command too long" and typed nothing; the built-in backend was not affected. Text over 8 KiB now
@@ -332,7 +329,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   terminal's process group is empty or has been sent SIGKILL, at most 5 seconds in all, including
   terminals killed one by one just before. On Windows a terminal's processes are held in a job
   object that is terminated as a whole, which already ended them.
-
 - **`run` no longer refuses a bash 3.2 terminal that `peek` reports idle.** macOS's bash 3.2 marks a
   command's end but not its start, and at its prompt its line editor holds the terminal in raw mode,
   which after two quiet seconds reads as a program waiting for a key. Before typing a command,
@@ -348,9 +344,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what an inferred raw-mode prompt looks like. `run` then answered `awaiting-input` with no output
   while the command went on to run unobserved. A prompt is now only reported once the terminal
   has shown something after the command was typed.
-- **Every command answers `--help`.** `pairmux wait --help`, `peek --help`, `approve --help`,
-  `deny --help`, `policy --help` and the others failed with `E_BAD_ARGS: unknown flag --help`, while
-  `setup`, `export` and `notify` printed help. Every command now accepts `--help` and `-h` (and a
+- **Every command answers `--help`.** `pairmux wait --help`, `peek --help` and most other commands
+  failed with `E_BAD_ARGS: unknown flag --help`. Every command now accepts `--help` and `-h` (and a
   bare `help` where the word cannot be a terminal name or note text: `pairmux note help "..."` is
   still a note for terminal `help`) and prints its usage line, a short description and its flags,
   in plain text whatever `--json` says, exit 0, as the top-level help does. `pairmux help <command>`
@@ -364,9 +359,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the human, who had not come, was never told. The retry now adds `--notify` when the first
   wait lacked it, with a `# --notify added: ...` comment saying why. Other waits' retries are
   unchanged.
-- **`approve`'s `E_HUMAN_ONLY` hint gives the agent the same wait as `pending-approval`.** It said
-  `pairmux wait <name> --human`, while the reply that held the command said
-  `pairmux wait <name> --human --notify --timeout 600s`; both now give the latter.
 - **The reference, the man page and the MCP tool descriptions say what `wait` returns after an
   approval.** None of them said that `approved` comes back only for an approved `send` (or a `run`
   whose start the wait cannot find), while an approved `run` is followed to completion and returns
@@ -1327,7 +1319,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/treeleaves30760/pairmux/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/treeleaves30760/pairmux/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/treeleaves30760/pairmux/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/treeleaves30760/pairmux/compare/v1.5.1...v1.6.0
