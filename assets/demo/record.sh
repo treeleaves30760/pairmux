@@ -173,16 +173,6 @@ $OENV "$P" export stage --cast --idle-limit 2.5s -o "$WORK/handoff.cast" >"$WORK
 masked=$(sed -n 's/^ *masked *//p' "$WORK/export.txt")
 case "$masked" in
 '' | 0) ;;
-*"(assignment "[0-9]*", secret-prompt "[0-9]*")" | *"(secret-prompt "[0-9]*")")
-	# A known false positive: when tmux draws the text that follows the
-	# password prompt with cursor moves and no newline (it does, some runs),
-	# the secret-prompt rules mask all of it, up to the next newline: the
-	# deploy output, the agent's "done", the pane borders. The password is
-	# never echoed, so there is nothing for them to hide; export again without
-	# redaction, and let the identity check below stand in for it.
-	echo "record.sh: redaction masked $masked (known false positive); exporting with --no-redact" >&2
-	$OENV "$P" export stage --cast --idle-limit 2.5s --no-redact --force -o "$WORK/handoff.cast" >/dev/null
-	;;
 *)
 	echo "record.sh: the export masked something: $masked" >&2
 	cat "$WORK/export.txt" >&2
