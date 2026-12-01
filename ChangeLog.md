@@ -182,6 +182,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the few parts it lacked: "Why pairmux" and "When to use it" in Getting Started, a safe
   secret-handoff rehearsal in the human collaboration guide, the sudo locales pairmux recognizes,
   and an `events` one-liner in Integrations.
+
 ### Fixed
 
 - **Output lines a program ends with `\r\n` itself are no longer lost.** On a cooked tty such a
@@ -208,6 +209,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   took 0.2 to 0.4 s. A cmdlet from another module is still found the slow way; import that module
   explicitly in the command line. The first PowerShell started on a freshly booted machine can
   still take several seconds (2 to 4 s on the x64 runner, 9 to 23 s on ARM64).
+
+- **`wait --done` no longer misses a command that finished before the wait started.** After `run`
+  returned `running` or `awaiting-input`, a command that finished before the `wait --done` its `next`
+  pointed to (a prompt answered with `send` typically finishes within milliseconds) was treated as an
+  old result, and the wait ran out its whole deadline. Such a completion, which no `run` or `wait`
+  has reported, now resolves the wait at once with its exit code and output. `wait` now records the
+  end of a command whose completion it reports, so a later `--done` still waits for the next command
+  instead of being handed the same one again, and the command's `cmd_end` carries the time it was
+  observed rather than the time of the next `run`. A finished command followed by a `run` the
+  approval policy held back resolves neither `--done` nor `--human`: the agent has moved on, and the
+  wait it is told to run is for the decision.
 
 ## [1.7.0] - 2026-11-27
 
