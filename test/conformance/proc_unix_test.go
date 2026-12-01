@@ -6,11 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
-	"testing"
 	"time"
 )
 
@@ -55,18 +52,4 @@ func (g *startGate) release() error {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-}
-
-// settleSpawnedServers waits until at most one built-in server process runs
-// for e (see known bug late-server-revival).
-func settleSpawnedServers(t *testing.T, e *endpoint) {
-	t.Helper()
-	if !e.builtin() {
-		return
-	}
-	waitFor(t, waitLong, "extra built-in servers to yield", func() (bool, string) {
-		out, _ := exec.Command("pgrep", "-f", "__muxd --socket "+e.socket+"$").Output()
-		n := len(strings.Fields(string(out)))
-		return n <= 1, fmt.Sprint(n, " server processes")
-	})
 }

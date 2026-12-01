@@ -6,8 +6,6 @@ import (
 	"errors"
 	"os"
 	"syscall"
-	"testing"
-	"time"
 )
 
 const stillActive = 259
@@ -41,11 +39,3 @@ func newStartGate(string) (*startGate, error) {
 }
 
 func (g *startGate) release() error { return nil }
-
-// settleSpawnedServers gives servers spawned by losing EnsureSession calls
-// time to yield (see known bug late-server-revival).
-func settleSpawnedServers(t *testing.T, e *endpoint) {
-	if e.builtin() {
-		time.Sleep(3 * time.Second)
-	}
-}

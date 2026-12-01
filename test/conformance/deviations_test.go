@@ -84,12 +84,6 @@ var deviations = []deviation{
 		Builtin: "the whole process group gets SIGHUP, then SIGKILL after a grace period",
 		Cause:   "internal/tmux/tmux.go:298-300 internal/pty/pty_unix.go:180-189"},
 
-	{ID: "late-server-revival", Bug: true,
-		Summary: "BUG (intermittent): after concurrent EnsureSession calls, a server spawned by a losing call can take the endpoint over once KillServer has stopped the winner, so a server answers again after KillServer (it idles out after 30s)",
-		Tmux:    "tmux arbitrates its own server start; nothing revives",
-		Builtin: "every EnsureSession that sees no server spawns `__muxd`; a late starter acquires the endpoint lock after the kill",
-		Cause:   "internal/muxd/client.go:171-179 internal/muxd/server.go:210-236"},
-
 	{ID: "windows-log-left", Bug: true,
 		Summary: "BUG (Windows only, deterministic): the built-in server's log file survives a clean exit. The spawner passes the log as both stdout and stderr; Windows duplicates each into its own handle, releaseLog closes only stderr, and a file with an open handle (opened without FILE_SHARE_DELETE) cannot be removed",
 		Tmux:    "n/a (no tmux on Windows)",

@@ -1038,6 +1038,10 @@ The built\-in server's single\-instance lock.
 .I <runtime-dir>/<socket>.log
 The built\-in server's diagnostic log; read it when the server fails to start.
 .TP
+.I <runtime-dir>/<socket>.start
+The lock commands hold while they start or kill the built\-in server, so that
+commands starting at the same moment spawn one server; removed when released.
+.TP
 .I <runtime-dir>/pairmux\-muxd\-<hash>.exe
 Windows only: the private copy of the executable the built\-in server runs
 from, so an upgrade can replace the installed

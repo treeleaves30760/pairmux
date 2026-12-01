@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -81,9 +82,6 @@ func TestSessionLifecycle(t *testing.T) {
 			}
 		}
 		same(t, e, "HasSession() after EnsureSession", e.m.HasSession(), true)
-		// Known bug late-server-revival: a server spawned by a losing
-		// EnsureSession can still be starting; let it yield before KillServer.
-		settleSpawnedServers(t, e)
 		pid := serverPID(t, e)
 		e.serverPID = pid
 		same(t, e, "EnsureSession() again", e.m.EnsureSession(), error(nil))
@@ -502,38 +500,77 @@ func TestPaneTTY(t *testing.T) {
 // TestKillServerAfterConcurrentStart — KillServer right after concurrent
 // EnsureSession calls on a fresh endpoint.
 //
-// Contract: once KillServer has returned and the server has gone, no server
-// answers on the endpoint again unless someone starts one. The built-in
-// backend breaks it intermittently (known bug late-server-revival): every
-// losing EnsureSession spawns a server process, and one still starting when
-// the winner is killed takes the endpoint over. Run with
-// PMXCONF_KNOWN_BUGS=1 to reproduce it.
+// Contract: a burst of concurrent EnsureSession calls all succeed and bring up
+// exactly one server (built-in: exactly one server process is ever started
+// for the burst, so N agents starting at once do not spawn N servers). Once
+// KillServer has returned and that server has gone, no server answers on the
+// endpoint again, and no server process for it is alive or starts, until
+// someone calls EnsureSession again.
 func TestKillServerAfterConcurrentStart(t *testing.T) {
 	eachBackendRaw(t, func(t *testing.T, e *endpoint) {
-		if e.builtin() && os.Getenv("PMXCONF_KNOWN_BUGS") == "" {
-			t.Skip("known bug late-server-revival (deviations_test.go); PMXCONF_KNOWN_BUGS=1 runs it")
-		}
-		rounds := 3
-		if os.Getenv("PMXCONF_KNOWN_BUGS") != "" {
-			rounds = 10 // the revival shows in about half of the rounds
-		}
-		for round := 0; round < rounds; round++ {
-			var wg sync.WaitGroup
-			for i := 0; i < 8; i++ {
-				wg.Add(1)
-				go func() { defer wg.Done(); _ = e.m.EnsureSession() }()
-			}
-			wg.Wait()
-			if err := e.m.KillServer(); err != nil {
-				t.Fatalf("round %d: KillServer: %v", round, err)
-			}
-			waitFor(t, waitLong, "HasSession() false", func() (bool, string) { return !e.m.HasSession(), "" })
-			time.Sleep(1500 * time.Millisecond)
-			if e.m.HasSession() {
-				t.Errorf("round %d (%s): a server answers again 1.5s after KillServer", round, e.kind)
-				_ = e.m.KillServer()
-				waitFor(t, waitLong, "revived server to stop", func() (bool, string) { return !e.m.HasSession(), "" })
-			}
-		}
+		concurrentStartKill(t, e, 3, 1500*time.Millisecond)
 	})
+}
+
+// TestKillServerAfterConcurrentStartStress — the same contract over many
+// rounds (PMXCONF_STRESS_ROUNDS, default 20); run it under -race. Before the
+// fix the built-in backend revived a server in about a third of the rounds.
+func TestKillServerAfterConcurrentStartStress(t *testing.T) {
+	rounds := 20
+	if v := os.Getenv("PMXCONF_STRESS_ROUNDS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			t.Fatalf("PMXCONF_STRESS_ROUNDS=%q: want a positive number", v)
+		}
+		rounds = n
+	}
+	eachBackendRaw(t, func(t *testing.T, e *endpoint) {
+		concurrentStartKill(t, e, rounds, 500*time.Millisecond)
+	})
+}
+
+// concurrentStartKill runs rounds of: 8 concurrent EnsureSession calls, one
+// KillServer, then settle to let any straggler show itself.
+func concurrentStartKill(t *testing.T, e *endpoint, rounds int, settle time.Duration) {
+	t.Helper()
+	const starters = 8
+	for round := 0; round < rounds; round++ {
+		before := len(e.spawnedServers())
+		var wg sync.WaitGroup
+		errs := make([]error, starters)
+		for i := range errs {
+			wg.Add(1)
+			go func() { defer wg.Done(); errs[i] = e.m.EnsureSession() }()
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: concurrent EnsureSession #%d: %v", round, i, err)
+			}
+		}
+		if e.builtin() {
+			same(t, e, fmt.Sprintf("round %d: server processes started by %d concurrent EnsureSession calls", round, starters),
+				len(e.spawnedServers())-before, 1)
+		}
+		if err := e.m.KillServer(); err != nil {
+			t.Fatalf("round %d: KillServer: %v", round, err)
+		}
+		waitFor(t, waitLong, "HasSession() false", func() (bool, string) { return !e.m.HasSession(), "" })
+		waitFor(t, waitLong, "every server process to exit", func() (bool, string) {
+			for _, pid := range e.spawnedServers() {
+				if alive(pid) {
+					return false, fmt.Sprintf("server pid %d alive", pid)
+				}
+			}
+			return true, ""
+		})
+		spawned := len(e.spawnedServers())
+		time.Sleep(settle)
+		if e.m.HasSession() {
+			t.Errorf("round %d (%s): a server answers again %s after KillServer", round, e.kind, settle)
+			_ = e.m.KillServer()
+			waitFor(t, waitLong, "revived server to stop", func() (bool, string) { return !e.m.HasSession(), "" })
+		}
+		same(t, e, fmt.Sprintf("round %d: server processes started after KillServer", round), len(e.spawnedServers())-spawned, 0)
+	}
 }

@@ -119,7 +119,9 @@ reports the choice and the reason on its first line.
 ### The built-in runtime directory
 
 The built-in server keeps its socket (`<socket>.sock`), single-instance lock (`<socket>.lock`), and
-diagnostic log (`<socket>.log`) in a per-user runtime directory:
+diagnostic log (`<socket>.log`) in a per-user runtime directory, next to the start lock
+(`<socket>.start`) that commands hold while they start or kill it, so that commands starting at
+the same moment spawn one server between them:
 
 | Platform | Directory |
 | --- | --- |

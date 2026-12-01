@@ -158,6 +158,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `wait --pattern`, `wait --done` output, the TUI preview and prompt detection all missed those
   lines. A run of `\r` immediately before `\n` is now read as the line ending. Views of the
   rendered screen were not affected.
+- **A built-in multiplexer killed right after several commands started it no longer comes back.**
+  Every command that found no built-in server spawned one, so several agents starting pairmux at
+  the same moment spawned one server process each; all but one yielded, but one still starting
+  when `kill --all` (or a layer's teardown) stopped the winner took the endpoint over, and a server
+  answered again for 30 seconds. Starting a server is now serialized by a start lock next to the
+  endpoint's socket (`<endpoint>.start` in the runtime directory): only the command holding it
+  spawns, after checking again that no server answers, and it holds it until its server answers,
+  killing the server instead if it has not started within 20 seconds. A burst of concurrent starts
+  now spawns exactly one server process. `kill` takes the same lock, so it waits for a start in
+  progress and stops the server that start brought up. Commands from older pairmux versions do not
+  take the lock; with them, servers stay limited to one at a time as before.
 
 ## [1.7.0] - 2026-11-27
 

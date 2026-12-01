@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -143,6 +144,23 @@ func tmuxRaw(e *endpoint, args ...string) (string, error) {
 	return string(out), err
 }
 
+// spawnedServers returns the pid of every built-in server process started
+// for e so far, in ascending order (recorded by recordServer).
+func (e *endpoint) spawnedServers() []int {
+	if !e.builtin() {
+		return nil
+	}
+	entries, _ := os.ReadDir(filepath.Join(root, "servers", e.socket))
+	var pids []int
+	for _, d := range entries {
+		if pid, err := strconv.Atoi(d.Name()); err == nil {
+			pids = append(pids, pid)
+		}
+	}
+	sort.Ints(pids)
+	return pids
+}
+
 // socketPaths are the files the server owns on disk for e.
 func (e *endpoint) socketPaths() []string {
 	if e.builtin() {
@@ -155,6 +173,7 @@ func (e *endpoint) socketPaths() []string {
 			filepath.Join(d, base+".sock"),
 			filepath.Join(d, base+".lock"),
 			filepath.Join(d, base+".log"),
+			filepath.Join(d, base+".start"), // the clients' start lock
 		}
 	}
 	return []string{filepath.Join(runtimeRoot, fmt.Sprintf("tmux-%d", os.Getuid()), e.socket)}
@@ -179,7 +198,8 @@ func (e *endpoint) windowsLogLeft(path string) bool {
 }
 
 // shutdown kills the endpoint's server (if any) and asserts it left nothing
-// behind: no server process, no socket/lock/log file, no fixture process.
+// behind: no server process, no socket/lock/log/start-lock file, no fixture
+// process.
 //
 // Windows: the server log always stays (known bug windows-log-left, asserted
 // by TestKillServerKillsAll), so it is read for diagnosis and removed. Any
@@ -193,6 +213,9 @@ func (e *endpoint) shutdown(t *testing.T) {
 	pids := fixturePIDs(e.pidDir)
 	if e.serverPID > 0 {
 		pids[e.serverPID] = "server"
+	}
+	for _, pid := range e.spawnedServers() {
+		pids[pid] = "spawned server"
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
@@ -241,7 +264,7 @@ func (e *endpoint) shutdown(t *testing.T) {
 }
 
 func (e *endpoint) removeWindowsLog() {
-	if p := e.socketPaths(); len(p) == 3 && e.windowsLogLeft(p[2]) {
+	if p := e.socketPaths(); len(p) > 2 && e.windowsLogLeft(p[2]) {
 		_ = os.Remove(p[2])
 	}
 }

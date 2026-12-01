@@ -31,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -68,6 +69,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case muxd.ServeCommand:
+			recordServer(os.Args[2:])
 			os.Exit(muxd.ServeMain(os.Args[2:]))
 		case paneexec.Command:
 			os.Exit(paneexec.Main(os.Args[2:]))
@@ -108,7 +110,7 @@ func reexec() int {
 		fmt.Fprintln(os.Stderr, "conformance: copy test binary:", err)
 		return 1
 	}
-	for _, d := range []string{"home", "run", "race"} {
+	for _, d := range []string{"home", "run", "race", "servers"} {
 		if err := os.MkdirAll(filepath.Join(r, d), 0o700); err != nil {
 			fmt.Fprintln(os.Stderr, "conformance:", err)
 			return 1
@@ -239,4 +241,26 @@ func raceReports(dir string) string {
 		fmt.Fprintf(&b, "--- %s\n%s\n", e.Name(), data)
 	}
 	return b.String()
+}
+
+// recordServer notes, before it does anything else, that a built-in server
+// process started for an endpoint: root/servers/<socket>/<pid>. It lets tests
+// count every server process a burst of EnsureSession calls spawned —
+// including any that lose the race and exit at once — and prove that each
+// one is gone after KillServer.
+func recordServer(args []string) {
+	r := os.Getenv(reexecEnv)
+	socket := ""
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--socket" {
+			socket = args[i+1]
+		}
+	}
+	if r == "" || socket == "" {
+		return
+	}
+	dir := filepath.Join(r, "servers", socket)
+	if os.MkdirAll(dir, 0o700) == nil {
+		_ = os.WriteFile(filepath.Join(dir, strconv.Itoa(os.Getpid())), nil, 0o600)
+	}
 }
