@@ -245,6 +245,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holding tmux's own server-start lock and only if nothing answers on it, so a server another
   client started on the same socket in the meantime keeps its socket.
 
+- **`run` no longer refuses a bash 3.2 terminal that `peek` reports idle.** macOS's bash 3.2 marks a
+  command's end but not its start, and at its prompt its line editor holds the terminal in raw mode,
+  which after two quiet seconds reads as a program waiting for a key. Before typing a command,
+  `run` (and `approve`) records the end of a command an earlier `run` timed out on, and checked for
+  a prompt before accepting that end: it answered `E_BUSY` "a command is still running", and kept
+  doing so for as long as the terminal stayed quiet; output in the pane (`send --enter`) was the
+  only way out. That end is now recorded from its completion mark alone, the evidence `peek` uses,
+  and a completion seen during its grace period is never overridden by a prompt.
+- **`run` no longer mistakes the shell's own idle prompt for its command asking a question.**
+  `run` types the command and starts watching at once. When the shell had not yet picked the
+  command up (a busy machine, a slow terminal), the stream still ended at the prompt it was typed
+  at, and a line editor (bash, zsh, fish) holds that prompt in raw mode, idle and quiet, which is
+  what an inferred raw-mode prompt looks like. `run` then answered `awaiting-input` with no output
+  while the command went on to run unobserved. A prompt is now only reported once the terminal
+  has shown something after the command was typed.
+
 ## [1.7.0] - 2026-11-27
 
 ### Added

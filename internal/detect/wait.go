@@ -41,6 +41,35 @@ func completionKind(mode core.Mode) MarkKind {
 	return MarkD
 }
 
+// promptCheckDue is the one rule for when a command's wait may ask whether the
+// terminal is waiting for input on the command's behalf. Both conditions say
+// the same thing: a prompt is only inferred from what the terminal did after
+// the command was typed.
+//
+//   - Something has arrived past from, the offset the command was typed at.
+//     Until then the journal ends where the command was typed — usually the
+//     shell's idle prompt, which a line editor (bash, zsh, fish) holds in raw
+//     mode, parked and long quiet: exactly what the inferred-prompt branch
+//     looks for. A first poll before the echo (a loaded machine, a slow or
+//     stopped shell) would report that prompt as the command's question while
+//     the command ran unobserved. Once a byte has arrived, every quiet period
+//     Classify measures is the command's own: raw.log's mtime is then later
+//     than the moment the command was typed. A command that prints nothing and
+//     then reads with echo off (`read -s`) still qualifies: the shell's echo
+//     of the command line is that byte.
+//   - No completion is being held (a C-less D in its grace period, or a
+//     bounded sentinel waiting for its boundary). A completion already
+//     observed beats a prompt: by then the shell's prompt is what is on
+//     screen, and it is not a question the command is asking.
+//
+// It applies only to the completion waits of run (and approve's dispatch),
+// which know where their command was typed. wait's own conditions classify the
+// terminal as it stands, and lazy settlement asks only for the completion mark
+// (see cli.settledCompletion).
+func promptCheckDue(off, from int64, completionHeld bool) bool {
+	return off > from && !completionHeld
+}
+
 // doneResult renders a completion mark as a finished RunResult.
 func doneResult(m Mark) RunResult {
 	return RunResult{Outcome: OutcomeDone, ExitCode: m.ExitCode, MarkStart: m.Start, EndOffset: m.End}
@@ -250,7 +279,7 @@ func waitCompletion(j *journal.Journal, from int64, mode core.Mode, bounded bool
 				return res, nil
 			}
 		}
-		if stopOnPrompt && (bs == nil || bs.held == nil) {
+		if stopOnPrompt && promptCheckDue(off, from, bs != nil && bs.held != nil) {
 			if status, prompt := Classify(j, core.StatusRunning, mode, tty); status == core.StatusAwaitingInput {
 				return RunResult{
 					Outcome: OutcomeAwaitingInput, ExitCode: -1, MarkStart: -1,
