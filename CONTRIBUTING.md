@@ -73,3 +73,33 @@ Run the dependency-free validator before pushing:
 
 The default invocation validates `HEAD`. CI validates the commits introduced
 by a push or pull request and validates the pull request's source branch.
+
+## Terminal backends: the parity policy
+
+pairmux drives two multiplexers behind one interface, `internal/mux.Mux`:
+tmux (`internal/tmux`) and the built-in multiplexer (`internal/muxd`, the only
+one on Windows). The conformance suite in `test/conformance` calls every `Mux`
+method directly against each backend available and asserts the same contract
+on both; each test's doc comment states that contract.
+
+- A new `Mux` operation lands on both backends, or returns a documented
+  "unsupported" error on one (a sentinel the CLI tests with `errors.Is`, such
+  as `mux.ErrFitUnsupported`). Either way it gets a conformance case.
+- A behaviour change in one backend that the other does not share is either
+  made on both, or recorded as a named deviation in
+  `test/conformance/deviations_test.go`: what each backend does and the
+  `file:line` that causes it. Known defects are entries marked `Bug`, asserted
+  as they behave today so a fix shows up as a failing deviation to remove.
+- The suite fails on a new difference and on a deviation that no longer
+  holds, so the table always describes the code as it is.
+
+Run it with:
+
+```sh
+go test -race -tags integration -count=1 ./test/conformance/   # every backend available
+PAIRMUX_IT_BACKEND=builtin go test -race -tags integration -count=1 ./test/conformance/
+PMXCONF_KNOWN_BUGS=1 go test -tags integration -count=1 ./test/conformance/   # also reproduce intermittent known bugs
+```
+
+CI runs it in both integration jobs: the tmux job (both backends) and the
+built-in job (built-in only, including Windows).
