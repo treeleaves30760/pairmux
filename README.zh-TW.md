@@ -128,6 +128,7 @@ agent 可以用 `pairmux events` 追蹤所有 terminal
 - [概念：terminal 後端、完成偵測、狀態與歷史紀錄](https://pairmux-docs.treeleaves30760.com/concepts)
 - [與人類協作](https://pairmux-docs.treeleaves30760.com/guides/human-collaboration)
 - [Agent 階層](https://pairmux-docs.treeleaves30760.com/guides/agent-hierarchy)與 [TUI](https://pairmux-docs.treeleaves30760.com/guides/tui)
+- [用戶端中斷後接手執行中的 worker](https://pairmux-docs.treeleaves30760.com/guides/fleet-recovery)
 - [Agent Skills](https://pairmux-docs.treeleaves30760.com/skills)
 - [Integrations：events、`--json` 與 MCP](https://pairmux-docs.treeleaves30760.com/integrations)
 - [從 APT 遷移](https://pairmux-docs.treeleaves30760.com/migrating-from-apt)
