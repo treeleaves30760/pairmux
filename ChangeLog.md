@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   post images for X and Threads (`*.png` and `*.zh-TW.png`), rendered from `promo.html` by
   `render.sh` (headless Chrome). The copy is plainer: "real terminal" instead of PTY jargon.
 
+### Fixed
+
+- **`wait --done` no longer misses a command that finished before the wait started.** After `run`
+  returned `running` or `awaiting-input`, a command that finished before the `wait --done` its `next`
+  pointed to (a prompt answered with `send` typically finishes within milliseconds) was treated as an
+  old result, and the wait ran out its whole deadline. Such a completion, which no `run` or `wait`
+  has reported, now resolves the wait at once with its exit code and output. `wait` now records the
+  end of a command whose completion it reports, so a later `--done` still waits for the next command
+  instead of being handed the same one again, and the command's `cmd_end` carries the time it was
+  observed rather than the time of the next `run`.
+
 ## [1.7.0] - 2026-11-27
 
 ### Added

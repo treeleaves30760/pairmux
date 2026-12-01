@@ -1,0 +1,44 @@
+package cli
+
+import (
+	"github.com/treeleaves30760/pairmux/internal/core"
+	"github.com/treeleaves30760/pairmux/internal/detect"
+	"github.com/treeleaves30760/pairmux/internal/journal"
+)
+
+// settleReported records the end of pending command cmdID, whose completion a
+// wait is about to report, and returns the notes that recording marks as seen.
+//
+// Recording it is what lets --done consume an unreported completion without
+// being woken by a reported one: the next wait finds no pending command and
+// subscribes to the next. It also puts the end in the index when it is
+// observed instead of whenever the next run gets round to it, so cmd_end
+// timestamps (and the durations log and the session view derive from them)
+// are no longer stretched by however long the terminal then sat idle.
+//
+// It is best effort and never blocks. The write lock is only tried: when run
+// holds it, run settles the same command itself before starting its next one,
+// and when another wait holds it, that wait is recording this same end. The
+// pending command is re-read under the lock, so several subscribers woken by
+// the one mark record it once.
+//
+// The cmd_end is stamped now, which closes every note left before it (see
+// lastActedOn). Those notes are returned so the envelope that reports the
+// completion delivers them, as run's envelope does after its own settlement.
+func settleReported(j *journal.Journal, cmdID int, res detect.RunResult) []string {
+	release, err := j.AcquireWriteLock()
+	if err != nil {
+		return nil
+	}
+	defer release()
+	pending, ok, err := j.PendingCmd()
+	if err != nil || !ok || pending.CmdID != cmdID {
+		return nil
+	}
+	_, notes := notesBaseline(j)
+	ec := res.ExitCode
+	if err := j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: cmdID, ExitCode: &ec, Offset: res.MarkStart}); err != nil {
+		return nil
+	}
+	return notes
+}

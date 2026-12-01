@@ -250,8 +250,11 @@ pairmux wait <name> [--idle MS] [--pattern RE] [--done] [--human] [--notify] [--
 - `--pattern RE` — resolve when output appended **after this wait starts** matches the RE2 regex `RE`.
   Existing journal content never satisfies a new pattern wait.
 - `--done` — resolve with `status: done` and the `exit_code` when the running command finishes, or
-  when the next one does if the terminal is idle. Shell terminals only: a `--cmd` program terminal
-  emits no completion marks and returns `E_BAD_ARGS`.
+  when the next one does if the terminal is idle. A command that `run` reported as `running` or
+  `awaiting-input` and that has finished since, with no `run` or `wait` having reported it done,
+  resolves the wait at once (with no `duration_ms`, which is unknown by then); one already reported
+  done never does. Shell terminals only: a `--cmd` program terminal emits no completion marks and
+  returns `E_BAD_ARGS`.
 - `--human` — hand off to a human. Resolves on a `note` (or an unseen one already waiting, returned
   in `output`), and on the human being finished: the prompt is answered and the terminal is visibly
   moving again (`status: running`, whose `next` offers `--done` for following the rest), or the
@@ -263,10 +266,14 @@ pairmux wait <name> [--idle MS] [--pattern RE] [--done] [--human] [--notify] [--
   outcome, not an error: its `next` repeats the *same* wait — every condition flag preserved — with
   double the deadline, floored at `300s` for a handoff, because a handoff is paced by a person.
 
-Because `wait` takes no lock and records nothing, any number of agents can hold a `--done` wait on
+Because `wait` takes no lock while it blocks, any number of agents can hold a `--done` wait on
 one terminal and every one of them wakes on the same completion mark. That is the whole subscription
 mechanism — there is nothing to register with, and no daemon involved. It also covers a command a
-human typed into the pane directly.
+human typed into the pane directly. The one thing `wait` records is the end of a command started by
+`run` whose completion it reports (`--done` or `--human`), once, however many subscribers report it.
+That is what keeps a later `--done` from being handed the same completion again, and it puts the
+end in the index when it was observed rather than when the next `run` happens. A subscriber that
+starts after that completion was reported waits for the next command.
 
 :::caution A resolved handoff returns no output
 `--human` exists because a human is typing something the agent must not see. The span the command
