@@ -130,7 +130,8 @@ func (c *Ctx) cmdAttach(args []string) int {
 		return c.muxErr(err)
 	}
 	if res.Detached {
-		fmt.Fprintf(c.Stdout, "[detached from %s] tell the agent what you did: pairmux note %s \"...\"\n", name, name)
+		// Printed straight to the human, past emit: name it as they did.
+		fmt.Fprintf(c.Stdout, "[detached from %s] tell the agent what you did: pairmux note %s \"...\"\n", c.callerName(name), c.callerName(name))
 	} else if res.Message != "" {
 		fmt.Fprintf(c.Stdout, "[%s]\n", output.PrintableLine(res.Message))
 	}

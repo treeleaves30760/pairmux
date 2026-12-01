@@ -264,6 +264,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   observed rather than the time of the next `run`. A finished command followed by a `run` the
   approval policy held back resolves neither `--done` nor `--human`: the agent has moved on, and the
   wait it is told to run is for the decision.
+- **`wait --done --idle` no longer reports `idle` for a finished command on bash 3.2.** On a shell
+  that writes no command-start mark (macOS's `/bin/bash`), a command that finished while no `run` or
+  `wait` was listening, on a terminal quiet for longer than `--idle`, made `wait --done --idle N`
+  return `idle`; the completion stayed unreported, and the next `wait --done` returned it. The
+  wait holds such a completion for 250 ms in case the start mark is only late, and the idle check
+  answered first. Nothing that is judged from a quiet terminal (`--idle`, `--stable`, an answered
+  `--human` prompt, a pane that has died, or another terminal of the same wait) now answers while a
+  completion is held, so the wait returns `done` with the exit code and output, as it did on zsh.
+  A deadline that comes during the hold returns `done` too, instead of `timeout`. A shell that is
+  idle with nothing pending still returns `idle` at once.
+- **Hints name a nested terminal by the path the caller used.** A reply about a terminal addressed
+  as a path (`lead/reviewer`) put the path back only into a suggested command that opened the hint.
+  A command inside a sentence kept the leaf name, which does not exist where the caller is: `wait
+  lead/reviewer --done` on a program terminal said `use pairmux wait reviewer --pattern RE or --idle
+  800`, and the same happened to the hints of a large journal, a bad `--pattern`, a failed send and
+  `note`. The retry of a timed-out wait on several paths kept the path only for the first name; it
+  now lists them as one comma list (`pairmux wait lead/a,lead/b ...`), the form the usage line
+  shows. The message `attach` prints when a human detaches now names the path too.
 
 - **`send --text` delivers text over 16 KiB on tmux.** tmux carries a command line to its server
   in one message of at most 16 KiB, so a larger `send --text` (or `run` command) failed with

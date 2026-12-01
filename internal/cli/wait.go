@@ -50,6 +50,7 @@ type waitTarget struct {
 	// completion: --done, and --human's fallback for a prompt whose program
 	// says nothing after it is answered.
 	completion      *detect.CompletionWatcher
+	completionHit   *detect.RunResult // read from the watch, not yet reported (scanCompletion)
 	completionFrom  int64
 	completionEcho  string
 	completionFull  string
@@ -234,15 +235,28 @@ func (c *Ctx) cmdWait(args []string) int {
 	idleFor := time.Duration(idleMS) * time.Millisecond
 	deadline := time.Now().Add(timeout)
 	for {
+		spec := waitPollSpec{
+			patternRE: patternRE,
+			waitNote:  waitNote,
+			human:     human,
+			waitIdle:  waitIdle,
+			idleFor:   idleFor,
+			stable:    stable,
+		}
+		// Read every completion watch before any terminal's quiet is judged: a
+		// completion held on one terminal holds the quiet verdicts of all of
+		// them (see completionHeld), and one polled later in the round would
+		// otherwise not be seen until another terminal had already answered.
 		for _, t := range targets {
-			env, done, rc, failed := c.pollWaitTarget(t, waitPollSpec{
-				patternRE: patternRE,
-				waitNote:  waitNote,
-				human:     human,
-				waitIdle:  waitIdle,
-				idleFor:   idleFor,
-				stable:    stable,
-			})
+			if err := t.scanCompletion(); err != nil {
+				return c.fail(output.CodeInternal, err.Error(), "")
+			}
+			if _, held := t.completionHeld(); held {
+				spec.completionHeld = true
+			}
+		}
+		for _, t := range targets {
+			env, done, rc, failed := c.pollWaitTarget(t, spec)
 			if failed {
 				return rc
 			}
@@ -251,6 +265,18 @@ func (c *Ctx) cmdWait(args []string) int {
 			}
 		}
 		if !time.Now().Before(deadline) {
+			// A completion observed beats a timeout: take a held one now rather
+			// than leave it unreported because the grace outlasted the deadline.
+			for _, t := range targets {
+				if t.flushCompletion() {
+					spec.completionHeld = false
+					if env, done, rc, failed := c.pollWaitTarget(t, spec); failed {
+						return rc
+					} else if done {
+						return finish(t, env)
+					}
+				}
+			}
 			next := []string{targets[0].peekHint, retryHint}
 			if human {
 				// A handoff that times out means the human has not come yet — the one
@@ -416,6 +442,48 @@ type waitPollSpec struct {
 	waitIdle  bool
 	idleFor   time.Duration
 	stable    *stableSpec
+	// completionHeld: some target of this wait holds a completion it has not
+	// yet accepted, so no target may answer from quiet this round.
+	completionHeld bool
+}
+
+// scanCompletion reads the completion watch, keeping a completion it reports
+// until pollWaitTarget hands it to the caller. Safe to call more than once a
+// round: once a completion is kept, the watch is not read again.
+func (t *waitTarget) scanCompletion() error {
+	if t.completion == nil || t.completionHit != nil {
+		return nil
+	}
+	res, hit, err := t.completion.Poll(t.j)
+	if err != nil {
+		return err
+	}
+	if hit {
+		t.completionHit = &res
+	}
+	return nil
+}
+
+// completionHeld reports a completion the watch has seen but not yet accepted,
+// and when it will be (see detect.CompletionWatcher.Held).
+func (t *waitTarget) completionHeld() (time.Time, bool) {
+	if t.completion == nil || t.completionHit != nil {
+		return time.Time{}, false
+	}
+	return t.completion.Held()
+}
+
+// flushCompletion accepts a held completion at once, for a wait whose deadline
+// has come. It reports whether there was one.
+func (t *waitTarget) flushCompletion() bool {
+	if _, held := t.completionHeld(); !held {
+		return false
+	}
+	res, ok := t.completion.Flush()
+	if ok {
+		t.completionHit = &res
+	}
+	return ok
 }
 
 // pollWaitTarget evaluates one tick of every armed condition against one
@@ -440,11 +508,11 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 		}
 	}
 	if t.completion != nil {
-		res, hit, err := t.completion.Poll(t.j)
-		if err != nil {
+		if err := t.scanCompletion(); err != nil {
 			return output.Envelope{}, false, c.fail(output.CodeInternal, err.Error(), ""), true
 		}
-		if hit {
+		if t.completionHit != nil {
+			res := *t.completionHit
 			// An approved command is the agent's own, not a human's typing:
 			// its output is what run would have returned, so it is shown.
 			env := completionEnvelope(t.j, res, t.completionFrom, t.completionEcho, t.completionFull,
@@ -461,6 +529,16 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 			}
 			return env, true, 0, false
 		}
+	}
+	// A completion this wait has seen but not yet accepted settles within its
+	// grace (detect.CompletionWatcher.Held). Every check below reads the
+	// terminal's quiet — idle, a still screen, a prompt answered, a pane gone
+	// — and the finished command is exactly what made it quiet, so none of
+	// them may answer first: on a shell that writes a C the completion is
+	// accepted in the poll that reads it and they never get the chance. Pattern
+	// and note matches above are not inferred from quiet and keep their place.
+	if _, held := t.completionHeld(); held || spec.completionHeld {
+		return output.Envelope{}, false, 0, false
 	}
 	// A handoff need not have its prompt on screen when the wait is armed: an
 	// agent may hand off while the command is still working its way to the
@@ -622,6 +700,7 @@ func (t *waitTarget) onNote(evs []core.Event, note core.Event, human bool) (outp
 	}
 	t.completionFull = fmt.Sprintf("pairmux log %s --cmd %d", t.name, note.CmdID)
 	t.completion = detect.NewCompletionWatcher(start.Offset, t.term.Mode, shellhooks.SentinelHasBoundary(t.term.Meta.Shell))
+	t.completionHit = nil
 	return output.Envelope{}, false
 }
 
@@ -674,9 +753,13 @@ func retryTimeout(timeout time.Duration, human bool) time.Duration {
 	return next
 }
 
-// waitRetryHint renders the retry as a runnable command. Pure: unit-tested directly.
+// waitRetryHint renders the retry as a runnable command. The names are one
+// comma list, the form the usage line documents: it keeps them a single
+// argument, so a reply to a wait on several paths rewrites every one of them
+// back to its path (rewriteCommand), not only the first. Pure: unit-tested
+// directly.
 func waitRetryHint(names []string, flags []string, timeout time.Duration) string {
-	parts := append([]string{"pairmux", "wait", strings.Join(names, " ")}, flags...)
+	parts := append([]string{"pairmux", "wait", strings.Join(names, ",")}, flags...)
 	parts = append(parts, "--timeout", timeout.String())
 	return strings.Join(parts, " ")
 }
