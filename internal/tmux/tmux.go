@@ -251,8 +251,21 @@ func (c *Client) newWindowLegacy(args []string, r NewWindowReq) (string, error) 
 
 // PipePaneAppend streams pane output, appending to file. tmux runs the command
 // argument via sh, so the path is single-quoted with embedded quotes escaped.
+//
+// A pane that already has a pipe is left as it is, as the built-in backend
+// does: pipe-pane -o on such a pane would toggle the pipe off, and
+// journalling would silently stop. The check and the pipe-pane are two tmux
+// calls, so two concurrent calls for one pane could still toggle; pairmux
+// pipes a pane once, when it creates it.
 func (c *Client) PipePaneAppend(paneID, file string) error {
-	_, err := c.run("pipe-pane", "-t", paneID, "-o", "cat >> "+shSingleQuote(file))
+	piped, err := c.displayPane(paneID, "#{pane_pipe}")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(piped) == "1" {
+		return nil
+	}
+	_, err = c.run("pipe-pane", "-t", paneID, "-o", "cat >> "+shSingleQuote(file))
 	return err
 }
 

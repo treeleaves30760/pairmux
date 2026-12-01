@@ -97,10 +97,6 @@ var deviations = []deviation{
 		Cause:   "internal/muxd/lockfile_windows.go:19 internal/muxd/spawn_windows.go:55-56 internal/muxd/server.go:196-197"},
 
 	// Journal.
-	{ID: "pipe-toggle", Summary: "PipePaneAppend on a pane that is already journalled",
-		Tmux:    "pipe-pane -o toggles: the existing pipe is CLOSED and journalling stops",
-		Builtin: "no-op: journalling continues",
-		Cause:   "internal/tmux/tmux.go:220 internal/muxd/server.go:404-406"},
 	{ID: "journal-mode", Summary: "permissions of a journal file PipePaneAppend creates (the CLI always pre-creates it 0600)",
 		Tmux: "created by `cat >>` under the umask (typically 0644)", Builtin: "created 0600",
 		Cause: "internal/tmux/tmux.go:220 internal/muxd/server.go:471"},
