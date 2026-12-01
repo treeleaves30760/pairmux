@@ -5,10 +5,15 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/treeleaves30760/pairmux/internal/core"
+	"github.com/treeleaves30760/pairmux/internal/detect"
 )
 
 // dispatchedCommands reads the command names dispatch routes, from its source,
@@ -210,5 +215,157 @@ func TestHelpCommandNamesACommand(t *testing.T) {
 	buf.Reset()
 	if rc := c.dispatch([]string{"help"}); rc != 0 || !strings.Contains(buf.String(), "agent commands:") {
 		t.Fatalf("help: rc=%d", rc)
+	}
+}
+
+// hintTokens splits a hint into shell words (single and double quotes), up to
+// a "#" comment.
+func hintTokens(s string) []string {
+	var toks []string
+	var cur strings.Builder
+	in, quote := false, byte(0)
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			} else if ch == '\\' && quote == '"' && i+1 < len(s) {
+				i++
+				cur.WriteByte(s[i])
+			} else {
+				cur.WriteByte(ch)
+			}
+		case ch == '\'' || ch == '"':
+			quote, in = ch, true
+		case ch == ' ' || ch == '\t' || ch == '\n':
+			if in {
+				toks = append(toks, cur.String())
+				cur.Reset()
+				in = false
+			}
+		case ch == '#' && !in:
+			return toks
+		default:
+			cur.WriteByte(ch)
+			in = true
+		}
+	}
+	if in {
+		toks = append(toks, cur.String())
+	}
+	return toks
+}
+
+// hintParses reports why a `pairmux ...` hint would not parse: an unknown
+// command, or a flag its command does not accept.
+func hintParses(hint string) string {
+	toks := hintTokens(hint)
+	if len(toks) < 2 || toks[0] != "pairmux" {
+		return ""
+	}
+	rest, _, _ := stripGlobals(toks[1:], false, "")
+	if len(rest) == 0 {
+		return ""
+	}
+	cmd := rest[0]
+	h := commandHelp[cmd]
+	if h == nil {
+		return "" // prose that starts with the word pairmux
+	}
+	known := map[string]bool{}
+	for _, fl := range h.flags {
+		for _, n := range fl.names {
+			known[n] = fl.arg != ""
+		}
+	}
+	args := rest[1:]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" || (h.command && i >= 1 && !strings.HasPrefix(a, "--")) {
+			break // the rest is a command (run) or positional
+		}
+		if len(a) < 2 || a[0] != '-' || a == "--help" || a == "-h" {
+			continue
+		}
+		name, _, hasVal := splitFlag(strings.TrimRight(a, ",.;:)"))
+		takesValue, ok := known[name]
+		if !ok {
+			return "unknown flag " + a + " for " + cmd
+		}
+		if takesValue && !hasVal {
+			i++
+		}
+	}
+	return ""
+}
+
+// TestHintsParse: every `pairmux ...` string literal in the packages that
+// build replies, and the output of the hint builders, must at least parse
+// with the CLI that prints it — a hint naming a flag its command rejects is
+// a dead end for the agent that follows it.
+func TestHintsParse(t *testing.T) {
+	verbs := strings.NewReplacer("%s", "t1", "%d", "1", "%q", `"x"`, "%v", "x")
+	var hints []string
+	for _, dir := range []string{".", "../detect", "../output", "../push", "../policy"} {
+		fset := token.NewFileSet()
+		pkgs, err := parser.ParseDir(fset, dir, func(fi fs.FileInfo) bool {
+			return !strings.HasSuffix(fi.Name(), "_test.go")
+		}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pkg := range pkgs {
+			for _, file := range pkg.Files {
+				ast.Inspect(file, func(n ast.Node) bool {
+					lit, ok := n.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						return true
+					}
+					s, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						return true
+					}
+					for _, line := range strings.Split(s, "\n") {
+						// Usage lines ("[--flag]", "(--a | --b)") are checked by
+						// TestEveryCommandAnswersHelp.
+						if strings.HasPrefix(line, "pairmux ") && !strings.Contains(line, " [") && !strings.Contains(line, " (") {
+							hints = append(hints, verbs.Replace(line))
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+	if len(hints) < 50 {
+		t.Fatalf("found only %d hint literals", len(hints))
+	}
+	// The builders, over their flag combinations.
+	seen := map[string]bool{"idle": true, "pattern": true, "stable": true, "ignore-rows": true, "ignore": true}
+	for _, human := range []bool{false, true} {
+		for _, notify := range []bool{false, true} {
+			hints = append(hints, waitRetryHint([]string{"a", "b"},
+				append(retryFlags(seen, "900", "a b", human, true, true, notify), stableRetryFlags(seen, "1500", "-1", "[0-9]+")...),
+				retryTimeout(time.Minute, human))+retryNote(human, notify))
+		}
+	}
+	hints = append(hints, decisionWait("t1"), layersNext([]string{"a"}))
+	hints = append(hints, peekDiffNext("t1", "me")...)
+	for _, st := range []core.Status{core.StatusIdle, core.StatusRunning, core.StatusAwaitingInput, core.StatusDead, core.StatusUnknown} {
+		hints = append(hints, peekNext("t1", st)...)
+	}
+	for _, p := range []detect.Prompt{{Kind: detect.KindSecret}, {Kind: detect.KindInferred}, {Kind: detect.KindInferred, Raw: true}, {}} {
+		hints = append(hints, awaitingNext("t1", p)...)
+	}
+	for _, bad := range []string{"pairmux wait t1 --human --bogus", "pairmux --json peek t1 --diff --stable 1500"} {
+		if hintParses(bad) == "" {
+			t.Errorf("hintParses accepted %q", bad)
+		}
+	}
+	for _, h := range hints {
+		if why := hintParses(h); why != "" {
+			t.Errorf("hint %q: %s", h, why)
+		}
 	}
 }
