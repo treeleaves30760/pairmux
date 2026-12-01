@@ -216,14 +216,6 @@ func TestFit(t *testing.T) {
 
 		gone := e.create(t, "gone", fixture("print", hexArg("x"), "0"), unnamed)
 		e.waitGone(t, gone.id)
-		if e.builtin() && runtime.GOOS == "windows" && !e.m.HasSession() {
-			// CI run 46475110265: on Windows the server had stopped answering
-			// here (FitPane/UnfitPane gave "no server"), and its socket was left
-			// behind — consistent with the server dying, not with a clean exit.
-			_, perr := e.m.PaneScreen(p.id)
-			t.Logf("OBSERVED (Windows, not asserted): server gone after a pane exited; size pane: %v\nserver log:\n%s", perr, e.serverLog())
-			t.Skip("built-in server stopped during TestFit on Windows: see the log above")
-		}
 		same(t, e, "FitPane(exited pane) error class", errClass(e.m.FitPane(gone.id, 80, 24)), "error")
 		differ(t, e, "display-missing-pane", "UnfitPane(exited pane) error class", errClass(e.m.UnfitPane(gone.id)), "nil", "error")
 	})
@@ -280,19 +272,6 @@ func TestFitLease(t *testing.T) {
 		}
 		time.Sleep(1500 * time.Millisecond)
 		info, err := e.m.PaneScreen(p.id)
-		if err != nil && e.builtin() && runtime.GOOS == "windows" {
-			// CI run 46475110265: "screen: can't find pane" here on Windows —
-			// the pane did not survive the fit or the lease's restoring resize.
-			// Not yet established whether the program or the server is at fault.
-			_, listed := e.listed(t, p.id)
-			procs := map[int]bool{}
-			for pid := range fixturePIDs(e.pidDir) {
-				procs[pid] = alive(pid)
-			}
-			t.Logf("OBSERVED (Windows, not asserted): PaneScreen after the lease: %v; listed=%v; server answering=%v; fixture pid alive: %v\nserver log:\n%s",
-				err, listed, e.m.HasSession(), procs, e.serverLog())
-			t.Skip("pane lost after a fit lease on Windows: see the log above")
-		}
 		if err != nil {
 			t.Fatal(err)
 		}

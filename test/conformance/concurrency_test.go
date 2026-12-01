@@ -123,8 +123,8 @@ func TestConcurrentPanes(t *testing.T) {
 		panes, err := e.m.ListManaged()
 		same(t, e, "ListManaged() error", err, error(nil))
 		same(t, e, "panes left", len(panes), 0)
-		for pid, role := range fixturePIDs(e.pidDir) {
-			waitFor(t, waitLong, fmt.Sprintf("%s pid %d to exit", role, pid), func() (bool, string) { return !alive(pid), "" })
+		for p, role := range fixturePIDs(e.pidDir) {
+			waitFor(t, waitLong, fmt.Sprintf("%s %v to exit", role, p), func() (bool, string) { return !alive(p), "" })
 		}
 	})
 }

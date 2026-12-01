@@ -31,7 +31,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -244,7 +243,7 @@ func raceReports(dir string) string {
 }
 
 // recordServer notes, before it does anything else, that a built-in server
-// process started for an endpoint: root/servers/<socket>/<pid>. It lets tests
+// process started for an endpoint: a pid file in root/servers/<socket>. It lets tests
 // count every server process a burst of EnsureSession calls spawned —
 // including any that lose the race and exit at once — and prove that each
 // one is gone after KillServer.
@@ -261,6 +260,6 @@ func recordServer(args []string) {
 	}
 	dir := filepath.Join(r, "servers", socket)
 	if os.MkdirAll(dir, 0o700) == nil {
-		_ = os.WriteFile(filepath.Join(dir, strconv.Itoa(os.Getpid())), nil, 0o600)
+		recordProc(dir, "server")
 	}
 }

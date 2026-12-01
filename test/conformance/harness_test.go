@@ -72,14 +72,29 @@ var sockSeq atomic.Int32
 // directory for journals and hand-offs, and a cleanup that kills the server
 // and proves nothing it started survived.
 type endpoint struct {
-	kind      string
-	socket    string
-	m         mux.Mux
-	dir       string
-	pidDir    string
-	serverPID int
-	seq       atomic.Int32
+	kind   string
+	socket string
+	m      mux.Mux
+	dir    string
+	pidDir string
+	server proc // the server started by start (zero: none)
+	seq    atomic.Int32
 }
+
+// proc is a process the suite started or found running: a fixture, a
+// built-in server, or a tmux server. A pid alone does not identify one:
+// Windows hands a freed pid to a new process within moments, so a pid
+// checked after its process exited can name a process of another test —
+// and killing it then kills that test's server or pane. since is a time at
+// which the process is known to have existed already (when it recorded its
+// pid, or when its pid was read from it); a process created after since is
+// not this one. See alive and kill.
+type proc struct {
+	pid   int
+	since time.Time
+}
+
+func (p proc) String() string { return fmt.Sprintf("pid %d", p.pid) }
 
 func newEndpoint(t *testing.T, kind string) *endpoint {
 	t.Helper()
@@ -114,17 +129,20 @@ func (e *endpoint) start(t *testing.T) {
 	if err := e.m.EnsureSession(); err != nil {
 		t.Fatalf("EnsureSession: %v", err)
 	}
-	e.serverPID = serverPID(t, e)
+	e.server = serverProc(t, e)
 }
 
-func serverPID(t *testing.T, e *endpoint) int {
+// serverProc returns the running server's process.
+func serverProc(t *testing.T, e *endpoint) proc {
 	t.Helper()
+	// Each answer comes from the running server, so it existed by the time
+	// the answer is read.
 	if e.builtin() {
 		pid, err := e.m.(*muxd.Client).ServerPID()
 		if err != nil {
 			t.Fatalf("builtin server pid: %v", err)
 		}
-		return pid
+		return proc{pid, time.Now()}
 	}
 	out, err := tmuxRaw(e, "display", "-p", "-t", core.SessionName, "#{pid}")
 	if err != nil {
@@ -134,7 +152,7 @@ func serverPID(t *testing.T, e *endpoint) int {
 	if err != nil {
 		t.Fatalf("tmux server pid %q: %v", out, err)
 	}
-	return pid
+	return proc{pid, time.Now()}
 }
 
 // tmuxRaw runs a tmux command on e's socket directly, for what the Mux
@@ -144,21 +162,19 @@ func tmuxRaw(e *endpoint, args ...string) (string, error) {
 	return string(out), err
 }
 
-// spawnedServers returns the pid of every built-in server process started
-// for e so far, in ascending order (recorded by recordServer).
-func (e *endpoint) spawnedServers() []int {
+// spawnedServers returns every built-in server process started for e so far,
+// in the order they recorded themselves (recordServer).
+func (e *endpoint) spawnedServers() []proc {
 	if !e.builtin() {
 		return nil
 	}
-	entries, _ := os.ReadDir(filepath.Join(root, "servers", e.socket))
-	var pids []int
-	for _, d := range entries {
-		if pid, err := strconv.Atoi(d.Name()); err == nil {
-			pids = append(pids, pid)
-		}
+	procs := recordedProcs(filepath.Join(root, "servers", e.socket))
+	var out []proc
+	for p := range procs {
+		out = append(out, p)
 	}
-	sort.Ints(pids)
-	return pids
+	sort.Slice(out, func(i, j int) bool { return out[i].since.Before(out[j].since) })
+	return out
 }
 
 // socketPaths are the files the server owns on disk for e.
@@ -194,21 +210,18 @@ func (e *endpoint) serverLog() string {
 
 // shutdown kills the endpoint's server (if any) and asserts it left nothing
 // behind: no server process, no socket/lock/log/start-lock file, no fixture
-// process.
-//
-// Windows: a leftover is logged with the server log rather than failed:
-// whether it is a backend defect has not been established on Windows yet.
+// process. A built-in leak is reported with the server's log.
 func (e *endpoint) shutdown(t *testing.T) {
 	t.Helper()
 	if err := e.m.KillServer(); err != nil && !state.IsNoServer(err) {
 		t.Errorf("cleanup KillServer: %v", err)
 	}
 	pids := fixturePIDs(e.pidDir)
-	if e.serverPID > 0 {
-		pids[e.serverPID] = "server"
+	if e.server.pid > 0 {
+		pids[e.server] = "server"
 	}
-	for _, pid := range e.spawnedServers() {
-		pids[pid] = "spawned server"
+	for _, p := range e.spawnedServers() {
+		pids[p] = "spawned server"
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
@@ -218,7 +231,7 @@ func (e *endpoint) shutdown(t *testing.T) {
 		}
 		for pid, role := range pids {
 			if alive(pid) {
-				leaks = append(leaks, fmt.Sprintf("%s pid %d alive", role, pid))
+				leaks = append(leaks, fmt.Sprintf("%s %v alive", role, pid))
 			}
 		}
 		for _, p := range e.socketPaths() {
@@ -237,13 +250,12 @@ func (e *endpoint) shutdown(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			msg := fmt.Sprintf("%s endpoint %s leaked after KillServer: %s", e.kind, e.socket, strings.Join(leaks, "; "))
-			if e.builtin() && runtime.GOOS == "windows" {
-				t.Logf("OBSERVED (Windows, not asserted): %s\nserver log:\n%s", msg, e.serverLog())
-			} else {
-				t.Error(msg)
+			if e.builtin() {
+				msg += "\nserver log:\n" + e.serverLog()
 			}
-			for pid := range pids {
-				kill(pid) // keep the machine clean whatever the verdict
+			t.Error(msg)
+			for p := range pids {
+				kill(p) // keep the machine clean whatever the verdict
 			}
 			return
 		}

@@ -166,20 +166,39 @@ func recordPID(role string) {
 	if dir == "" {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(dir, strconv.Itoa(os.Getpid())), []byte(role), 0o600)
+	recordProc(dir, role)
 }
 
-// fixturePIDs returns the pids recorded in dir, by role.
-func fixturePIDs(dir string) map[int]string {
-	out := map[int]string{}
+// recordProc writes this process's pid file into dir: named
+// "<pid>-<nanoseconds>", holding role. The time keeps the name unique: on
+// Windows a later process can be handed the same pid within seconds, and a
+// file named by pid alone would be overwritten, hiding the earlier process.
+func recordProc(dir, role string) {
+	name := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	_ = os.WriteFile(filepath.Join(dir, name), []byte(role), 0o600)
+}
+
+// fixturePIDs returns the fixture processes recorded in dir, by role.
+func fixturePIDs(dir string) map[proc]string { return recordedProcs(dir) }
+
+// recordedProcs reads a directory of pid files (see recordProc): each
+// process wrote its own, after it started, so the file's modification time is
+// a moment the process already existed.
+func recordedProcs(dir string) map[proc]string {
+	out := map[proc]string{}
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
+		pidText, _, _ := strings.Cut(e.Name(), "-")
+		pid, err := strconv.Atoi(pidText)
+		if err != nil {
+			continue
+		}
+		fi, err := e.Info()
 		if err != nil {
 			continue
 		}
 		role, _ := os.ReadFile(filepath.Join(dir, e.Name()))
-		out[pid] = strings.TrimSpace(string(role))
+		out[proc{pid, fi.ModTime()}] = strings.TrimSpace(string(role))
 	}
 	return out
 }

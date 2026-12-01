@@ -82,23 +82,23 @@ func TestSessionLifecycle(t *testing.T) {
 			}
 		}
 		same(t, e, "HasSession() after EnsureSession", e.m.HasSession(), true)
-		pid := serverPID(t, e)
-		e.serverPID = pid
+		srv := serverProc(t, e)
+		e.server = srv
 		same(t, e, "EnsureSession() again", e.m.EnsureSession(), error(nil))
-		same(t, e, "server pid after a second EnsureSession", serverPID(t, e), pid)
+		same(t, e, "server pid after a second EnsureSession", serverProc(t, e).pid, srv.pid)
 		panes, err = e.m.ListManaged()
 		same(t, e, "ListManaged() on a fresh server", len(panes), 0)
 		same(t, e, "ListManaged() error on a fresh server", err, error(nil))
 
 		same(t, e, "KillServer()", e.m.KillServer(), error(nil))
 		waitFor(t, waitLong, "HasSession() to turn false", func() (bool, string) { return !e.m.HasSession(), "" })
-		waitFor(t, waitLong, "server process to exit", func() (bool, string) { return !alive(pid), "" })
+		waitFor(t, waitLong, "server process to exit", func() (bool, string) { return !alive(srv), "" })
 		_, err = e.m.ListManaged()
 		same(t, e, "ListManaged() error class after KillServer", errClass(err), "no-server")
 
 		same(t, e, "EnsureSession() after KillServer", e.m.EnsureSession(), error(nil))
 		same(t, e, "HasSession() after restart", e.m.HasSession(), true)
-		e.serverPID = serverPID(t, e)
+		e.server = serverProc(t, e)
 	})
 }
 
@@ -404,13 +404,13 @@ func TestLiveness(t *testing.T) {
 		same(t, e, "KillWindowOf()", e.m.KillWindowOf(sp.id), error(nil))
 		_, listed := e.listed(t, sp.id)
 		same(t, e, "listed right after KillWindowOf", listed, false)
-		var spawnPID, childPID int
-		for pid, role := range fixturePIDs(e.pidDir) {
+		var spawnPID, childPID proc
+		for p, role := range fixturePIDs(e.pidDir) {
 			switch role {
 			case "spawn":
-				spawnPID = pid
+				spawnPID = p
 			case "sleep":
-				childPID = pid
+				childPID = p
 			}
 		}
 		waitFor(t, waitLong, "the pane's program to die after KillWindowOf", func() (bool, string) { return !alive(spawnPID), "" })
@@ -455,7 +455,7 @@ func TestKillServerKillsAll(t *testing.T) {
 		}
 		same(t, e, "KillServer()", e.m.KillServer(), error(nil))
 		waitFor(t, waitLong, "HasSession() false", func() (bool, string) { return !e.m.HasSession(), "" })
-		waitFor(t, waitLong, "server process to exit", func() (bool, string) { return !alive(e.serverPID), "" })
+		waitFor(t, waitLong, "server process to exit", func() (bool, string) { return !alive(e.server), "" })
 		sock := e.socketPaths()[0]
 		_, err := os.Lstat(sock)
 		differ(t, e, "tmux-socket-left", "socket file after KillServer", err == nil, true, false)
@@ -467,8 +467,8 @@ func TestKillServerKillsAll(t *testing.T) {
 				same(t, e, "file left after the server exited: "+filepath.Base(p), err == nil, false)
 			}
 		}
-		for pid, role := range fixturePIDs(e.pidDir) {
-			waitFor(t, waitLong, role+" to die with the server", func() (bool, string) { return !alive(pid), "" })
+		for p, role := range fixturePIDs(e.pidDir) {
+			waitFor(t, waitLong, role+" to die with the server", func() (bool, string) { return !alive(p), "" })
 		}
 		_, err = e.m.ListManaged()
 		same(t, e, "ListManaged() after KillServer", errClass(err), "no-server")
@@ -554,9 +554,9 @@ func concurrentStartKill(t *testing.T, e *endpoint, rounds int, settle time.Dura
 		}
 		waitFor(t, waitLong, "HasSession() false", func() (bool, string) { return !e.m.HasSession(), "" })
 		waitFor(t, waitLong, "every server process to exit", func() (bool, string) {
-			for _, pid := range e.spawnedServers() {
-				if alive(pid) {
-					return false, fmt.Sprintf("server pid %d alive", pid)
+			for _, p := range e.spawnedServers() {
+				if alive(p) {
+					return false, fmt.Sprintf("server %v alive", p)
 				}
 			}
 			return true, ""

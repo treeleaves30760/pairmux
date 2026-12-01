@@ -4,30 +4,51 @@ package conformance
 
 import (
 	"errors"
-	"os"
 	"syscall"
 )
 
-const stillActive = 259
+const (
+	stillActive = 259
 
-// alive reports whether pid names a running process.
-func alive(pid int) bool {
-	h, err := syscall.OpenProcess(syscall.PROCESS_QUERY_INFORMATION, false, uint32(pid))
+	processTerminate               = 0x0001
+	processQueryLimitedInformation = 0x1000
+)
+
+// openProc opens p's process with access, or returns false when its pid no
+// longer names p: the process has exited, or Windows has reused the pid for a
+// process created after p recorded it. A handle pins the process it names, so
+// what is done through it cannot reach a process that reused the pid later.
+func openProc(p proc, access uint32) (syscall.Handle, bool) {
+	h, err := syscall.OpenProcess(access|processQueryLimitedInformation, false, uint32(p.pid))
 	if err != nil {
-		return false
+		return 0, false
 	}
-	defer syscall.CloseHandle(h)
 	var code uint32
-	if err := syscall.GetExitCodeProcess(h, &code); err != nil {
-		return false
+	var created, exited, kernel, user syscall.Filetime
+	if syscall.GetExitCodeProcess(h, &code) != nil || code != stillActive ||
+		syscall.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil ||
+		created.Nanoseconds() > p.since.UnixNano() {
+		syscall.CloseHandle(h)
+		return 0, false
 	}
-	return code == stillActive
+	return h, true
 }
 
-// kill ends pid unconditionally (cleanup of a process a known bug leaked).
-func kill(pid int) {
-	if p, err := os.FindProcess(pid); err == nil {
-		_ = p.Kill()
+// alive reports whether p is still running.
+func alive(p proc) bool {
+	h, ok := openProc(p, 0)
+	if ok {
+		syscall.CloseHandle(h)
+	}
+	return ok
+}
+
+// kill ends p unconditionally (cleanup of a process a bug leaked), and never
+// another process that has since been given its pid.
+func kill(p proc) {
+	if h, ok := openProc(p, processTerminate); ok {
+		_ = syscall.TerminateProcess(h, 1)
+		syscall.CloseHandle(h)
 	}
 }
 
