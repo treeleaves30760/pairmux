@@ -32,7 +32,9 @@ than attach/detach itself, is the explicit hand-back signal.
 - **`pairmux note <name> <text>`** — append a non-secret message. `run` and `peek` expose unseen notes
   in `notes`; `wait --human` returns one as `status: human-done` with the note text in `output`.
 - **Subscribe** — `wait --done` blocks until the terminal's command finishes and reports its
-  `exit_code`, whoever started it. Any number of agents can hold one at once.
+  `exit_code`, whoever started it. Any number of agents can hold one at once. A command that `run`
+  left `running` and that finished before anyone waited is reported at once (without
+  `duration_ms`); the wait records it, so the next `wait --done` waits for the next command.
 
 ```bash
 pairmux watch
@@ -268,8 +270,8 @@ finished, the reply is `status: done` with its `exit_code`. A wrong password tha
 the wait blocked — the terminal is still awaiting input.
 
 Waiting late is fine too: hand off, go do other work, and a completion that already landed returns
-from the next `wait --human` immediately. Like a note, it is not consumed by reading — until the
-agent's next `run` settles the command, another `wait --human` can return it again.
+from the next `wait --human` immediately. Unlike a note, it is consumed: the wait that reports it
+records the command's end, so a later `wait --human` or `wait --done` does not return it again.
 
 Neither of those outcomes carries `output`. The span they would quote is the span the human typed
 into, and a handoff exists precisely so the agent never sees it; the agent gets the fact and the exit

@@ -228,23 +228,29 @@ func TestWaitDoneFansOutToEverySubscriber(t *testing.T) {
 	}
 }
 
-// TestWaitDoneIgnoresAnAlreadyFinishedCommand covers lazy settlement: a command
-// that finished during an earlier wait keeps its cmd_start unmatched until the
-// next run records the end. A subscriber must read the terminal's real status,
-// not the stale event, or it would be handed a result older than itself.
-func TestWaitDoneIgnoresAnAlreadyFinishedCommand(t *testing.T) {
+// TestWaitDoneReportsAnUnseenCompletionOnce: run timed out into running and
+// the command then finished, with nothing recording its end. The caller was
+// told "running" and nothing since — peek reports a status, not the result —
+// so the first wait --done reports the completion with its exit code and
+// output. That wait records the end, so a second wait --done is not handed a
+// result older than itself: it waits for the next command.
+func TestWaitDoneReportsAnUnseenCompletionOnce(t *testing.T) {
 	e := newEnv(t, bashShell)
 	pmx(t, e, "new", "--name", "t1")
 
-	renv, _ := pmx(t, e, "run", "t1", "sleep 1; echo late", "--timeout", "200ms")
+	renv, _ := pmx(t, e, "run", "t1", "sleep 1; echo late; (exit 6)", "--timeout", "200ms")
 	if renv.Status != "running" {
 		t.Fatalf("run should have timed out into running: %+v", renv)
 	}
 	waitStatus(t, e, "t1", "idle", 10*time.Second) // it finished; nothing recorded it
 
 	env, code := pmx(t, e, "wait", "t1", "--done", "--timeout", "3s")
+	if code != 0 || env.Status != "done" || env.ExitCode == nil || *env.ExitCode != 6 || !strings.Contains(env.Output, "late") {
+		t.Fatalf("first wait --done after an unreported completion: code=%d env=%+v, want done exit 6 with its output", code, env)
+	}
+	env, code = pmx(t, e, "wait", "t1", "--done", "--timeout", "3s")
 	if code != 0 || env.Status != "timeout" {
-		t.Fatalf("wait --done after an unsettled completion: code=%d env=%+v, want timeout", code, env)
+		t.Fatalf("second wait --done: code=%d env=%+v, want timeout — that completion was already reported", code, env)
 	}
 }
 

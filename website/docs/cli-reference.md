@@ -273,7 +273,7 @@ pairmux --json peek build
 
 ### wait
 
-Block until the terminal satisfies a condition. Read-only: records no events and takes no lock, so a human and an agent can both wait on the same terminal.
+Block until the terminal satisfies a condition. It takes no lock and (v1.8.0+) records only the end of a command whose completion it reports, so a human and an agent can both wait on the same terminal.
 
 ```text
 pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--done] [--human] [--notify] [--timeout 300s]
@@ -300,8 +300,12 @@ pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]]
 - `--pattern RE` — resolve when output appended **after this wait starts** matches the RE2 regex `RE`.
   Existing journal content never satisfies a new pattern wait.
 - `--done` — resolve with `status: done` and the `exit_code` when the running command finishes, or
-  when the next one does if the terminal is idle. Shell terminals only: a `--cmd` program terminal
-  emits no completion marks and returns `E_BAD_ARGS`.
+  when the next one does if the terminal is idle. v1.8.0+: a command that `run` reported as `running`
+  or `awaiting-input` and that has finished since, with no `run` or `wait` having reported it done,
+  resolves the wait at once (with no `duration_ms`, which is unknown by then, and with any unseen
+  notes in `notes`); one already reported done never does, nor does one followed by a `run` that an
+  approval policy held back. Shell terminals only: a `--cmd` program terminal emits no completion marks and
+  returns `E_BAD_ARGS`.
 - `--human` — hand off to a human. Resolves on a `note` (or an unseen one already waiting, returned
   in `output`), and on the human being finished: the prompt is answered and the terminal is visibly
   moving again (`status: running`, whose `next` offers `--done` for following the rest), or the
@@ -321,10 +325,16 @@ pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]]
   outcome, not an error: its `next` repeats the *same* wait — every condition flag preserved — with
   double the deadline, floored at `300s` for a handoff, because a handoff is paced by a person.
 
-Because `wait` takes no lock and records nothing, any number of agents can hold a `--done` wait on
+Because `wait` takes no lock while it blocks, any number of agents can hold a `--done` wait on
 one terminal and every one of them wakes on the same completion mark. That is the whole subscription
 mechanism — there is nothing to register with, and no daemon involved. It also covers a command a
-human typed into the pane directly.
+human typed into the pane directly. v1.8.0+: the one thing `wait` records is the end of a command started by
+`run` whose completion it reports (`--done` or `--human`), once, however many subscribers report it.
+That is what keeps a later `--done` from being handed the same completion again, and it puts the
+end in the index when it was observed rather than when the next `run` happens: its `ts` is the time
+the wait saw the completion, and its `offset` is where the completion mark starts, as for an end `run`
+records. Every subscriber already waiting when the command finishes gets the completion; after
+that, the first wait to start gets it and later ones wait for the next command.
 
 :::caution A resolved handoff returns no output
 `--human` exists because a human is typing something the agent must not see. The span the command

@@ -99,10 +99,16 @@ and
 program is idle.
 The done condition resolves when the running command finishes, or when the next
 one does if the terminal is idle, reporting its exit code; it needs a shell
-terminal. Because
+terminal. A command that run reported as running or awaiting input and that has
+finished since, with no run or wait having reported it done, resolves it at
+once, without a duration (it is unknown by then); one followed by a run that an
+approval policy held back does not. Because
 .B wait
-takes no lock and records nothing, any number of agents may hold a done wait on
-one terminal and all of them wake on the same completion.
+takes no lock while it blocks, any number of agents may hold a done wait on
+one terminal and all of them wake on the same completion. It records only the
+end of a command whose completion it reports, so the same completion is never
+reported to a later done wait: the first wait to start after a completion gets
+it, and later ones wait for the next command.
 The human condition hands off to a person: it resolves on a newly written note
 (or immediately on an unseen note already waiting, returning its text in
 .IR output ),
