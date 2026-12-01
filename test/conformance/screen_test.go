@@ -225,7 +225,7 @@ func TestFit(t *testing.T) {
 			t.Skip("built-in server stopped during TestFit on Windows: see the log above")
 		}
 		same(t, e, "FitPane(exited pane) error class", errClass(e.m.FitPane(gone.id, 80, 24)), "error")
-		differ(t, e, "display-missing-pane", "UnfitPane(exited pane) error class", errClass(e.m.UnfitPane(gone.id)), "nil", "error")
+		same(t, e, "UnfitPane(exited pane) error class", errClass(e.m.UnfitPane(gone.id)), "error")
 	})
 }
 
@@ -278,8 +278,19 @@ func TestFitLease(t *testing.T) {
 		} else if err := e.m.FitPane(p.id, 80, 24); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(1500 * time.Millisecond)
-		info, err := e.m.PaneScreen(p.id)
+		var info mux.ScreenInfo
+		var err error
+		if e.builtin() {
+			// The lapse is the positive condition: wait for it (or an error).
+			waitFor(t, waitLong, "the 300ms fit lease to lapse", func() (bool, string) {
+				info, err = e.m.PaneScreen(p.id)
+				return err != nil || !info.Fitted, fmt.Sprintf("%+v %v", info, err)
+			})
+		} else {
+			// No lease on tmux: the fit must still hold well past 300ms.
+			time.Sleep(1500 * time.Millisecond)
+			info, err = e.m.PaneScreen(p.id)
+		}
 		if err != nil && e.builtin() && runtime.GOOS == "windows" {
 			// CI run 46475110265: "screen: can't find pane" here on Windows —
 			// the pane did not survive the fit or the lease's restoring resize.

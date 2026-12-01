@@ -85,10 +85,10 @@ func TestJournal(t *testing.T) {
 // prepare.
 //
 // Contract: PipePaneAppend appends — what the file held before is kept.
-// Calling it again on a pane that is already journalled is a no-op for the
-// built-in multiplexer but toggles the pipe OFF on tmux (deviation
-// pipe-toggle), and a journal file that does not exist yet is created with
-// different permissions (deviation journal-mode).
+// Calling it again on a pane that is already journalled is a no-op:
+// journalling continues (tmux's pipe-pane -o alone would toggle it off). A
+// journal file that does not exist yet is created with different
+// permissions (deviation journal-mode).
 func TestJournalAppend(t *testing.T) {
 	unixOnly(t, "uses cooked-mode echo and Unix permissions")
 	eachBackend(t, func(t *testing.T, e *endpoint) {
@@ -114,8 +114,7 @@ func TestJournalAppend(t *testing.T) {
 		e.waitScreen(t, p, "two")
 		time.Sleep(300 * time.Millisecond)
 		data, _ = os.ReadFile(j)
-		differ(t, e, "pipe-toggle", "journal after a second PipePaneAppend", string(data),
-			"PRE-EXISTING\none\r\n", "PRE-EXISTING\none\r\ntwo\r\n")
+		same(t, e, "journal after a second PipePaneAppend", string(data), "PRE-EXISTING\none\r\ntwo\r\n")
 
 		fresh := filepath.Join(e.dir, "fresh.log")
 		q := e.create(t, "fresh", fixture("print", hexArg("FRESH\r\n")), func(o *createOpts) { o.journal = false })
@@ -144,7 +143,7 @@ func TestJournalInRequest(t *testing.T) {
 		p := e.create(t, "plain", fixture("print", hexArg("NO-PIPE\r\n")), func(o *createOpts) { o.journal = false })
 		e.waitScreen(t, p, "NO-PIPE")
 		j := filepath.Join(e.dir, "req.log")
-		_, err := e.m.NewWindow(mux.NewWindowReq{
+		id, err := e.m.NewWindow(mux.NewWindowReq{
 			Name: "req", Dir: e.dir, Argv: fixture("print", hexArg("IN-REQUEST\r\n")),
 			Env:     map[string]string{pidDirVar: e.pidDir},
 			EnvFile: filepath.Join(e.dir, ".req-env"),
@@ -153,7 +152,10 @@ func TestJournalInRequest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(500 * time.Millisecond)
+		// Settled once the program's output has reached the screen: the
+		// built-in server writes the journal before the screen, and tmux
+		// (with no pipe attached) never writes it at all.
+		e.waitScreen(t, &pane{id: id}, "IN-REQUEST")
 		data, _ := os.ReadFile(j)
 		differ(t, e, "atomic-journal", "req.Journal honoured without PipePaneAppend", strings.Contains(string(data), "IN-REQUEST"), false, true)
 	})

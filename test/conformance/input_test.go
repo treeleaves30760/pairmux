@@ -60,9 +60,10 @@ func (k *keylog) received(t *testing.T, n int, send func() error) []byte {
 // Contract: text reaches the program's input exactly as given, with no
 // key-name interpretation: ASCII, a leading "-" or "--", UTF-8 (CJK, emoji,
 // combining marks), control characters and escape sequences, tabs, CR, LF
-// (multi-line text is not turned into Enter keys) and an 8 KiB block. An
-// empty string sends nothing and is not an error. Text over ~16 KiB differs
-// (known bug literal-size-limit).
+// (multi-line text is not turned into Enter keys), an 8 KiB block, and large
+// text: past tmux's ~16 KiB command limit up to 1 MiB, with multi-byte
+// characters straddling every size boundary either backend could split at.
+// An empty string sends nothing and is not an error.
 func TestSendLiteral(t *testing.T) {
 	unixOnly(t, inputOnWindows)
 	eachBackend(t, func(t *testing.T, e *endpoint) {
@@ -86,19 +87,58 @@ func TestSendLiteral(t *testing.T) {
 		got := k.received(t, 0, func() error { return e.m.SendLiteral(k.p.id, "") })
 		same(t, e, "SendLiteral empty", string(got), "")
 
-		huge := strings.Repeat("0123456789abcdef", 1250) // 20000 bytes
-		var err error
-		got = k.received(t, 0, func() error { err = e.m.SendLiteral(k.p.id, huge); return nil })
-		if err == nil && len(got) < len(huge) {
-			got = append(got, k.received(t, len(huge)-len(got), func() error { return nil })...)
+		for _, c := range largeLiterals() {
+			var err error
+			got = k.received(t, 0, func() error { err = e.m.SendLiteral(k.p.id, c.text); return nil })
+			if err == nil && len(got) < len(c.text) {
+				got = append(got, k.received(t, len(c.text)-len(got), func() error { return nil })...)
+			}
+			same(t, e, "SendLiteral "+c.name+": error class / bytes delivered",
+				fmt.Sprint(errClass(err), " ", len(got)), fmt.Sprint("nil ", len(c.text)))
+			if string(got) != c.text {
+				t.Errorf("SendLiteral %s (%s): delivered bytes differ from the text sent", c.name, e.kind)
+			}
 		}
-		differ(t, e, "literal-size-limit", "SendLiteral 20000 bytes: error class / bytes delivered",
-			fmt.Sprint(errClass(err), " ", len(got)), "error 0", "nil 20000")
 
 		multi := "line1\nline2\r\nline3\n"
 		got = k.received(t, len(multi), func() error { return e.m.SendLiteral(k.p.id, multi) })
 		same(t, e, "SendLiteral multi-line", string(got), multi)
 	})
+}
+
+// largeLiterals are SendLiteral cases around and far beyond the sizes a
+// backend could treat specially: tmux's client message limit (16341 bytes of
+// text is the most one send-keys carries), the tmux backend's switch from
+// send-keys to a paste buffer (8 KiB), and 64 KiB / 1 MiB. Content encodes
+// its own offsets, so a reordered or repeated piece cannot pass for the
+// original; multi-byte cases place a 2-, 3- or 4-byte character across each
+// boundary at every split point.
+func largeLiterals() []struct{ name, text string } {
+	counted := func(n int) string {
+		var b strings.Builder
+		for i := 0; b.Len() < n; i++ {
+			fmt.Fprintf(&b, "%07x|", i)
+		}
+		return b.String()[:n]
+	}
+	cases := []struct{ name, text string }{
+		{"16341 bytes", counted(16341)},
+		{"16342 bytes", counted(16342)},
+		{"64 KiB", counted(64 << 10)},
+		{"1 MiB", counted(1 << 20)},
+		// LF stays LF and control bytes stay raw past the limit too.
+		{"20 KiB of lines and control bytes", strings.Repeat(counted(60)+"\x03\x1b[A\t\r\n", 320)},
+	}
+	for _, at := range []int{8191, 8192, 8193, 16341, 16342, 16384} {
+		for _, r := range []string{"é", "中", "😀"} {
+			for k := 1; k < len(r); k++ {
+				text := counted(at-k) + r + "中文 カナ 😀 é" + counted(100)
+				cases = append(cases, struct{ name, text string }{
+					fmt.Sprintf("%q across byte %d (+%d)", r, at, k), text})
+			}
+		}
+	}
+	return cases
 }
 
 // sendKeyBytes is what each key name in the CLI's send allowlist

@@ -72,17 +72,17 @@ var deviations = []deviation{
 	{ID: "unknown-key", Summary: "SendKeys with a name outside the key table (the CLI's allowlist never sends one)",
 		Tmux: "typed literally, no error", Builtin: "error \"unknown key\"",
 		Cause: "internal/tmux/tmux.go:232 internal/muxd/keys.go:103"},
-	{ID: "literal-size-limit", Bug: true,
-		Summary: "BUG: tmux SendLiteral fails for text over ~16 KiB (tmux's command size limit); `pairmux send --text` with a large paste fails on tmux only",
-		Tmux:    "error \"command too long\", nothing delivered", Builtin: "delivered (input queue bound 8 MiB)",
-		Cause: "internal/tmux/tmux.go:225-227 internal/muxd/server.go:62"},
 
 	// Lifecycle.
-	{ID: "kill-process-group", Bug: true,
-		Summary: "BUG (macOS observed; Linux not asserted): tmux KillWindowOf/KillServer leave a process the pane's program started in its own process group running",
-		Tmux:    "the pane's program gets SIGHUP; a child in its process group survives (reparented to launchd)",
-		Builtin: "the whole process group gets SIGHUP, then SIGKILL after a grace period",
-		Cause:   "internal/tmux/tmux.go:298-300 internal/pty/pty_unix.go:180-189"},
+	{ID: "kill-busy-program", Summary: "KillWindowOf/KillServer on a pane whose program is still running 2s after the hang-up (it ignores SIGHUP, or a shell's exit trap is still running)",
+		Tmux:    "left running, with its group, to finish its hang-up handling; the rest of a group is signalled only once its program has exited",
+		Builtin: "SIGKILL to the whole group after 2s, the program included",
+		Cause:   "internal/tmux/procs_unix.go:47 internal/pty/pty_unix.go:185-188"},
+	{ID: "kill-server-sigkill", Bug: true,
+		Summary: "BUG (built-in, Unix): KillServer does not SIGKILL a pane's process group that outlives SIGHUP: the server exits as soon as every pane's program has, before the SIGKILL its pty started 2s earlier is due",
+		Tmux:    "every pane's process group gets SIGHUP, then SIGKILL after 2s (KillServer waits for it)",
+		Builtin: "SIGHUP only; a group member that ignores SIGHUP survives the server",
+		Cause:   "internal/pty/pty_unix.go:185-188 internal/muxd/server.go:321-332"},
 
 	{ID: "late-server-revival", Bug: true,
 		Summary: "BUG (intermittent): after concurrent EnsureSession calls, a server spawned by a losing call can take the endpoint over once KillServer has stopped the winner, so a server answers again after KillServer (it idles out after 30s)",
@@ -97,10 +97,6 @@ var deviations = []deviation{
 		Cause:   "internal/muxd/lockfile_windows.go:19 internal/muxd/spawn_windows.go:55-56 internal/muxd/server.go:196-197"},
 
 	// Journal.
-	{ID: "pipe-toggle", Summary: "PipePaneAppend on a pane that is already journalled",
-		Tmux:    "pipe-pane -o toggles: the existing pipe is CLOSED and journalling stops",
-		Builtin: "no-op: journalling continues",
-		Cause:   "internal/tmux/tmux.go:220 internal/muxd/server.go:404-406"},
 	{ID: "journal-mode", Summary: "permissions of a journal file PipePaneAppend creates (the CLI always pre-creates it 0600)",
 		Tmux: "created by `cat >>` under the umask (typically 0644)", Builtin: "created 0600",
 		Cause: "internal/tmux/tmux.go:220 internal/muxd/server.go:471"},
@@ -114,23 +110,13 @@ var deviations = []deviation{
 		Cause: "internal/tmux/extra.go:59 internal/muxd/server.go:449-453"},
 
 	// Errors.
-	{ID: "missing-pane-message", Summary: "the text of a missing-pane error (class is the same: a plain error)",
-		Tmux: "\"no such pane\" (set-option) or \"tmux: unexpected pane screen\" (PaneScreen/FitPane)", Builtin: "\"can't find pane\"",
-		Cause: "internal/tmux/tmux.go:249 internal/tmux/fit.go:56"},
-	{ID: "display-missing-pane", Bug: true,
-		Summary: "BUG: tmux `display -t <missing pane>` succeeds with empty output, so PaneTTY returns \"\", PaneAudience (0,false) and UnfitPane nil for a pane that does not exist",
-		Tmux:    "no error", Builtin: "error \"can't find pane\"",
-		Cause: "internal/tmux/extra.go:43 internal/tmux/extra.go:59 internal/tmux/fit.go:113-117"},
+	{ID: "missing-pane-message", Summary: "the text of a missing-pane error from SetPaneOption (class is the same: a plain error)",
+		Tmux: "\"no such pane\" (tmux's set-option wording)", Builtin: "\"can't find pane\"",
+		Cause: "internal/tmux/tmux.go:275"},
 	{ID: "screen-unsupported", Summary: "PaneScreen on a multiplexer too old for fitting",
 		Tmux: "succeeds (display needs no new feature)", Builtin: "ErrFitUnsupported from an older server",
 		Cause: "internal/muxd/client.go:376-381"},
 	{ID: "unfit-unsupported", Summary: "UnfitPane on a multiplexer too old for fitting",
 		Tmux: "the raw tmux error (not mapped to ErrFitUnsupported)", Builtin: "ErrFitUnsupported",
 		Cause: "internal/tmux/fit.go:131"},
-
-	// Teardown.
-	{ID: "tmux-socket-left", Bug: true,
-		Summary: "BUG: KillServer leaves the tmux socket file behind, so throwaway endpoints (doctor probes, nested layers) accumulate stale sockets",
-		Tmux:    "socket file remains after the server exits", Builtin: "socket, lock and log removed",
-		Cause: "internal/tmux/extra.go:32"},
 }
