@@ -36,8 +36,8 @@ pairmux send api --text "Implement GET /users with tests. When done run: pairmux
 
 - Give each worker a precise task, its working directory, and how to signal completion — tell it to
   run `pairmux report "<summary>"` (or put that in its stop hook). A quiet TUI is not a finished turn.
-- An agent CLI is a **program terminal**: drive it with `send`/`peek`/`wait --idle|--note|--pattern`,
-  never `run` or `wait --done`.
+- An agent CLI is a **program terminal**: drive it with `send`/`peek`/`wait --idle|--note|--pattern`
+  (v1.8.0+: `--stable`), never `run` or `wait --done`.
 - Before sending, `peek` to confirm the agent is at its input prompt (startup screens, trust dialogs,
   login prompts). Answer non-secret dialogs once; hand credentials/logins to the human
   (`wait <name> --human --notify`).
@@ -60,6 +60,24 @@ pairmux events --tree --wait --status awaiting-input,dead --timeout 30m
 Without `--status` the first change of any kind returns (a worker starting or finishing a command
 too); `--max N` collects N changes; on `timeout` repeat it with the longer deadline from `next`. Over
 MCP it is the `pairmux_events` tool. Keep `wait --note` for "this worker said it is done".
+
+To look at a worker's UI mid-turn without re-reading it whole (v1.8.0+), wait for its screen to
+settle, then read only what changed since your last look:
+
+```bash
+pairmux wait web --stable 1500 --timeout 600s   # a spinner/timer keeps it waiting: still working
+pairmux peek web --diff                         # first call: full screen; later: changed rows only
+```
+
+Mask rows that change while the worker is idle (`--ignore-rows -1`, `--ignore '[0-9]+'`) or `--stable`
+never fires. `stable` is not a report: the worker's `pairmux report` (`wait --note`) remains the
+"done" signal. Your diffs are kept per caller, so another agent's `peek --diff` does not consume them;
+agents outside pairmux terminals that share one pass distinct `--as ID`. See
+[interactive.md](interactive.md#driving-another-agents-ui-send--stable--diff).
+
+A worker's command can be held by the human's approval policy: its pane then shows the worker blocked
+on `wait --human`, and `ls --tree` flags the row with `approval`. You cannot approve it (`E_HUMAN_ONLY`):
+tell the human, or wait. Do not run the held command yourself.
 
 Use `ls --tree` for the fleet's state at a glance (`awaiting-input` rows need attention). A worker
 stuck at `awaiting-input` on a non-secret confirmation may be answered once with `send`; a secret or

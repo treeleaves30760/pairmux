@@ -18,6 +18,14 @@ Fix: `peek` to see what's running, then `wait` for it to finish — or open a **
 ```json
 {"schema":"pairmux.v1","ok":false,"status":"error","error":{"code":"E_BUSY","message":"another writer holds the lock: … held by pid 22018 …","hint":"pairmux peek build"}}
 ```
+**An approval request is pending** (v1.8.0+) — the terminal holds a command the human's policy
+stopped; every `run`/`send --text` there is refused until a human decides:
+```json
+{"schema":"pairmux.v1","ok":false,"status":"error","next":["pairmux wait sh --human --notify --timeout 600s   # wait for the human's decision; do not retry"],"error":{"code":"E_BUSY","message":"an approval request is already pending on sh: git push --force origin main","hint":"…"}}
+```
+Follow `next`: block on the handoff wait. Do not retry, and do not run the held command in another
+terminal or your own shell. See [collaboration.md](collaboration.md#approval-holds).
+
 `E_BUSY` returns **immediately** — pairmux never queues. Inspect `ls`/`peek`/`log`, then use an
 appropriate blocking wait (`--done --idle 800` for the current shell command) or another terminal.
 Do not build a sleep/retry polling loop. `ls` shows the holder pid inline.
@@ -120,8 +128,9 @@ or the command completing (`done`). If it times out, the human has not come yet:
 the same wait with a longer deadline, and following it is the correct move. If the tool client
 interrupts, reissue that handoff immediately; keep the 300s default or an explicit duration ≥300s.
 A resumed program uses `--idle 800`, never `--done`. A `human-done` note alone is not completion;
-check state with `ls` before another wait, because pure `--done` at idle subscribes to a future
-command. Do not automatically `peek` a sensitive span: handoff suppression is not redaction or
+check state with `ls` before another wait: on v1.8.0+ pure `--done` at idle returns a finished,
+unreported command at once with its whole span (possibly what the human typed), otherwise it
+subscribes to a future command. Do not automatically `peek` a sensitive span: handoff suppression is not redaction or
 journal secrecy. Never put credentials in notes. See [collaboration.md](collaboration.md).
 
 ## A note from inside a pane says E_NO_TERMINAL or wakes the wrong waiter
@@ -137,6 +146,27 @@ owner, a sibling) — typically a `--socket` copied from a hint or log. That is 
 control flows down only. Drive your own layer and below (`pairmux ls --tree` shows them), and ask
 your owner for anything else with `pairmux report "..."`. Do not unset `PAIRMUX_SCOPE` or change
 `PAIRMUX_SOCKET` to get around it. See [hierarchy.md](hierarchy.md).
+
+## E_POLICY / E_HUMAN_ONLY — the human's guardrails (v1.8.0+)
+
+`E_POLICY`: the human's approval policy refused the command with a `deny` rule (the message gives the
+reason), refused `new --cmd` because a rule matched it (open a shell terminal and `run` it there, which
+can be held for approval), or the policy file is unreadable/malformed — then every `run` and
+`send --text` fails until the human fixes it. `E_HUMAN_ONLY`: `approve` or `notify add` ran from an
+agent context. In every case tell the human and change approach; never edit the policy, unset agent
+variables, or run the command through another route.
+
+## `E_BAD_ARGS: unknown flag --stable` (or `--diff`, `--ignore-rows`)
+
+The installed pairmux is older than v1.8.0. Fall back: `wait --stable` → `wait --idle` or a future
+`--pattern`; `peek --diff` → `peek --screen`. Do not update pairmux yourself mid-task.
+
+## `wait --stable` never returns `stable`
+
+Something on the screen keeps changing. A spinner or elapsed-time counter means the program is still
+working: keep waiting (repeat the `next` on `timeout`). A row that changes while the program is idle
+(a clock, a token or cost counter, a blinking status) must be masked: `--ignore-rows -1` or
+`--ignore '[0-9]+'`. Read `peek --screen` once to find it.
 
 ## E_TMUX — the terminal backend failed
 

@@ -64,7 +64,8 @@ execution returns `running`; a finished shell command can return `done` + `exit_
 `--done --idle 800` may replay earlier human input: use it only when the whole command span is known
 safe, not just later output. Otherwise use status-only `ls` or a non-sensitive human note. A program
 uses `--idle 800`, never `--done`; assess any output returned. After a note, check status (`ls`)
-before deciding: pure `--done` on an already-idle shell waits for a future command. Re-prompts stay
+before deciding: on an already-idle shell, pure `--done` either returns the finished command's whole
+span at once (v1.8.0+, if no `run`/`wait` reported it yet) or waits for a future command. Re-prompts stay
 blocked. On timeout repeat the longer handoff wait; if
 the tool client interrupts, immediately reissue the same wait. Keep the 300s default or one valid
 explicit duration of at least 300s.
@@ -154,3 +155,29 @@ pairmux peek tui --screen     # a snapshot of the current viewport (capture-pane
 pairmux send tui --key Down --key Enter
 pairmux send tui --key Escape
 ```
+
+## Driving another agent's UI: send → stable → diff
+
+*v1.8.0+.* A full-screen program, typically another coding agent's terminal UI, repaints, moves the
+cursor and refreshes its status line while nothing a reader would call a change happens, so
+`wait --idle` may never fire and `--pattern` matches redrawn frames. Work on the rendered screen:
+
+```bash
+pairmux send agent --text "Summarise the failing test" --enter
+pairmux wait agent --stable 1500 --timeout 30s   # screen text unchanged for 1.5s -> status stable
+pairmux peek agent --diff                         # only the rows that changed since your last --diff
+```
+
+- **`stable` means the screen stopped changing**, not that the turn is done or correct: read the diff.
+  A spinner or elapsed-time counter keeps the screen unstable — that is the UI saying "still working";
+  on `timeout` with a spinner visible, wait again rather than sending more input.
+- **A row that changes while the program is idle** (a clock, a token counter) must be excluded or
+  `--stable` never fires: `--ignore-rows -1` (last row; `1..2,-3..-1` for ranges) or
+  `--ignore '[0-9]+'`. Nothing guesses which rows are volatile; do not mask the row you need to see.
+- **Do not re-read the whole screen each turn.** The first `peek --diff` returns the full screen;
+  later ones return only changed rows (`N|text`) and a one-line summary, or the full screen with the
+  reason when a comparison would mislead (resize, clear, mostly new). Follow the reply's `next`
+  (`send`, `wait --stable 1500`, `peek --diff`).
+- For an exact turn boundary, still prefer the agent running `pairmux report` and `wait --note`
+  (see [hierarchy.md](hierarchy.md)); `--stable` is for watching a UI that does not report.
+- On a pre-1.8 CLI the flags are unknown (`E_BAD_ARGS`): use `peek --screen` and a future `--pattern`.
