@@ -130,6 +130,7 @@ agents follow the whole fleet with `pairmux events`
 - [Concepts: terminal backends, completion detection, state and history](https://pairmux-docs.treeleaves30760.com/concepts)
 - [Human collaboration](https://pairmux-docs.treeleaves30760.com/guides/human-collaboration)
 - [Agent hierarchy](https://pairmux-docs.treeleaves30760.com/guides/agent-hierarchy) and [the TUI](https://pairmux-docs.treeleaves30760.com/guides/tui)
+- [Resume a fleet after a client interruption](https://pairmux-docs.treeleaves30760.com/guides/fleet-recovery)
 - [Agent Skills](https://pairmux-docs.treeleaves30760.com/skills)
 - [Integrations: events, `--json` and MCP](https://pairmux-docs.treeleaves30760.com/integrations)
 - [Migrating from APT](https://pairmux-docs.treeleaves30760.com/migrating-from-apt)

@@ -179,6 +179,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Promo images in English and Traditional Chinese.** `assets/promo/` holds a README banner and
   post images for X and Threads (`*.png` and `*.zh-TW.png`), rendered from `promo.html` by
   `render.sh` (headless Chrome). The copy is plainer: "real terminal" instead of PTY jargon.
+- **A guide for resuming a fleet after the coding agent stops mid-task.** [Resume a fleet after a
+  client interruption](https://pairmux-docs.treeleaves30760.com/guides/fleet-recovery) covers an
+  agent that hit its quota or crashed with several workers in flight: find them with
+  `ls --tree`, what each state allows, recovering a missed result with `wait --done` (or reading it
+  with `log --cmd N`) and a worker's report with `wait --note`, a command still held for approval,
+  and what not to do to a dead worker's journal. Both READMEs link to it.
 
 ### Changed
 

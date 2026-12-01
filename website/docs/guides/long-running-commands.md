@@ -8,7 +8,9 @@ description: "Run builds, tests and other slow commands without sleep loops: the
 The golden rule: **never use `sleep` outside the managed terminal to guess how long a command
 takes.** `pairmux run` returns when the command finishes, reaches a recognized quiet prompt, or hits
 its timeout. When no completion is observed by that deadline, `run` does not kill the command; it
-returns `status: running` and a structured way to continue.
+returns `status: running` and a structured way to continue. If your agent stopped while several
+workers were busy, see [Resume a fleet after a client interruption](./fleet-recovery.md) before
+retrying anything.
 
 ## The pattern: run → wait → peek
 
