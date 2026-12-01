@@ -49,7 +49,7 @@ func TestStableRetryFlags(t *testing.T) {
 	// Reproduced into the same runnable hint as every other condition.
 	hint := waitRetryHint([]string{"a", "b"}, append(retryFlags(map[string]bool{"stable": true}, "", "", false, false, false, false),
 		stableRetryFlags(map[string]bool{"stable": true}, "800", "", "")...), 6*time.Second)
-	if hint != "pairmux wait a b --stable 800 --timeout 6s" {
+	if hint != "pairmux wait a,b --stable 800 --timeout 6s" {
 		t.Fatalf("hint %q", hint)
 	}
 }
@@ -236,7 +236,7 @@ func TestWaitRetryHintAllConditions(t *testing.T) {
 	flags := append(retryFlags(seen, "900", "ready|done", true, true, true, true),
 		stableRetryFlags(seen, "1500", "-1", "[0-9]+")...)
 	got := waitRetryHint([]string{"a", "b"}, flags, retryTimeout(time.Minute, true))
-	want := "pairmux wait a b --idle 900 --pattern 'ready|done' --done --note --human --notify --stable 1500 --ignore-rows -1 --ignore '[0-9]+' --timeout 5m0s"
+	want := "pairmux wait a,b --idle 900 --pattern 'ready|done' --done --note --human --notify --stable 1500 --ignore-rows -1 --ignore '[0-9]+' --timeout 5m0s"
 	if got != want {
 		t.Fatalf("hint\n got %q\nwant %q", got, want)
 	}

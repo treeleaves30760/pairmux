@@ -120,10 +120,16 @@ func (c *Ctx) pollStable(t *waitTarget, spec *stableSpec, now time.Time) (output
 
 // waitSleep is how long the wait loop sleeps before its next round: the usual
 // poll, shortened so a jittered screen sample is taken when it falls due rather
-// than on the next 200ms tick (which would undo the jitter).
+// than on the next 200ms tick (which would undo the jitter), and so a held
+// completion is accepted when its grace ends rather than up to a tick later.
 func waitSleep(targets []*waitTarget, now time.Time) time.Duration {
 	d := waitPoll
 	for _, t := range targets {
+		if until, held := t.completionHeld(); held {
+			if rem := until.Sub(now); rem < d {
+				d = rem
+			}
+		}
 		if t.stable == nil || t.stable.next.IsZero() {
 			continue
 		}

@@ -166,34 +166,51 @@ func (c *Ctx) rewriteAliases(e *output.Envelope) {
 	}
 }
 
-// rewriteCommand replaces the terminal argument of a "pairmux <verb> <name>"
-// hint (a comma list counts) with its path. Anything else is left alone.
+// callerName is name as the caller addressed it: its path when it was reached
+// through one, else name itself. Text that does not pass through emit or fail
+// (and so through rewriteAliases) uses it.
+func (c *Ctx) callerName(name string) string {
+	if p, ok := c.aliases[name]; ok {
+		return p
+	}
+	return name
+}
+
+// rewriteCommand replaces the terminal argument of every "pairmux <verb>
+// <name>" command in a hint (a comma list counts) with its path. A command
+// need not open the hint: one inside prose ("--done needs shell completion
+// marks; use pairmux wait <name> --pattern RE") is followed just the same, and
+// left with the leaf name it fails from where the caller stands. Anything else
+// is left alone.
 func (c *Ctx) rewriteCommand(line string) string {
-	if !strings.HasPrefix(line, "pairmux ") {
-		return line
-	}
 	toks := strings.Split(line, " ")
-	// toks[0] is pairmux; skip global flags to the verb, then its argument.
-	i := 1
-	for i < len(toks) && strings.HasPrefix(toks[i], "-") {
-		i++
-	}
-	i++ // the verb
-	if i >= len(toks) {
-		return line
-	}
-	parts := strings.Split(toks[i], ",")
 	changed := false
-	for k, p := range parts {
-		if path, ok := c.aliases[p]; ok {
-			parts[k] = path
-			changed = true
+	for k := 0; k < len(toks); k++ {
+		if toks[k] != "pairmux" {
+			continue
 		}
+		// Skip global flags to the verb, then its argument.
+		i := k + 1
+		for i < len(toks) && strings.HasPrefix(toks[i], "-") {
+			i++
+		}
+		i++ // the verb
+		if i >= len(toks) {
+			break
+		}
+		parts := strings.Split(toks[i], ",")
+		for n, p := range parts {
+			if path, ok := c.aliases[p]; ok {
+				parts[n] = path
+				changed = true
+			}
+		}
+		toks[i] = strings.Join(parts, ",")
+		k = i
 	}
 	if !changed {
 		return line
 	}
-	toks[i] = strings.Join(parts, ",")
 	return strings.Join(toks, " ")
 }
 

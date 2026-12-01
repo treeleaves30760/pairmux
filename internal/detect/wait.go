@@ -214,6 +214,37 @@ func (w *CompletionWatcher) Poll(j *journal.Journal) (res RunResult, done bool, 
 	return RunResult{}, false, nil
 }
 
+// Held reports a completion the watcher has observed but not yet accepted — a
+// C-less D in its graceNoC window, or a bounded sentinel waiting for its
+// boundary — and the moment the next Poll will accept it at the latest. While
+// one is held the command has finished as far as the terminal is concerned:
+// its prompt is back and the journal goes quiet. A caller that infers anything
+// from that quiet (idle, a still screen, an answered prompt) must let the hold
+// resolve first, or it reports the quiet the completion left behind instead of
+// the completion — which the watcher accepts at once when the shell writes a C.
+func (w *CompletionWatcher) Held() (until time.Time, held bool) {
+	if w.heldD != nil {
+		return w.graceEnd, true
+	}
+	if w.bounded != nil && w.bounded.held != nil {
+		return w.bounded.graceUntil, true
+	}
+	return time.Time{}, false
+}
+
+// Flush accepts a held completion now, without waiting out its grace: the
+// caller's deadline has come, and a completion observed beats a timeout (the
+// rule WaitCompletionCorrelated and bounded sentinels already follow).
+func (w *CompletionWatcher) Flush() (RunResult, bool) {
+	if w.heldD != nil {
+		return doneResult(*w.heldD), true
+	}
+	if w.bounded != nil {
+		return w.bounded.expired(time.Now(), true)
+	}
+	return RunResult{}, false
+}
+
 // WaitCompletion polls raw.log for the completion mark of a command sent at
 // offset from. It keeps one persistent Scanner across polls so a mark split
 // across appends is still recognized. It returns on the first matching mark
