@@ -2,12 +2,12 @@
 
 [English](README.md) · **繁體中文**
 
-<p align="center">
-  <img src="assets/promo/banner-1280x640.zh-TW.png" alt="pairmux：agent 來操作真正的終端機，你隨時能接手，密碼不給它看。畫面中有 pairmux TUI 裡的 agent 樹，以及交給人類輸入的 ssh 密碼提示" width="100%">
-</p>
-
 **當 AI agent 卡在 `ssh` 密碼、`sudo` 提示、REPL 或全螢幕程式時，你 attach 到同一個 terminal，
 輸入完再交還給它，agent 就能接著做下去。**
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/treeleaves30760/pairmux/main/assets/demo/handoff.gif" alt="一段實際錄下的 terminal 畫面，分成左右兩邊。左邊是 agent：pairmux run deploy 停在密碼提示，狀態是 awaiting-input，並提醒不要輸入機密，於是 agent 執行 pairmux wait deploy --human --notify 等待。右邊是你：pairmux attach deploy 進入同一個 terminal，看到同一個密碼提示；你輸入密碼，畫面上不會顯示，部署接著完成。agent 的 wait 隨即回傳 done，並在同一個 terminal 繼續執行下一個指令。" width="100%">
+</p>
 
 pairmux 讓 coding agent 使用真正的 terminal：指令之間的 shell 狀態會保留下來，而且每個指令都會等到
 真的有結果才回傳，也就是指令跑完、出現提示，或是逾時。人類可以隨時觀看任何一個 terminal，並在任何
