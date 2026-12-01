@@ -192,6 +192,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the few parts it lacked: "Why pairmux" and "When to use it" in Getting Started, a safe
   secret-handoff rehearsal in the human collaboration guide, the sudo locales pairmux recognizes,
   and an `events` one-liner in Integrations.
+- **`skill install -t all` says why it skipped Cursor when `~/.cursor` exists.** `-t cursor` is
+  project-relative by design, so outside a project `-t all` skips Cursor while `setup` installs
+  its user-level skill in `~/.cursor/skills`. The skip line now says that the target is
+  project-relative and points at `pairmux setup` (v1.8.0+) or at running it inside a project. What
+  is installed is unchanged.
 
 ### Fixed
 

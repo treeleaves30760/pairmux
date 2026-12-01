@@ -1007,7 +1007,8 @@ Targets: `claude-code`, `codex`, `gemini`, `antigravity` (alias `agy`), `cursor`
 `forgecode`, `zencoder`, `command-code`, `grok`, `hermes`, `cortex`, the `~/.agents/skills` readers
 `kimi`, `warp`, `zed` and `pi`, and the cross-agent `agents` directory.
 See [Agent Skills](./skills.md) for paths and evals. `skill install -t cursor` writes the
-project-relative `.cursor/skills/pairmux/`; [`setup`](#setup-v180) uses Cursor's user-level skills instead.
+project-relative `.cursor/skills/pairmux/`; [`setup`](#setup-v180) uses Cursor's user-level skills instead. `-t all` looks for `.cursor` in the current directory only; when it skips Cursor there
+while `~/.cursor` exists, the skip line says so and points at `setup` or at running it inside a project.
 
 ### setup (v1.8.0+)
 

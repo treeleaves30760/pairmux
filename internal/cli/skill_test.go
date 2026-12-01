@@ -526,6 +526,47 @@ func TestSkillInstallAllSkipsEveryMissingAgent(t *testing.T) {
 	}
 }
 
+// TestSkillInstallAllExplainsSkippedUserCursor: -t cursor is project-relative
+// by design, so -t all outside a project skips Cursor even when ~/.cursor
+// exists, where setup would install. The skip says so and where to go instead;
+// nothing is written either way.
+func TestSkillInstallAllExplainsSkippedUserCursor(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	project := t.TempDir()
+	t.Chdir(project)
+	var buf bytes.Buffer
+	c := newTestCtx(&buf, true)
+	if rc := c.cmdSkill([]string{"install", "-t", "all", "--dry-run"}); rc != 0 {
+		t.Fatalf("rc = %d, output = %s", rc, buf.String())
+	}
+	if e := decode(t, &buf); strings.Contains(e.Output, "pairmux setup") {
+		t.Errorf("no ~/.cursor: the plain skip is enough:\n%s", e.Output)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".cursor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	if rc := c.cmdSkill([]string{"install", "-t", "all", "--dry-run"}); rc != 0 {
+		t.Fatalf("rc = %d, output = %s", rc, buf.String())
+	}
+	e := decode(t, &buf)
+	var skip string
+	for _, l := range strings.Split(e.Output, "\n") {
+		if strings.HasPrefix(l, "skipped cursor:") {
+			skip = l
+		}
+	}
+	for _, want := range []string{"project-relative", "pairmux setup", "v1.8.0", "inside a project"} {
+		if !strings.Contains(skip, want) {
+			t.Errorf("cursor skip %q lacks %q", skip, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, ".cursor", "skills")); !os.IsNotExist(err) {
+		t.Errorf("skill install wrote under ~/.cursor: %v", err)
+	}
+}
+
 func TestSkillInstallAllPreservesDirectorySymlink(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)
