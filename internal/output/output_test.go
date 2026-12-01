@@ -314,6 +314,26 @@ func TestTerminalRowLayerBadge(t *testing.T) {
 	}
 }
 
+func TestHumanExportBlock(t *testing.T) {
+	var b strings.Builder
+	Emit(&b, false, Envelope{OK: true, Status: "exported", Terminal: "t1", Export: &ExportInfo{
+		Path: "/x/t1.cast", Format: "cast", Bytes: 10, Timing: "reconstructed", DurationMS: 1500,
+		Events: 3, Redacted: true, Masked: map[string]int{"sk-key": 2, "github-token": 1}, DroppedSequences: 4,
+	}, Next: []string{"redaction is best-effort: review /x/t1.cast before sharing it"}})
+	out := b.String()
+	for _, want := range []string{"exported  terminal=t1", "/x/t1.cast (cast, 10 bytes)", "timing reconstructed",
+		"masked    3 (github-token 1, sk-key 2)", "dropped   4", "best-effort"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	b.Reset()
+	Emit(&b, false, Envelope{OK: true, Status: "exported", Export: &ExportInfo{Path: "-", Format: "html"}})
+	if !strings.Contains(b.String(), "redaction OFF") {
+		t.Errorf("no-redact not shown:\n%s", b.String())
+	}
+}
+
 func TestApprovalAgeInListing(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	cases := map[string]string{
