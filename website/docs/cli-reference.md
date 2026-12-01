@@ -180,7 +180,7 @@ pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]
   shell consumed (`run t git commit -m "two words"`) can never be silently re-split.
 - `--timeout` — Go duration (e.g. `90s`, `5m`). Default `60s`. If the deadline arrives without completion or a recognized prompt, the reply is `status: running`, not an error.
 - `--head N` / `--tail N` — how many leading/trailing lines to keep (defaults 50 / 200). Middle lines are elided with a `truncated` pointer.
-- v1.8.0+: with an [approval policy](./guides/approval-policy.md), a command an `ask` rule matches is not typed: the reply is `status: pending-approval` with an `approval` object, and the agent blocks with `wait <name> --human` for the human's `approve` or `deny`. A `deny` rule fails with `E_POLICY`. `pending-approval` exits 0 with `ok: true`, like `running`: a script must test `status`, not `$?` (for example `jq -e '.status=="done"'`). While a request is pending, every `run` and `send --text` on that terminal fails with `E_BUSY`. `--timeout` does not apply to a held command.
+- v1.8.0+: with an [approval policy](./guides/approval-policy.md), a command an `ask` rule matches is not typed: the reply is `status: pending-approval` with an `approval` object, and its `next` tells the agent to block with `wait <name> --human --notify --timeout 600s` for the human's `approve` or `deny`. A `deny` rule fails with `E_POLICY`. `pending-approval` exits 0 with `ok: true`, like `running`: a script must test `status`, not `$?` (for example `jq -e '.status=="done"'`). While a request is pending, every `run` and `send --text` on that terminal fails with `E_BUSY`. `--timeout` does not apply to a held command.
 
 Completed:
 
@@ -324,6 +324,8 @@ pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]]
 - `--timeout` — overall deadline (default `300s`). First condition satisfied wins. A `timeout` is an
   outcome, not an error: its `next` repeats the *same* wait — every condition flag preserved — with
   double the deadline, floored at `300s` for a handoff, because a handoff is paced by a person.
+  A handoff (`--human`) that timed out means the human has not come, so its retry also has
+  `--notify`, added when the first wait lacked it, with a `# --notify added: ...` comment saying why.
 
 Because `wait` takes no lock while it blocks, any number of agents can hold a `--done` wait on
 one terminal and every one of them wakes on the same completion mark. That is the whole subscription

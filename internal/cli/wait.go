@@ -202,7 +202,8 @@ func (c *Ctx) cmdWait(args []string) int {
 	// a plain idle wait, which at the handoff prompt returns instantly and puts
 	// the agent straight back where it started.
 	retryHint := waitRetryHint(names, append(retryFlags(seen, idleS, patternS, human, doneFlag, noteFlag, notifyHuman),
-		stableRetryFlags(seen, stableS, ignoreRowsS, ignoreS)...), retryTimeout(timeout, human))
+		stableRetryFlags(seen, stableS, ignoreRowsS, ignoreS)...), retryTimeout(timeout, human)) +
+		retryNote(human, notifyHuman)
 
 	// A note the human already left — and no command or send has consumed —
 	// satisfies the note condition immediately: the natural ordering is "the
@@ -645,10 +646,22 @@ func retryFlags(seen map[string]bool, idleS, patternS string, human, done, note,
 	if human {
 		flags = append(flags, "--human")
 	}
-	if notify {
-		flags = append(flags, "--notify") // the human did not come; ping them again
+	// A hand-off that timed out means the human did not come: its retry
+	// summons them, again or for the first time (see retryNote).
+	if notify || human {
+		flags = append(flags, "--notify")
 	}
 	return flags
+}
+
+// retryNote is the comment a hand-off retry carries when it adds --notify the
+// first wait did not have, so the agent knows why its command changed. Pure:
+// unit-tested directly.
+func retryNote(human, notify bool) string {
+	if human && !notify {
+		return "   # --notify added: the human has not come, so this wait summons them"
+	}
+	return ""
 }
 
 // retryTimeout doubles the deadline that just expired, never dropping a handoff

@@ -307,6 +307,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parser accepts. A help request needs no terminal backend and is never refused by scope. For
   `run`, only `run --help` and `run <name> --help` ask for help; in `run t make --help` the flag is
   part of the command, as before.
+- **A timed-out hand-off's retry summons the human.** The retry hint of a `wait --human` that
+  timed out repeated its flags, so a hand-off started without `--notify` was retried without it
+  and the human, who had not come, was never told. The retry now adds `--notify` when the first
+  wait lacked it, with a `# --notify added: ...` comment saying why. Other waits' retries are
+  unchanged.
+- **`approve`'s `E_HUMAN_ONLY` hint gives the agent the same wait as `pending-approval`.** It said
+  `pairmux wait <name> --human`, while the reply that held the command said
+  `pairmux wait <name> --human --notify --timeout 600s`; both now give the latter.
 
 ## [1.7.0] - 2026-11-27
 

@@ -120,7 +120,9 @@ because the span they would quote is the span the human typed into.
 Explicit conditions can be combined; the first condition satisfied wins. A
 timeout is an outcome rather than an error: its next steps repeat the same wait,
 condition flags included, with double the deadline and never under 300 seconds
-for a handoff.
+for a handoff. A handoff's retry also carries
+.BR \-\-notify ,
+added when the first wait lacked it: the human has not come, so it summons them.
 .B \-\-notify
 summons the human: a desktop notification, plus every off\-desk target
 configured with
