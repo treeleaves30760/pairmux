@@ -28,6 +28,10 @@ import (
 // then the terminal is idle until the next one) and is wrong for slow
 // long-running output, which is compressed into the start of its gap.
 
+// tailSlack is the clock and file-system granularity allowed when matching
+// raw.log's modification time against raw.timing's last record.
+const tailSlack = 25 * time.Millisecond
+
 // burstSpread is how long reconstructed output between two anchors is spread
 // over at most.
 const burstSpread = 2 * time.Second
@@ -56,7 +60,17 @@ const (
 // BuildTimeline assembles the anchors of one journal. rawSize and rawMod are
 // raw.log's size and modification time; created is meta.json's created_at
 // (zero when unknown).
-func BuildTimeline(events []core.Event, recs []journal.TimingRecord, rawSize int64, rawMod, created time.Time) *Timeline {
+//
+// capped says raw.timing stopped recording at its size cap. When it did not,
+// the bytes after its last record are the recorder's held record, not yet
+// flushed: the recorder holds chunks only while they come within
+// TimingWindow of the last record it wrote, so those bytes were all written
+// in that window. If raw.log's modification time agrees (it was last written
+// no later than that window, plus tailSlack for clock and file-system
+// granularity, after the last record), the tail counts as recorded at that
+// time. Otherwise something stopped recording (a write error, a server that
+// predates raw.timing, a crash long ago) and the tail stays reconstructed.
+func BuildTimeline(events []core.Event, recs []journal.TimingRecord, capped bool, rawSize int64, rawMod, created time.Time) *Timeline {
 	tl := &Timeline{covFrom: -1, covTo: -1}
 	add := func(off int64, t time.Time) {
 		if t.IsZero() || off < 0 {
@@ -81,6 +95,23 @@ func BuildTimeline(events []core.Event, recs []journal.TimingRecord, rawSize int
 	}
 	if !rawMod.IsZero() {
 		add(rawSize, rawMod)
+	}
+	if n := len(recs); n > 0 && !capped && !rawMod.IsZero() {
+		last := recs[n-1].UnixMS
+		maxOff := int64(0)
+		for _, r := range recs {
+			if r.Offset > maxOff {
+				maxOff = r.Offset
+			}
+		}
+		mod := rawMod.UnixMilli()
+		if rawSize > maxOff && mod >= last-tailSlack.Milliseconds() &&
+			mod <= last+(journal.TimingWindow+tailSlack).Milliseconds() {
+			if mod < last {
+				mod = last
+			}
+			recs = append(recs[:n:n], journal.TimingRecord{Offset: rawSize, UnixMS: mod})
+		}
 	}
 	for _, r := range recs {
 		if r.IsResize() {

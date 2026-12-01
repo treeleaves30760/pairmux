@@ -56,40 +56,54 @@ type Options struct {
 
 // Input is the journal content an export reads.
 type Input struct {
-	RawPath  string
+	RawPath string
+	// RawSize is raw.log's size when the input was loaded: the export ends
+	// there even if the file has grown since.
+	RawSize  int64
 	Events   []core.Event
 	Timeline *Timeline
 }
 
 // LoadInput reads everything but raw.log's bytes from a journal directory.
+//
+// A live terminal's server keeps writing while this runs, so the order
+// matters: raw.log's size and modification time are taken first, in one
+// stat, and the export covers exactly that many bytes; raw.timing is read
+// after, so it can only know more than that snapshot, never less.
 func LoadInput(j *journal.Journal) (Input, error) {
+	var size int64
+	var mod time.Time
+	if fi, err := os.Stat(j.RawPath()); err == nil {
+		size, mod = fi.Size(), fi.ModTime()
+	}
 	events, err := j.Events()
 	if err != nil {
 		return Input{}, err
 	}
-	recs, err := journal.ReadTiming(j.Dir)
+	recs, capped, err := journal.ReadTimingSidecar(j.Dir)
 	if err != nil {
 		return Input{}, err
+	}
+	// Records beyond the snapshot are bytes written since it was taken, and
+	// only cover more; they were necessarily written after raw.log's
+	// snapshot mtime. One beyond it but older than that does not belong to
+	// this raw.log (raw.log was replaced underneath the sidecar): its times
+	// would be wrong, so the sidecar is ignored and timing is reconstructed.
+	for _, r := range recs {
+		if r.Offset > size && (mod.IsZero() || r.UnixMS < mod.Add(-tailSlack).UnixMilli()) {
+			recs, capped = nil, false
+			break
+		}
 	}
 	var created time.Time
 	if m, err := j.ReadMeta(); err == nil {
 		created = m.CreatedAt
 	}
-	// A sidecar that claims more bytes than raw.log holds does not belong to
-	// it (raw.log was replaced underneath it): its times would be wrong, so
-	// it is ignored and timing is reconstructed.
-	size := j.Size()
-	for _, r := range recs {
-		if r.Offset > size {
-			recs = nil
-			break
-		}
-	}
-	mod, _ := j.LastModified()
 	return Input{
 		RawPath:  j.RawPath(),
+		RawSize:  size,
 		Events:   events,
-		Timeline: BuildTimeline(events, recs, size, mod, created),
+		Timeline: BuildTimeline(events, recs, capped, size, mod, created),
 	}, nil
 }
 
@@ -171,6 +185,9 @@ func Run(w io.Writer, in Input, opts Options) (*Stats, error) {
 		defer f.Close()
 		if fi, err := f.Stat(); err == nil {
 			size = fi.Size()
+		}
+		if in.RawSize < size {
+			size = in.RawSize
 		}
 	}
 	from, to := opts.From, opts.To

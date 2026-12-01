@@ -197,23 +197,39 @@ func (t *TimingRecorder) write(line string) {
 // Unparseable lines are skipped; at most maxTimingRecords records are kept
 // (later ones are dropped, so a replay falls back to reconstruction there).
 func ReadTiming(dir string) ([]TimingRecord, error) {
+	recs, _, err := ReadTimingSidecar(dir)
+	return recs, err
+}
+
+// ReadTimingSidecar is ReadTiming that also reports whether the recorder
+// stopped at TimingMaxBytes ("# capped"): after that nothing more was
+// recorded, however much raw.log grew.
+func ReadTimingSidecar(dir string) (recs []TimingRecord, capped bool, err error) {
 	f, err := os.Open(TimingPath(dir))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return nil, false, nil
 		}
-		return nil, fmt.Errorf("journal: open raw.timing: %w", err)
+		return nil, false, fmt.Errorf("journal: open raw.timing: %w", err)
 	}
 	defer f.Close()
-	var recs []TimingRecord
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 4096), 4096)
-	for sc.Scan() && len(recs) < maxTimingRecords {
-		if r, ok := parseTimingLine(sc.Text()); ok {
+	for sc.Scan() {
+		line := sc.Text()
+		if line+"\n" == timingCapLine {
+			capped = true
+			continue
+		}
+		if len(recs) >= maxTimingRecords {
+			capped = true // not all of it is used: the rest counts as unrecorded
+			continue
+		}
+		if r, ok := parseTimingLine(line); ok {
 			recs = append(recs, r)
 		}
 	}
-	return recs, nil
+	return recs, capped, nil
 }
 
 func parseTimingLine(s string) (TimingRecord, bool) {

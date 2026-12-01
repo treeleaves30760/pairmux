@@ -86,7 +86,12 @@ export over it reports `timing: recorded`. The sidecar is kept for every built-i
 capped at 32 MiB: a record is at most about 27 bytes and there are at most about 200 a second, so a
 program redrawing a spinner at 100 Hz all day would write about 230 MB; 32 MiB is some 1.7 hours of
 the worst case and months of an ordinary shell. Past the cap pairmux stops recording and the rest
-of the journal is reconstructed (`timing: mixed`). The sidecar moves, is archived and is pruned
+of the journal is reconstructed (`timing: mixed`). The recorder holds its newest record for up to
+10 ms before writing it, so an export taken right after the last output can find a few bytes past
+the last record; they count as recorded when `raw.log` was last written within that window after
+it (they cannot be from anything else), and as reconstructed when the sidecar was capped or
+`raw.log` was written later than that. An export covers `raw.log` as it was when the export
+started, even if the terminal keeps printing. The sidecar moves, is archived and is pruned
 together with its `raw.log`; one that claims more bytes than `raw.log` holds is ignored.
 
 On **tmux**, `raw.log` is written by `pipe-pane 'cat >> raw.log'`, which pairmux never sees, so there
