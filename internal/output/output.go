@@ -30,7 +30,36 @@ const (
 	// CodeScope: the caller runs inside a pairmux terminal and addressed an
 	// endpoint above or beside its own layer (see PAIRMUX_SCOPE).
 	CodeScope = "E_SCOPE"
+	// CodePolicy: the approval policy refused the command (a deny rule), or
+	// could not be read or parsed — in which case nothing runs until it is
+	// fixed (fail closed).
+	CodePolicy = "E_POLICY"
+	// CodeSetup: pairmux setup could not complete a step it planned (an agent
+	// CLI failed, a config file could not be written). The output lists what
+	// was done.
+	CodeSetup = "E_SETUP"
+	// CodeHumanOnly: a command reserved for a person was run from an agent
+	// context (a pairmux terminal's scope or name, or an agent CLI's marker
+	// variable is set). A guardrail for cooperative agents, not a boundary.
+	CodeHumanOnly = "E_HUMAN_ONLY"
 )
+
+// Approval describes a command an approval policy rule matched: the request
+// waiting for a human (run/send status pending-approval, an ls row, approve and
+// deny replies), or what policy check found.
+type Approval struct {
+	ID          string `json:"id,omitempty"`
+	Kind        string `json:"kind,omitempty"`    // run or send
+	Command     string `json:"command,omitempty"` // the exact text held back
+	Action      string `json:"action,omitempty"`  // ask, deny or allow
+	Rule        string `json:"rule,omitempty"`    // the matching regexp as written
+	Reason      string `json:"reason,omitempty"`
+	Source      string `json:"source,omitempty"` // policy file:line
+	RequestedAt string `json:"requested_at,omitempty"`
+	Requester   string `json:"requester,omitempty"`
+	// CmdID is the command number an approved run was started as (approve).
+	CmdID int `json:"cmd_id,omitempty"`
+}
 
 // TruncInfo describes an output that Render truncated and how to fetch the rest.
 type TruncInfo struct {
@@ -53,6 +82,8 @@ type TerminalRow struct {
 	// Path addresses the terminal from the listing's endpoint ("worker/tests");
 	// set by ls --tree, where rows from several layers share one listing.
 	Path string `json:"path,omitempty"`
+	// Approval is the request waiting for a human on this terminal, if any.
+	Approval *Approval `json:"approval,omitempty"`
 }
 
 // EventsSchemaID names the line format of `pairmux events`. It is versioned
@@ -77,13 +108,25 @@ type Event struct {
 	// Terminals is the full listing, on snapshot only.
 	Terminals []TerminalRow `json:"terminals,omitempty"`
 	// Changes names the fields that changed, on changed only: status,
-	// current_cmd, lock_holder, notes, child_socket, mode.
+	// current_cmd, lock_holder, notes, child_socket, mode, approval.
 	Changes []string `json:"changes,omitempty"`
 	// From is the previous status, on changed when status is among Changes.
 	From string `json:"from,omitempty"`
 	// Reason says why the stream ended, on end only: max, timeout, or
 	// parent-exited (--exit-with-parent saw the process that started it exit).
 	Reason string `json:"reason,omitempty"`
+}
+
+// Delivery is one outcome of summoning the human (wait --notify, notify
+// test): the desktop notification, or one off-desk target. Target never
+// carries a credential — an off-desk target is its kind plus scheme and host
+// ("ntfy https://ntfy.sh"), a command hook just "cmd".
+type Delivery struct {
+	Target string `json:"target"`
+	// Status is sent, failed, skipped (rate-limited), or cancelled (the wait
+	// ended before the delivery finished, so the human was no longer needed).
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // ErrInfo is the error detail for a failed command.
@@ -107,8 +150,10 @@ type Envelope struct {
 	Output     string        `json:"output,omitempty"`
 	Truncated  *TruncInfo    `json:"truncated,omitempty"`
 	Terminals  []TerminalRow `json:"terminals,omitempty"`
-	Notes      []string      `json:"notes,omitempty"`  // human messages (pairmux note) the agent hasn't seen
-	Events     []Event       `json:"events,omitempty"` // fleet changes (events --wait)
+	Notes      []string      `json:"notes,omitempty"`    // human messages (pairmux note) the agent hasn't seen
+	Events     []Event       `json:"events,omitempty"`   // fleet changes (events --wait)
+	Approval   *Approval     `json:"approval,omitempty"` // approval request or policy match
+	Notified   []Delivery    `json:"notified,omitempty"` // how the human was summoned (wait --notify)
 	Next       []string      `json:"next,omitempty"`
 	Error      *ErrInfo      `json:"error,omitempty"`
 }
@@ -232,6 +277,23 @@ func human(e Envelope) string {
 		}
 	}
 
+	// Approval block: the request (or policy match) the reply is about.
+	if a := e.Approval; a != nil {
+		if a.Command != "" {
+			b.WriteString("command: " + a.Command + "\n")
+		}
+		if a.Rule != "" {
+			b.WriteString("rule:    " + a.Action + " " + a.Rule)
+			if a.Source != "" {
+				b.WriteString("   (" + a.Source + ")")
+			}
+			b.WriteByte('\n')
+		}
+		if a.Reason != "" {
+			b.WriteString("reason:  " + a.Reason + "\n")
+		}
+	}
+
 	// Notes block: messages a human left on the terminal (pairmux note) that
 	// the agent has not seen yet.
 	if len(e.Notes) > 0 {
@@ -239,6 +301,20 @@ func human(e Envelope) string {
 		for _, n := range e.Notes {
 			b.WriteString("  ")
 			b.WriteString(n)
+			b.WriteByte('\n')
+		}
+	}
+
+	// Summons outcomes (wait --notify, notify test).
+	if len(e.Notified) > 0 {
+		b.WriteString("notified:\n")
+		for _, d := range e.Notified {
+			b.WriteString("  ")
+			b.WriteString(pad(d.Status, 9))
+			b.WriteString(d.Target)
+			if d.Detail != "" {
+				b.WriteString("  (" + d.Detail + ")")
+			}
 			b.WriteByte('\n')
 		}
 	}
@@ -320,10 +396,40 @@ func writeTerminals(b *strings.Builder, rows []TerminalRow) {
 		if r.ChildSocket != "" {
 			cmd += "  [layer:" + r.ChildSocket + "]"
 		}
+		if r.Approval != nil {
+			cmd += "  [approval: " + r.Approval.Command
+			if ago := approvalAge(r.Approval.RequestedAt, time.Now()); ago != "" {
+				cmd += ", requested " + ago + " ago"
+			}
+			cmd += "]"
+		}
 		if r.LastActivity != "" {
 			cmd = cmd + "  (" + r.LastActivity + ")"
 		}
 		fmt.Fprintf(b, "  %-*s  %-*s  %-*s  %s\n", nameW, label(r), statusW, r.Status, modeW, r.Mode, cmd)
+	}
+}
+
+// approvalAge renders how long ago an RFC 3339 requested_at was, as a short
+// "12m"/"3h"/"2d", or "" when it does not parse. Pure: unit-tested directly.
+func approvalAge(requestedAt string, now time.Time) string {
+	t, err := time.Parse(time.RFC3339, requestedAt)
+	if err != nil {
+		return ""
+	}
+	d := now.Sub(t)
+	switch {
+	case d < 0:
+		d = 0
+		fallthrough
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	default:
+		return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
 	}
 }
 

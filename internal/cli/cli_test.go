@@ -281,7 +281,7 @@ func TestHelpText(t *testing.T) {
 	c.printHelp()
 	s := buf.String()
 	for _, cmd := range []string{"new", "run", "peek", "wait", "send", "log", "ls", "kill",
-		"attach", "watch", "note", "doctor", "update", "skill install", "mcp serve"} {
+		"attach", "watch", "note", "doctor", "update", "setup", "skill install", "mcp serve"} {
 		if !strings.Contains(s, cmd) {
 			t.Errorf("help missing %q", cmd)
 		}
@@ -294,8 +294,10 @@ func TestHelpText(t *testing.T) {
 	if !strings.Contains(s, "--json") {
 		t.Errorf("help should mention --json")
 	}
-	if lines := strings.Count(s, "\n"); lines > 40 {
-		t.Errorf("help has %d lines, want <= 40", lines)
+	// 40, raised by one for each new command line since (notify: 41;
+	// approve/deny and policy: 43).
+	if lines := strings.Count(s, "\n"); lines > 43 {
+		t.Errorf("help has %d lines, want <= 43", lines)
 	}
 }
 
@@ -446,8 +448,10 @@ func TestAwaitingNext(t *testing.T) {
 	if !strings.Contains(joined, "peek t1 --screen") {
 		t.Errorf("raw prompt next = %v, want a --screen hint", next)
 	}
-	if !strings.Contains(joined, "wait t1 --pattern") {
-		t.Errorf("raw prompt next = %v, want a --pattern hint to carry on waiting", next)
+	// --idle may never fire on a program that keeps repainting; the screen
+	// settling is what can be waited for.
+	if !strings.Contains(joined, "wait t1 --stable") {
+		t.Errorf("raw prompt next = %v, want a --stable hint to carry on waiting", next)
 	}
 }
 

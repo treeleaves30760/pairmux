@@ -9,11 +9,156 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`wait --stable MS` waits for a full-screen program's screen to stop changing.** An agent
+  driving another agent's terminal UI could not tell when it had settled: the program repaints
+  identical frames, moves the cursor and refreshes its status line, so `wait --idle` (byte-stream
+  quiet) may never fire, and `--pattern` matches redrawn frames as readily as new ones. `--stable`
+  samples the rendered screen (the same capture as `peek --screen`) every `MS/5`, clamped to
+  200-500 ms and jittered, and returns `stable` once its text has been identical for `MS`. Any
+  character change counts, so a spinner or timer keeps it waiting, which is usually the signal
+  wanted; cursor position, cursor visibility and colour never count. Rows that change while the
+  program is idle are excluded explicitly with `--ignore-rows` (`-1`, `1..2,-3..-1`) or `--ignore
+  RE`; nothing guesses which rows are volatile. It composes with the other conditions, works on
+  several terminals at once and on both backends, and a timeout's retry hint keeps it and its
+  masks. Before returning `stable` it confirms the pane is still alive, and reports `dead`
+  otherwise. It does not sample while a command on the terminal is pending approval, or while a
+  `--human` wait follows an approved run, so neither ends the wait as `stable`. One sample is one `capture-pane` process on tmux (about 5 ms on the machine it was
+  measured on) and one server request on the built-in backend. The hint for a quiet full-screen
+  program now suggests `--stable` instead of `--pattern RE`. MCP: `stable_ms`, `ignore_rows`,
+  `ignore` on `pairmux_wait`.
+- **`peek --diff` returns only the screen rows that changed since you last looked.** Each caller's
+  previous look at a terminal is kept in the terminal's state directory (`peek/`, mode 0600 on Unix, at
+  most 16 callers and 256 KiB each, removed by `kill` and `prune`), and the reply is the changed
+  rows as numbered `N|text` lines under a one-line summary of how many rows did not change. A
+  scroll is detected and reported as one (`scrolled up 3 (rows 2-4 = previous rows 5-7)`) instead
+  of as every row changing; only rows whose text is unique on both screens count as evidence, so
+  repeated rows such as vi's `~` filler never read as motion. The first look, a resized or cleared screen, a screen more than two
+  thirds new, and a previous look that is older than 30 minutes, of an earlier terminal with the
+  same name, or unreadable return the full screen and say why. The caller is `--as ID`, else
+  `PAIRMUX_PEEK_AS` (which `mcp serve` sets once per server process), else the pairmux terminal the
+  caller runs in, else `default`, so one agent's look does not consume another's diff. MCP:
+  `diff` and `as` on `pairmux_peek`.
+
+- **An opt-in approval policy holds chosen commands for a person to decide on.** A file of rules
+  (`policy` in the pairmux config directory — `~/.config/pairmux/`, `$XDG_CONFIG_HOME/pairmux/`,
+  `%AppData%\pairmux\` on Windows — or `$PAIRMUX_POLICY`) is matched against the command given to `run`
+  and the text given to `send --text`. An `ask` match types nothing: the reply has status
+  `pending-approval` and an additive `approval` object (command, rule, reason, file:line, requester),
+  and its `next` tells the agent to block with `wait <name> --human --notify` and not to retry or
+  reroute. A person then runs `pairmux approve <name>`, which types the command exactly as `run`
+  would have, or `pairmux deny <name> [reason]`, which leaves the reason as a note. The waiting
+  agent wakes with `denied`, or follows an approved run to completion and gets `done` with its exit
+  code and output. Like `running`, `pending-approval` exits 0 with `ok: true`, so a script tests
+  `status`, not the exit code. A `deny` rule refuses with the new error code `E_POLICY`, and an `allow` rule
+  must match the whole command. The first matching rule wins. `pairmux policy` shows the file,
+  `policy check "<cmd>"` tests a command without running it, and `policy init` writes starter rules
+  for force pushes, recursive deletes of roots, home, `$TMPDIR` or absolute paths (not relative targets such
+  as `node_modules`, and not a lone `rm` whose every target lies below `/tmp/`, `/private/tmp/`,
+  `/var/tmp/` or `$TMPDIR/`, while `/tmp`, `/tmp/*`, `/tmp/../etc` and chained commands stay held), `kubectl apply/delete`, `terraform apply/destroy`, `DROP`/`TRUNCATE`,
+  `curl … | sh`, `dd` to disk devices, `mkfs` and `chmod -R 777`. Without a policy file nothing
+  changes. A policy file that cannot be read or parsed makes every `run` and `send --text` fail with
+  `E_POLICY` until it is fixed.
+  - Pending requests show on `ls` rows (`approval`), in `watch` (`??`), in the TUI (⚑, and `y`
+    opens a dialog with the exact command and rule: `y` approves, `n` denies with a reason), and in
+    `events` (`approval` among `changes`; `--status pending-approval`). While a request is pending,
+    other `run` and `send --text` calls on that terminal fail with `E_BUSY`. `kill` drops the request.
+    `new --cmd` with a matching command is refused, because it cannot be held. There is no expiry;
+    `ls`, `watch` and the TUI show each request's age ("requested 12m ago"), and `approve` on a
+    request older than an hour says how old it was.
+  - An agent may `deny` its own request to withdraw it. A deny from an agent context is recorded
+    and reported as `withdrawn` (in its reply, the journal, and the waiting agent's `wait`), never
+    as a human's `denied`.
+  - `approve` refuses with the new error code `E_HUMAN_ONLY` inside any pairmux terminal, in an
+    agent's tool shell (`CLAUDECODE`, `CODEX_SANDBOX`, `GEMINI_CLI`, `OPENCODE`), and when stdin is
+    not an interactive terminal. `approve`, `deny` and `policy` are not MCP tools. The MCP tools
+    run the CLI, so the policy applies to them the same way.
+  - This is a guardrail for agents that cooperate, not a sandbox. An agent runs as the same user and
+    can run the command through its own shell, edit the policy, unset the variables `approve`
+    checks, or split or rephrase the command. The policy does not see what a person types in an
+    attached pane, commands inside scripts, `send --key` input, or what a program terminal runs once
+    started.
+
+- **`pairmux setup` connects the coding agents on this machine in one step.** It detects the agents
+  in the home directory with the same checks as `skill install -t all`, prints a plan of what it
+  will write where, and installs the skill for each through the same code as `skill install`.
+  With `--mcp` it also registers `pairmux mcp serve` user-globally with Claude Code, Codex, Cursor
+  and OpenCode; MCP is off by default: the skill and the MCP server expose the same operations, and
+  the 12 MCP tool schemas (about 10 KB) load into every session while the skill's front matter is
+  about 1 KB. Registration goes through the agent's own CLI when it is on PATH (`claude mcp add --scope
+  user`, `codex mcp add`, `opencode mcp add --global`). Otherwise Cursor's `mcp.json` gets a JSON
+  insertion that leaves every other byte unchanged and Codex's `config.toml` gets an appended
+  `[mcp_servers.pairmux]` table, each after a timestamped backup and through an atomic rename. A
+  file with comments, a parse error or an unknown shape is not edited, `~/.claude.json` is never
+  edited, and in those cases setup prints the snippet and the path instead. The registered command
+  is the absolute path of the `pairmux` found on PATH, as found rather than a link's
+  version-specific target; without one, the running executable is used, with a warning in the plan
+  when its path looks version-specific (Homebrew `Cellar`, uv's tool directory, a version-number
+  directory). A temporary executable (a `uvx` run) is never registered. An existing entry is never
+  changed, so a second run reports `unchanged`; one whose command no longer exists is reported
+  `stale` with the commands that replace it. Cursor's skill is installed at user level: setup
+  reports it as covered when the skill is in `~/.claude/skills`, which Cursor also reads, and
+  otherwise installs to `~/.cursor/skills`. This follows Cursor's documentation and was not checked
+  against a running Cursor; `skill install -t cursor` stays project-relative. The top-level help and the
+  README's "Teach your agent" section now lead with `pairmux setup`. At a person's terminal setup asks
+  before writing; run by an agent, through a pipe or with `--json`, it never prompts and writes
+  only with `--yes` (status `planned` otherwise). `--dry-run` writes nothing, and `--agent`,
+  `--no-skill` and `--no-mcp` narrow it. A failed step is reported as the new `E_SETUP` error code
+  after the other steps have run. The MCP registration through each agent's CLI was checked
+  against Claude Code, Codex and OpenCode in a temporary home directory on macOS; Windows is not
+  tested yet.
+
+- **`wait --notify` reaches a human who is away from the desk.** Besides the desktop notification,
+  it now pushes to every off-desk target the human configured: ntfy, a Slack or Discord webhook, a
+  Telegram bot, Bark, a generic JSON webhook (`pairmux.notify.v1`), or `cmd <command line>`, which
+  receives the notification in `PAIRMUX_NOTIFY_*` environment variables and on stdin and never in
+  its command line. A URL's kind is detected from its host, or given as `<kind>+<url>`. Targets
+  live in `~/.config/pairmux/notify.conf` (`$XDG_CONFIG_HOME/pairmux/`, `%AppData%\pairmux\` on
+  Windows), one per line, created owner-only (mode `0600`; on Windows it inherits its directory's
+  access list), because `wait --notify` runs in the agent's process
+  and an agent started from an IDE or an MCP host does not see the human's shell exports.
+  `PAIRMUX_NOTIFY` and `PAIRMUX_NOTIFY_CMD` replace the file when set, and `PAIRMUX_NOTIFY=off`
+  disables it. No flag takes a target. The new human command `pairmux notify` shows the targets in
+  effect, `notify add` appends one (read from stdin when omitted, so it stays out of shell
+  history), and `notify test` sends a test to each; `doctor` lists them. A notification carries
+  the terminal as the human attaches to it from the top of the tree (`worker/tests` for a
+  sub-agent's terminal), its project (the basename of the directory the terminal was created in,
+  which `new` now records as `cwd` in the terminal's metadata), the host name and the attach
+  command, never terminal output, the prompt or a full path. A different message is a `cmd`
+  target's job. `notify add` is for the human: it fails with the new `E_HUMAN_ONLY` where `PAIRMUX_SCOPE`,
+  `PAIRMUX_NAME` or an agent CLI's marker variable is set. That is a guardrail for cooperative
+  agents, not a boundary. `notify <terminal> ...` and `note add|test|status ...` point at each
+  other. Pushes run in the background while the wait blocks, all at once, bounded
+  to 5 seconds each, through the default HTTP transport (`HTTPS_PROXY` applies), and are never
+  retried. A push for the same terminal within 60 seconds of the last is skipped. The envelope
+  that ends the wait gains an additive `notified` array (`target`, `status`: `sent`, `failed`,
+  `skipped` or `cancelled`, optional `detail`). Targets in it, in `doctor` and in errors are
+  redacted to kind, scheme and host. A failed push never fails the wait. The MCP `pairmux_wait`
+  tool's `notify` parameter does the same.
+
 - **Promo images in English and Traditional Chinese.** `assets/promo/` holds a README banner and
   post images for X and Threads (`*.png` and `*.zh-TW.png`), rendered from `promo.html` by
   `render.sh` (headless Chrome). The copy is plainer: "real terminal" instead of PTY jargon.
 
+### Changed
+
+- **The README is a short front page, with a Traditional Chinese twin.** `README.md` drops from
+  779 to about 130 lines: what pairmux is for, install one-liners (`uv tool install pairmux` first),
+  a quickstart, the human-handoff example, when to use it, and links. `README.zh-TW.md` has the same
+  structure, and each file links to the other. The reference material it carried (update policy,
+  Windows details, platform notes, RPM and APT migration, installing from a clone, backends, the
+  envelope, completion modes, state, skills and MCP) lives on the documentation site, which gains
+  the few parts it lacked: "Why pairmux" and "When to use it" in Getting Started, a safe
+  secret-handoff rehearsal in the human collaboration guide, the sudo locales pairmux recognizes,
+  and an `events` one-liner in Integrations.
+
 ### Fixed
+
+- **Output lines a program ends with `\r\n` itself are no longer lost.** On a cooked tty such a
+  line reaches the journal as `line\r\r\n`; carriage-return collapsing treated the extra `\r` as an
+  overwrite and kept nothing, so `run` output, `log` (including `--cmd` and `--grep`), `peek`,
+  `wait --pattern`, `wait --done` output, the TUI preview and prompt detection all missed those
+  lines. A run of `\r` immediately before `\n` is now read as the line ending. Views of the
+  rendered screen were not affected.
 
 - **`wait --done` no longer misses a command that finished before the wait started.** After `run`
   returned `running` or `awaiting-input`, a command that finished before the `wait --done` its `next`

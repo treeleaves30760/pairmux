@@ -148,3 +148,87 @@ recognized quiet prompt. The final wait returns `status: dead` if the pane exits
 if Python exited before the wait began, it returns `E_DEAD` instead. In either case, `log` and `peek`
 can still read the retained journal. If the REPL needs shell setup first, use a shell terminal and
 `run`.
+
+## Full-screen programs: `wait --stable` and `peek --diff`
+
+*v1.8.0+.* On v1.7.0 and older `wait` has no `--stable` and `peek` no `--diff`; use
+`peek --screen` and `wait --pattern` there.
+
+A full-screen program — another coding agent's terminal UI, `htop`, an editor — keeps writing bytes
+while nothing a reader would call a change happens: it repaints an identical frame, refreshes a
+status line, moves the cursor. `wait --idle` measures that byte stream, so it may never fire, and
+`wait --pattern` matches a redrawn frame as readily as a new one. Two tools work on the rendered
+screen instead:
+
+```bash
+pairmux --json send agent --text "Summarise the failing test" --enter
+pairmux --json wait agent --stable 1500 --timeout 600s   # the screen text stopped changing for 1.5s
+pairmux --json peek agent --diff                          # only the rows that changed since you last looked
+```
+
+`wait --stable MS` samples the screen (the same capture as `peek --screen`) and returns `stable`
+once its text has been identical for `MS` milliseconds. Identical repaints are not changes. The
+first sample starts the clock, so the call takes at least `MS` even on a screen that settled long
+ago. What counts as a change is deliberately plain — any character on any row:
+
+- **A spinner or an elapsed-time counter keeps the screen unstable.** That is usually what you want:
+  it is how an agent's UI says it is still working.
+- **A row that changes while the program is idle** (a clock, a token counter) must be excluded
+  explicitly: `--ignore-rows ROWS` leaves rows out (1-based from the top, negative from the bottom:
+  `-1`, `1..2,-3..-1`), and `--ignore RE` deletes every match from every row before comparing
+  (`--ignore '[0-9]+'` ignores changing numbers). Nothing guesses which rows are volatile; if a mask
+  hides a row that matters, `--stable` can fire while that row is still moving.
+- **Cursor movement, cursor visibility and colour never count.** The capture is text only, so a
+  selection highlight that moves without changing any text is not a change either.
+- Samples are taken every `MS/5` (between 200ms and 500ms, jittered by ±20% so a spinner whose
+  period matches the interval cannot look frozen). A change that appears and reverts between two
+  samples is not seen.
+
+`--stable` composes like `--pattern`: it replaces the default idle condition, the first condition
+to fire wins (`--stable 1500 --pattern "error"`), it works on several terminals at once
+(`wait a,b --stable 1500`), and a timeout's `next` repeats the same wait with its masks. Each
+sample costs one capture: on the tmux backend that is a `capture-pane` process (about 5ms each,
+measured on an Apple-silicon Mac by `TestScreenSampleCost`), on the built-in backend one request
+to its server (about 0.05ms).
+
+`peek --diff` captures the screen and returns only the rows that changed since **this caller** last
+ran `peek --diff` on this terminal, numbered, under a one-line summary:
+
+```text
+changes since caller "default" looked 400ms ago, 50 rows: 1 row changed, 49 unchanged
+ 3|| line two
+```
+
+A scroll is reported as one rather than as every row changing. Only rows whose text occurs once
+on each screen count as evidence of a scroll, at least two are needed, and a scroll must explain
+more rows than comparing in place; repeated rows such as vi's `~` filler or a box's identical
+sides prove nothing and are reported as changed or unchanged in place:
+
+```text
+changes since caller "default" looked 400ms ago, 50 rows: scrolled up 3 (rows 2-4 = previous rows 5-7), 4 rows changed, 46 unchanged
+ 5|| line 9
+ 6|| line 10
+ 7|| line 11
+ 8|/ working
+```
+
+The first `--diff` look, and any look where a comparison would mislead — the screen was resized or
+cleared, more than two thirds of it changed, the previous look is over 30 minutes old or was of an
+earlier terminal with the same name, or it cannot be read — returns the full screen, numbered, and
+says why:
+
+```text
+full screen, 50 rows (caller "default"): first --diff look; the next --diff shows only changes
+ 1|+-- fake agent --+
+ 2|| hello
+...
+10|+-- > input --+
+(rows 11-50 blank)
+```
+
+The previous look is kept per caller in the terminal's state directory (`peek/`, files mode `0600` on Unix, at
+most 16 callers per terminal and 256 KiB per screen), and removed by `kill` and `prune`. The caller
+is `--as ID` if given, else `PAIRMUX_PEEK_AS` (the MCP server sets one per server process), else the
+pairmux terminal the caller itself runs in, else `default`. Two agents that share a terminal from
+outside pairmux terminals must pass different `--as` values, or each will see only the changes since
+*either* of them last looked.

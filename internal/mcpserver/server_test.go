@@ -168,6 +168,9 @@ func TestToolCallsBuildExactArgv(t *testing.T) {
 		{"pairmux_new", map[string]any{"name": "build", "cwd": "/tmp/work tree", "command": "python -q"}, []string{"new", "--name", "build", "--cwd", "/tmp/work tree", "--cmd", "python -q"}},
 		{"pairmux_run", map[string]any{"terminal": "build", "command": "make test", "timeout": "30s", "head": 2, "tail": 3}, []string{"run", "build", "--timeout", "30s", "--head", "2", "--tail", "3", "--", "make test"}},
 		{"pairmux_peek", map[string]any{"terminal": "build", "screen": true}, []string{"peek", "build", "--screen"}},
+		{"pairmux_peek", map[string]any{"terminal": "build", "diff": true}, []string{"peek", "build", "--diff"}},
+		{"pairmux_peek", map[string]any{"terminal": "build", "diff": true, "screen": true, "as": "reviewer"}, []string{"peek", "build", "--diff", "--as", "reviewer"}},
+		{"pairmux_wait", map[string]any{"terminal": "a,b", "stable_ms": 1500, "ignore_rows": "-1", "ignore": "[0-9]+", "pattern": "error", "timeout": "1m"}, []string{"wait", "a,b", "--stable", "1500", "--ignore-rows", "-1", "--ignore", "[0-9]+", "--pattern", "error", "--timeout", "1m"}},
 		{"pairmux_wait", map[string]any{"terminal": "build", "idle_ms": 900, "pattern": "ready|done", "human": true, "notify": true, "timeout": "2m"}, []string{"wait", "build", "--idle", "900", "--pattern", "ready|done", "--human", "--notify", "--timeout", "2m"}},
 		{"pairmux_send", map[string]any{"terminal": "build", "text": "", "keys": []string{"C-c", "Enter"}, "enter": true}, []string{"send", "build", "--text", "", "--key", "C-c", "--key", "Enter", "--enter"}},
 		{"pairmux_log", map[string]any{"terminal": "build", "command_id": 7}, []string{"log", "build", "--cmd", "7"}},
@@ -667,7 +670,10 @@ func TestMCPHelperProcess(t *testing.T) {
 	}
 	if os.Getenv("GO_MCP_GRANDCHILD") == "1" {
 		signal.Ignore(syscall.SIGTERM)
-		select {}
+		// Publish the pid only once SIGTERM is ignored, so the test always
+		// exercises the survivor that needs the final group SIGKILL.
+		writeHelperPID(os.Getenv("GO_MCP_HELPER_PID_FILE"), os.Getpid())
+		blockForever()
 	}
 	if os.Getenv("GO_MCP_DETACHED_GRANDCHILD") == "1" {
 		if err := detachSession(); err != nil {
@@ -675,13 +681,8 @@ func TestMCPHelperProcess(t *testing.T) {
 			os.Exit(2)
 		}
 		signal.Ignore(syscall.SIGTERM, syscall.SIGHUP)
-		if err := os.WriteFile(os.Getenv("GO_MCP_HELPER_PID_FILE"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "write detached pid: %v\n", err)
-			os.Exit(2)
-		}
-		for {
-			time.Sleep(time.Hour)
-		}
+		writeHelperPID(os.Getenv("GO_MCP_HELPER_PID_FILE"), os.Getpid())
+		blockForever()
 	}
 	if os.Getenv("GO_MCP_HELPER_TREE") == "1" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestMCPHelperProcess$")
@@ -692,11 +693,7 @@ func TestMCPHelperProcess(t *testing.T) {
 			_, _ = fmt.Fprintf(os.Stderr, "start grandchild: %v\n", err)
 			os.Exit(2)
 		}
-		if err := os.WriteFile(os.Getenv("GO_MCP_HELPER_PID_FILE"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "write grandchild pid: %v\n", err)
-			os.Exit(2)
-		}
-		select {}
+		blockForever()
 	}
 	if os.Getenv("GO_MCP_HELPER_DETACHED_TREE") == "1" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestMCPHelperProcess$")
@@ -707,7 +704,7 @@ func TestMCPHelperProcess(t *testing.T) {
 			_, _ = fmt.Fprintf(os.Stderr, "start detached grandchild: %v\n", err)
 			os.Exit(2)
 		}
-		select {}
+		blockForever()
 	}
 	if stream := os.Getenv("GO_MCP_HELPER_BIG"); stream != "" {
 		if stream == "stdout" {
@@ -956,9 +953,41 @@ func waitClosed(t *testing.T, channel <-chan struct{}, description string) {
 	}
 }
 
+// blockForever parks a helper process until it is signalled. A bare select {}
+// is not enough: when every goroutine is blocked and no timer is pending, the
+// Go runtime aborts the process with "all goroutines are asleep - deadlock!",
+// which made the cancellation tests race against their own helpers exiting.
+// A pending timer keeps the deadlock detector quiet.
+func blockForever() {
+	for {
+		time.Sleep(time.Hour)
+	}
+}
+
+// writeHelperPID publishes pid atomically (write then rename), so a reader
+// polling for the file never observes it created but still empty.
+func writeHelperPID(path string, pid int) {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strconv.Itoa(pid)), 0o600); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "write helper pid: %v\n", err)
+		os.Exit(2)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "publish helper pid: %v\n", err)
+		os.Exit(2)
+	}
+}
+
+// helperDeadline bounds waits on helper-process conditions (a pid file
+// appearing, a cancelled Execute returning, a killed process vanishing). Each
+// wait ends as soon as its condition holds, so the bound only matters on
+// failure; it is generous because starting two Go test binaries under -race
+// on a loaded or throttled machine has been observed to take over 3s.
+const helperDeadline = 30 * time.Second
+
 func waitForPIDFile(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(helperDeadline)
 	for {
 		raw, err := os.ReadFile(path)
 		if err == nil {
@@ -1053,5 +1082,46 @@ func TestFlagLikeTerminalArgumentsAreRejected(t *testing.T) {
 	}
 	if calls := fake.callsSnapshot(); len(calls) != 0 {
 		t.Errorf("flag-like terminal arguments reached a child argv: %#v", calls)
+	}
+}
+
+func TestScreenToolArgumentsRejected(t *testing.T) {
+	fake := &fakeExecutor{}
+	messages := []string{
+		request(1, "initialize", initializeParams(ProtocolVersion)),
+		notification("notifications/initialized", map[string]any{}),
+	}
+	tests := []map[string]any{
+		{"name": "pairmux_peek", "arguments": map[string]any{"terminal": "build", "as": "x"}},
+		{"name": "pairmux_peek", "arguments": map[string]any{"terminal": "build", "diff": true, "tail": 5}},
+		{"name": "pairmux_wait", "arguments": map[string]any{"terminal": "build", "ignore_rows": "-1"}},
+		{"name": "pairmux_wait", "arguments": map[string]any{"terminal": "build", "ignore": "[0-9]"}},
+		{"name": "pairmux_wait", "arguments": map[string]any{"terminal": "build", "stable_ms": 0}},
+	}
+	for i, test := range tests {
+		messages = append(messages, request(i+2, "tools/call", test))
+	}
+	responses, _ := serveMessages(t, fake, messages...)
+	for i, test := range tests {
+		result := resultMap(t, responseByIntegerID(t, responses, i+2))
+		if result["isError"] != true {
+			t.Errorf("%v: result = %#v", test, result)
+		}
+	}
+	if calls := fake.callsSnapshot(); len(calls) != 0 {
+		t.Errorf("rejected arguments executed child argv: %#v", calls)
+	}
+}
+
+// Deciding on a held-back command is for a human: approve, deny and the
+// policy file must never be reachable as MCP tools, whatever else is added.
+func TestApprovalDecisionsAreNotTools(t *testing.T) {
+	for _, tl := range tools() {
+		name := tl.definition.Name
+		for _, banned := range []string{"approve", "deny", "policy"} {
+			if strings.Contains(name, banned) {
+				t.Errorf("MCP tool %q exposes %s", name, banned)
+			}
+		}
 	}
 }

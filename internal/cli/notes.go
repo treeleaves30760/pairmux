@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -22,10 +23,19 @@ func (c *Ctx) cmdNote(args []string) int {
 		return c.usage("pairmux note <name> <text...>", err.Error())
 	}
 	if len(pos) < 2 {
+		if isNotifyAction(pos0(pos)) && !c.terminalExists(pos[0]) {
+			return c.usage("pairmux note <name> <text...>", notifyMixupHint(pos[0]))
+		}
 		return c.usage("pairmux note <name> <text...>", `pairmux note build "use the staging token"`)
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
+	}
+	// `note add|test|status ...` with no such terminal is almost certainly a
+	// notify command. Decided from state alone, before any multiplexer call, so
+	// the hint does not depend on tmux being installed.
+	if isNotifyAction(pos[0]) && !c.terminalExists(pos[0]) {
+		return c.fail(output.CodeNoTerminal, fmt.Sprintf("no terminal %q", pos[0]), notifyMixupHint(pos[0]))
 	}
 	name := pos[0]
 	if rc, rejected := c.resolveTarget(&name); rejected {
@@ -53,6 +63,33 @@ func (c *Ctx) cmdNote(args []string) int {
 	})
 }
 
+// pos0 is the first positional, or "".
+func pos0(pos []string) string {
+	if len(pos) == 0 {
+		return ""
+	}
+	return pos[0]
+}
+
+// notifyMixupHint answers `note add|test|status` when no terminal has that
+// name: note leaves a message for an agent, notify configures where wait
+// --notify reaches the human, and the two are one letter apart.
+func notifyMixupHint(action string) string {
+	return fmt.Sprintf("there is no terminal %q; to %s off-desk notifications use: pairmux notify %s", action, notifyVerb(action), action)
+}
+
+func notifyVerb(action string) string {
+	switch action {
+	case "add":
+		return "add a target for"
+	case "test":
+		return "test"
+	case "status":
+		return "show"
+	}
+	return "configure"
+}
+
 // lastActedOn returns when the agent last did something to this terminal:
 // finished a command, or delivered input to one. Notes older than that have
 // been answered.
@@ -62,12 +99,17 @@ func (c *Ctx) cmdNote(args []string) int {
 // terminal UI — is driven entirely by send, so its last EvCmdEnd is from
 // whatever launched the program, if there ever was one. Without send as a
 // boundary a note stays unseen for the life of the terminal, and every wait
-// after the first returns it again instantly. Pure: unit-tested directly.
+// after the first returns it again instantly.
+//
+// EvApproval counts for the same reason: a command held for approval returns
+// the unseen notes in its reply, and the wait --human it then teaches must
+// block for the decision rather than hand those notes back. Pure: unit-tested
+// directly.
 func lastActedOn(evs []core.Event) time.Time {
 	var last time.Time
 	for _, ev := range evs {
 		switch ev.Type {
-		case core.EvCmdEnd, core.EvSent:
+		case core.EvCmdEnd, core.EvSent, core.EvApproval:
 			if ev.TS.After(last) {
 				last = ev.TS
 			}

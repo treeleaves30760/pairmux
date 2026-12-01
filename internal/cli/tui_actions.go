@@ -307,3 +307,66 @@ func (a *tuiApp) ask(title, msg string, yes func()) {
 func (a *tuiApp) setFlash(kind byte, msg string) {
 	a.flash, a.flashKind, a.flashAt = msg, kind, time.Now()
 }
+
+// openApproval shows the selected terminal's held-back command — verbatim,
+// with the rule that matched — and lets the human approve it (y) or deny it
+// with a reason (n). Both pin the request id they showed, so a request that
+// was replaced while the dialog was open is not decided by mistake.
+func (a *tuiApp) openApproval(n *treeNode) {
+	if n == nil || n.Approval == nil {
+		a.setFlash('i', "nothing to approve here — terminals marked "+gl("⚑", "?")+" have a held-back command")
+		return
+	}
+	node, req := *n, *n.Approval
+	width := min(72, max(a.w, 40)-8)
+	body := []string{"Command:"}
+	for _, l := range hardWrap(output.PrintableLine(req.Command), width-2) {
+		body = append(body, "  "+l)
+	}
+	body = append(body, "")
+	if req.Rule != "" {
+		body = append(body, hardWrap(output.PrintableLine("Rule:    "+req.Action+" "+req.Rule+"   ("+req.Source+")"), width)...)
+	}
+	if req.Reason != "" {
+		body = append(body, hardWrap(output.PrintableLine("Reason:  "+req.Reason), width)...)
+	}
+	if req.Requester != "" {
+		body = append(body, hardWrap(output.PrintableLine("From:    "+req.Requester), width)...)
+	}
+	if ago := requestedAgo(req.RequestedAt); ago != "" {
+		body = append(body, "When:    "+ago)
+	}
+	body = append(body, "", "y runs it in "+node.Path+" now · n denies it · esc decides later")
+	a.confirm = &tuiConfirm{
+		title: "Approve a held-back " + req.Kind + "?", body: body, yesText: "approve", noText: "deny",
+		yes: func() {
+			e := a.exec(node.Socket, "approve", node.Term.Name, "--id", req.ID)
+			if m := envErr(e); m != "" {
+				a.setFlash('e', "approve: "+m)
+			} else {
+				a.setFlash('o', "approved — running in "+node.Path)
+			}
+			a.refresh()
+		},
+		no: func() {
+			a.form = &tuiForm{
+				title:  "Deny " + node.Path + "'s command",
+				fields: []tuiField{{label: "Reason", hint: "the agent reads it; blank = no reason"}},
+				submit: func(v []string) string {
+					args := []string{"deny", node.Term.Name, "--id", req.ID}
+					if strings.TrimSpace(v[0]) != "" {
+						args = append(args, "--", v[0])
+					}
+					if m := envErr(a.exec(node.Socket, args...)); m != "" {
+						return m
+					}
+					a.setFlash('o', "denied — the agent was told")
+					a.refresh()
+					return ""
+				},
+			}
+			a.mode = modeForm
+		},
+	}
+	a.mode = modeConfirm
+}

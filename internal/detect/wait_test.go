@@ -367,13 +367,27 @@ func TestWaitPromptCycle(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			j := mustOpen(t)
 			writeRawFile(t, j, []byte(c.stream))
+			written := make(chan struct{})
 			if c.late != "" {
 				go func() {
+					defer close(written)
 					time.Sleep(60 * time.Millisecond)
 					appendRaw(t, j, []byte(c.late))
 				}()
+			} else {
+				close(written)
 			}
-			got, err := WaitPromptCycle(j, 400*time.Millisecond)
+			// A positive case returns as soon as the cycle is seen, so its
+			// deadline only bounds a failure: it must outlast a stalled
+			// scheduler (the late writer has been observed waking seconds
+			// after its 60ms sleep under load). A negative case has no writer
+			// and must wait its whole window, so it keeps a short one.
+			timeout := 400 * time.Millisecond
+			if c.want {
+				timeout = 10 * time.Second
+			}
+			got, err := WaitPromptCycle(j, timeout)
+			<-written // never let the writer outlive the subtest's TempDir
 			if err != nil || got != c.want {
 				t.Fatalf("WaitPromptCycle = %v, %v; want %v", got, err, c.want)
 			}
