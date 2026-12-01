@@ -253,6 +253,49 @@ homepage repository's copies of the TUI screenshots (`pairmux-website`
 ones on 2026-11-28 (`pairmux-website` PR #7); the deployed files match
 `website/static/img/` here byte for byte.
 
+**v1.8.0 published and accepted (2026-12-01).** `pairmux setup` connects the
+coding agents on a machine in one step, an opt-in approval policy holds chosen
+commands until a person approves or denies them, and `wait --notify` also reaches
+off-desk targets (ntfy, Slack, Discord, Telegram, Bark, webhooks or a command).
+For an agent driving another agent's terminal UI, `wait --stable` waits for the
+screen to settle and `peek --diff` returns only the rows that changed;
+`pairmux export` turns a journal into a redacted asciicast or HTML replay, a new
+guide covers resuming a fleet after the coding agent stops mid-task, and the
+release carries fixes, among them PR #55's (a held completion no longer loses to
+a quiet verdict such as `wait --done --idle` on bash 3.2; hints keep the
+caller's path). The annotated tag is fixed to merged-main commit `bea2e20`
+(PR #56, changelog only), whose
+[CI 46664026866](https://github.com/treeleaves30760/pairmux/actions/runs/46664026866) and [Docs deployment 46664026789](https://github.com/treeleaves30760/pairmux/actions/runs/46664026789) passed. The
+[tap credential check 46664037479](https://github.com/treeleaves30760/pairmux/actions/runs/46664037479) passed before tagging (as had
+[46589953560](https://github.com/treeleaves30760/pairmux/actions/runs/46589953560) earlier that day). Local preparation at the PR #56
+head `1211549` on macOS ARM64 was reported to pass on the first run: `gofmt -l`,
+`go vet`, `go test -race ./...`, `test-update-uv.sh` (local uv 0.9.8), tmux
+(3.7b) and built-in-backend integration, 82 packaging tests, ShellCheck,
+`test-install.sh`, GoReleaser check and snapshot (nine native assets, no `.deb`;
+six wheels checked with `build_wheels.py --check`), the website
+ci/audit/typecheck/build and mandoc lint. `skills/pairmux/` is byte-identical to
+`pairmux-skills` v0.8.0 (PR #13; annotated tag on its merged main `46ec503`, no
+GitHub Release, as for v0.6.0 and v0.7.0), tagged the same day after the PyPI
+upload. Its golden scenario self-test passed against the published 1.8.0 wheel on
+Windows in PR #13's [CI 46667689627](https://github.com/treeleaves30760/pairmux-skills/actions/runs/46667689627) and again on its merged main in
+[CI 46668795288](https://github.com/treeleaves30760/pairmux-skills/actions/runs/46668795288), where one Windows model-free harness test (M05) failed;
+that run has not been rerun.
+[Release run 46665167403](https://github.com/treeleaves30760/pairmux/actions/runs/46665167403) passed `validate`, `windows-smoke` and `publish` on its
+first attempt: nine GitHub assets, six PyPI wheels and the Homebrew cask
+(`version "1.8.0"`, tap commit `c38e8fe`); the GitHub release was published at
+2026-12-01T14:23:18Z. Independently, all eight downloaded assets match
+`checksums.txt`, and the cask's four sha256 values equal it. A local isolated
+`uv tool install pairmux==1.8.0` from public PyPI on macOS ARM64 reported 1.8.0
+with a healthy `doctor`, and a built-in-backend `new`/`run` round trip returned
+`done`, exit 0.
+[Published-release acceptance 46669327930](https://github.com/treeleaves30760/pairmux/actions/runs/46669327930) passed all seven jobs
+(`published`, `public-uv` on ubuntu-24.04 and macos-15, `homebrew`, `rpm`, `wsl`,
+`windows-native`) on its first attempt (dispatched about 13 minutes after the
+PyPI upload). As before, its WSL job is WSL1, its RPM job is Fedora 44 x86-64
+userspace in Docker, and the Windows ARM64 binary is not run on real hardware.
+No tag or artifact was rebuilt or overwritten after PyPI publication. The tagged
+`ChangeLog.md` dates the release 2026-12-01, the day it was published.
+
 **v1.5.1 published and accepted (2026-11-22).** A security-only patch release:
 the terminal-escape hardening from PR #22 (control characters in human-readable
 output, `watch` and the TUI shown as visible escapes; MCP tools refuse a
