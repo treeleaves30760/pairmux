@@ -35,6 +35,7 @@ import (
 
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/flock"
+	"github.com/treeleaves30760/pairmux/internal/journal"
 	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/pty"
 	"github.com/treeleaves30760/pairmux/internal/rundir"
@@ -114,11 +115,15 @@ type pane struct {
 	scr     *vt.Screen
 	journal *os.File
 	jerr    bool // a journal write already failed (logged once)
-	dead    bool // finish has run: no new clients, no resizes
-	opts    map[string]string
-	clients map[*client]struct{}
-	cols    int
-	rows    int
+	// timing keeps raw.timing beside the journal: when each chunk was
+	// written, which raw.log itself does not say (see journal.TimingRecorder).
+	timing      *journal.TimingRecorder
+	timingArmed bool // a Flush of timing is scheduled (see output)
+	dead        bool // finish has run: no new clients, no resizes
+	opts        map[string]string
+	clients     map[*client]struct{}
+	cols        int
+	rows        int
 
 	// A fit (see fit.go): the TUI's preview size, held while nobody is
 	// attached and only for as long as its lease is renewed.
@@ -409,6 +414,7 @@ func (s *Server) handle(req request) response {
 			return fail("%v", err)
 		}
 		p.journal = f
+		p.timing = openTiming(f, p.cols, p.rows)
 		return response{OK: true}
 	case "send-text":
 		if err := p.enqueue(literalInput(req.Text, runtime.GOOS)); err != nil {
@@ -462,6 +468,21 @@ func (s *Server) handle(req request) response {
 		return response{OK: true}
 	}
 	return fail(errUnknownOp+" %q", req.Op)
+}
+
+// openTiming starts the raw.timing sidecar of a journal just opened, with the
+// pane's size as its first record. Best effort: nil when it cannot be kept.
+func openTiming(f *os.File, cols, rows int) *journal.TimingRecorder {
+	if f == nil {
+		return nil
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	t := journal.OpenTimingRecorder(filepath.Dir(f.Name()), fi.Size())
+	t.Resize(cols, rows, time.Now())
+	return t
 }
 
 func openJournal(path string) (*os.File, error) {
@@ -518,6 +539,7 @@ func (s *Server) newWindow(req request) response {
 		pty:     t,
 		scr:     vt.New(cols, rows, historyLimit),
 		journal: journal,
+		timing:  openTiming(journal, cols, rows),
 		opts:    map[string]string{},
 		clients: map[*client]struct{}{},
 		cols:    cols,
@@ -612,9 +634,19 @@ func (p *pane) readLoop() {
 func (p *pane) output(b []byte) {
 	p.mu.Lock()
 	if p.journal != nil {
-		if _, err := p.journal.Write(b); err != nil && !p.jerr {
+		n, err := p.journal.Write(b)
+		if err != nil && !p.jerr {
 			p.jerr = true
 			log.Printf("pane %s: journal write: %v (further errors not logged)", p.id, err)
+		}
+		if p.timing.Wrote(n, time.Now()) && !p.timingArmed {
+			p.timingArmed = true
+			time.AfterFunc(journal.TimingWindow, func() {
+				p.mu.Lock()
+				p.timingArmed = false
+				p.timing.Flush()
+				p.mu.Unlock()
+			})
 		}
 	}
 	p.scr.SetForwarding(len(p.clients) > 0)
@@ -651,6 +683,8 @@ func (p *pane) finish(code int) {
 		_ = p.journal.Close()
 		p.journal = nil
 	}
+	p.timing.Close()
+	p.timing = nil
 	p.mu.Unlock()
 
 	_ = p.pty.Close()
@@ -745,6 +779,7 @@ func (p *pane) resizeLocked(cols, rows int) {
 	}
 	p.scr.Resize(cols, rows)
 	p.cols, p.rows = cols, rows
+	p.timing.Resize(cols, rows, time.Now())
 	for c := range p.clients {
 		c.requestRedraw()
 	}

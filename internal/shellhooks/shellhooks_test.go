@@ -420,3 +420,32 @@ func TestReadyTimeout(t *testing.T) {
 		}
 	}
 }
+
+// TestPowerShellShimDisablesPrediction: the shim turns PSReadLine's inline
+// prediction off, whose history suggestion would otherwise land in a run's
+// output, both when the script runs and, if PSReadLine was not loaded yet, from
+// the prompt; and it finds the cmdlet on the loaded module rather than by
+// command discovery.
+func TestPowerShellShimDisablesPrediction(t *testing.T) {
+	for _, want := range []string{
+		"Get-Module PSReadLine",
+		"$m.ExportedCmdlets['Set-PSReadLineOption']",
+		"$c.Parameters.ContainsKey('PredictionSource')",
+		"-PredictionSource None",
+	} {
+		if !strings.Contains(pwshShim, want) {
+			t.Errorf("pwsh shim lacks %q", want)
+		}
+	}
+	if strings.Contains(pwshShim, "Set-PSReadLineOption -") {
+		t.Error("pwsh shim calls Set-PSReadLineOption by name (command discovery)")
+	}
+	prompt := pwshShim[strings.Index(pwshShim, "function global:prompt"):]
+	call := strings.Index(prompt, "& $global:__pairmux_no_predict")
+	if call < 0 || call > strings.Index(prompt, "& $global:__pairmux_prompt") {
+		t.Error("the prompt does not retry turning prediction off before the user's prompt")
+	}
+	if call < strings.Index(prompt, "$ok = $?") {
+		t.Error("the prompt reads $? after running other commands")
+	}
+}

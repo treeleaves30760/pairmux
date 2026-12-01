@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
@@ -12,9 +13,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 // captured is one request a test server received.
@@ -360,6 +363,41 @@ func TestHookShell(t *testing.T) {
 	win := hookShell("windows", "page-me")
 	if win[0] != "powershell.exe" || win[len(win)-2] != "-EncodedCommand" {
 		t.Fatalf("windows argv = %q", win)
+	}
+	for _, flag := range []string{"-NoProfile", "-NonInteractive"} {
+		if !slices.Contains(win, flag) {
+			t.Errorf("windows argv lacks %s: %q", flag, win)
+		}
+	}
+	// The script is the prelude, then the human's line exactly as written.
+	raw, err := base64.StdEncoding.DecodeString(win[len(win)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	units := make([]uint16, len(raw)/2)
+	for i := range units {
+		units[i] = uint16(raw[2*i]) | uint16(raw[2*i+1])<<8
+	}
+	if got := string(utf16.Decode(units)); got != hookPrelude+"page-me" {
+		t.Fatalf("windows script = %q", got)
+	}
+}
+
+// TestHookPrelude: the prelude imports the everyday cmdlets' modules by path,
+// so no command discovery runs, and fails silently where they are missing; it
+// ends its own line, so the human's command line parses as written.
+func TestHookPrelude(t *testing.T) {
+	for _, want := range []string{
+		`"$PSHOME\Modules\Microsoft.PowerShell.Management"`,
+		`"$PSHOME\Modules\Microsoft.PowerShell.Utility"`,
+		"-ErrorAction SilentlyContinue",
+	} {
+		if !strings.Contains(hookPrelude, want) {
+			t.Errorf("prelude lacks %s: %q", want, hookPrelude)
+		}
+	}
+	if !strings.HasPrefix(hookPrelude, "Import-Module ") || !strings.HasSuffix(hookPrelude, "\n") || strings.Count(hookPrelude, "\n") != 1 {
+		t.Errorf("prelude = %q", hookPrelude)
 	}
 }
 

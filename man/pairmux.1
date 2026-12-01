@@ -251,6 +251,37 @@ envelopes expose unseen messages in
 instead returns the message in
 .IR output .
 .TP
+.BR export " \fINAME\fR \fB\-\-cast\fR|\fB\-\-html\fR [\fB\-o\fR \fIFILE\fR|\-] [\fB\-\-force\fR] [\fB\-\-cmd\fR \fIN\fR | \fB\-\-range\fR \fIA\fR:\fIB\fR] [\fB\-\-prev\fR]"
+Write a terminal's journal (live, dead or killed) as an asciicast v2 file or
+one self\-contained HTML page with a player that loads nothing from the
+network. Further options:
+.B \-\-idle\-limit
+.I D
+(default 2s),
+.B \-\-size
+.IR COLS x ROWS ,
+.B \-\-max\-size
+(HTML, default 64MB),
+.B \-\-redact
+.I RE
+(repeatable),
+.BR \-\-keep\-identity ,
+.BR \-\-no\-redact .
+On macOS and Linux files are created 0600. Files are never overwritten without
+.BR \-\-force .
+Redaction is on by default and best effort: it masks known secret shapes, the
+rest of a line after a password\-style prompt, and the home directory, user
+name and host name, keeping the layout; OSC and DCS strings and device queries
+are always dropped. Review an export before sharing it. Timing is
+.I recorded
+on the built\-in backend (from
+.IR raw.timing )
+and
+.I reconstructed
+on tmux, where output between journal events is placed at the start of its
+gap. See
+.BR "pairmux export \-\-help" .
+.TP
 .BR notify " [\fBstatus\fR | \fBadd\fR [\fITARGET\fR] | \fBtest\fR]"
 Configure where
 .B "wait \-\-notify"
@@ -992,6 +1023,19 @@ endpoints hash a separate identity.
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/index.jsonl
 Structured index of creation, command boundaries, aborted dispatches, and
 notes. Native tmux attachment is deliberately not an event.
+.TP
+.I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/raw.timing
+Built\-in backend only: when each chunk of
+.I raw.log
+was written (offset and time, about one record per 10 ms) and pane resizes,
+used by
+.BR export .
+tmux appends
+.I raw.log
+through
+.BR pipe\-pane ,
+which pairmux does not see, so tmux terminals have none. Capped at 32 MiB;
+recording stops there.
 .TP
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/approval.json
 The command waiting for a human's approve or deny, if any, with the rule that
