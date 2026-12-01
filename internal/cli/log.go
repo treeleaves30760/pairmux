@@ -19,7 +19,7 @@ import (
 // cmdLog returns a command's full output (--cmd N), grep matches (--grep RE),
 // a shaped-line range (--range A:B or A:end), or the journal tail (no flag).
 func (c *Ctx) cmdLog(args []string) int {
-	const usageLine = "pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]"
+	const usageLine = logUsage
 	var cmdS, grepS, rangeS string
 	seen := map[string]bool{}
 	pos, err := parseFlags(args, flagSpec{

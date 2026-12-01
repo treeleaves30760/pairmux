@@ -44,10 +44,10 @@ var builtinAttach = muxd.Attach
 func (c *Ctx) cmdAttach(args []string) int {
 	pos, err := parseFlags(args, flagSpec{})
 	if err != nil {
-		return c.usage("pairmux attach [name]", err.Error())
+		return c.usage(attachUsage, err.Error())
 	}
 	if len(pos) > 1 {
-		return c.usage("pairmux attach [name]", "unexpected argument "+pos[1])
+		return c.usage(attachUsage, "unexpected argument "+pos[1])
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc

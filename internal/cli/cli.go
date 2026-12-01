@@ -78,7 +78,7 @@ func Main(args []string) int {
 	if err != nil {
 		// Commands that never touch a terminal still work, so a bad
 		// PAIRMUX_BACKEND cannot lock anyone out of help, version or doctor.
-		if len(rest) > 0 && noTerminalCommand(rest[0]) {
+		if len(rest) > 0 && (noTerminalCommand(rest[0]) || isHelpRequest(rest)) {
 			m = backend.OpenKind(mux.BackendTmux, socket)
 			choice = backend.Choice{Kind: "invalid", Reason: err.Error()}
 		} else {
@@ -86,8 +86,10 @@ func Main(args []string) int {
 		}
 	}
 	c.Mux, c.Choice = m, choice
-	if rc, refused := c.enforceScope(rest); refused {
-		return rc
+	if !isHelpRequest(rest) {
+		if rc, refused := c.enforceScope(rest); refused {
+			return rc
+		}
 	}
 	return c.dispatch(rest)
 }
@@ -111,6 +113,9 @@ func (c *Ctx) dispatch(rest []string) int {
 		return 2
 	}
 	cmd, args := rest[0], rest[1:]
+	if rc, answered := c.helpFor(cmd, args); answered {
+		return rc
+	}
 	switch cmd {
 	case "new":
 		return c.cmdNew(args)
@@ -164,7 +169,9 @@ func (c *Ctx) dispatch(rest []string) int {
 		return c.cmdMCP(args)
 	case "version", "--version":
 		return c.cmdVersion()
-	case "help", "--help", "-h":
+	case "help":
+		return c.cmdHelpCommand(args)
+	case "--help", "-h":
 		c.printHelp()
 		return 0
 	default:
@@ -312,7 +319,7 @@ agent commands:
   new   [--name N] [--cwd D] [--cmd "..."]         create a terminal            e.g. pairmux new --name build
   run   <name> "<cmd>" [--timeout 60s] [--head N] [--tail N]  run and wait      e.g. pairmux run build "make -j4"
   peek  <name> [--screen | --diff | --tail N]      recent output + status       e.g. pairmux peek build
-  wait  <name> [--idle MS] [--stable MS] [--pattern RE] [--done] [--human] [--notify] [--timeout D]  e.g. pairmux wait build --done
+  wait  <name>[,<name>] [--idle MS] [--stable MS] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout D]  e.g. pairmux wait build --done
   send  <name> [--text S] [--key K] [--enter]      send input to a program      e.g. pairmux send build --text y --enter
   log   <name> [--cmd N|--grep RE|--range A:B|A:end] bounded tail or selection  e.g. pairmux log build --cmd 2
   ls    [--tree] [--plain]                         list terminals + status      e.g. pairmux ls --tree
@@ -346,7 +353,7 @@ name one by path from where you stand — worker/tests is terminal tests in the
 layer worker drives. inside a terminal you may drive its layer and below only;
 upward, report is the one channel. the top belongs to the human.
 add --json anywhere for machine-readable envelopes from ordinary CLI commands
-(attach/watch are interactive, help is plain text, and mcp serve uses JSON-RPC).
+(attach/watch are interactive, help and <command> --help are plain text, mcp serve uses JSON-RPC).
 put -- before a command that itself contains --json or --socket.
 `
 
@@ -412,10 +419,17 @@ type flagSpec struct {
 	seen  map[string]bool
 }
 
+// parsedSpec, when set (by tests), sees every flag spec a command parses
+// with, so the per-command help can be checked against the real parsers.
+var parsedSpec func(flagSpec)
+
 // parseFlags parses order-independent flags and positionals for the simple
 // subcommands. Any token starting with '-' (other than a lone '-') is a flag;
 // "--" ends flag parsing. An unrecognized flag is an error (a usage mistake).
 func parseFlags(args []string, spec flagSpec) (pos []string, err error) {
+	if parsedSpec != nil {
+		parsedSpec(spec)
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -463,6 +477,9 @@ func parseFlags(args []string, spec flagSpec) (pos []string, err error) {
 // every other token — including dash-leading command flags like `-n` — is a
 // command token, so `run t echo -n hi` keeps the `-n`.
 func parseRun(args []string) (timeout, head, tail string, pos []string, err error) {
+	if parsedSpec != nil {
+		parsedSpec(flagSpec{vals: map[string]*string{"timeout": &timeout, "head": &head, "tail": &tail}})
+	}
 	noMore := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]

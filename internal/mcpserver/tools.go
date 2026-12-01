@@ -65,7 +65,7 @@ func tools() []tool {
 			definition: toolDefinition{
 				Name:        "pairmux_run",
 				Title:       "Run command in terminal",
-				Description: "Run a shell command in an existing pairmux terminal and block until it completes, needs input, or reaches the timeout. Commands can modify files, invoke networks, or perform other arbitrary side effects; obtain user approval when appropriate. When the user's pairmux approval policy holds the command back, the result has status pending-approval and nothing was run: block with pairmux_wait (human=true): it returns done (approved, followed to completion), denied (refused by the human), or withdrawn (an agent dropped the request; the human never decided). Do not retry it or run it another way.",
+				Description: "Run a shell command in an existing pairmux terminal and block until it completes, needs input, or reaches the timeout. Commands can modify files, invoke networks, or perform other arbitrary side effects; obtain user approval when appropriate. When the user's pairmux approval policy holds the command back, the result has status pending-approval and nothing was run: block with pairmux_wait (human=true, notify=true, timeout 600s): when the human approves, the wait follows the command to completion and returns done with its exit code (approved only in the rare case it cannot find the command's start; read it with pairmux_log); otherwise denied (refused by the human) or withdrawn (an agent dropped the request; the human never decided). Do not retry it or run it another way.",
 				InputSchema: objectSchema(map[string]any{
 					"terminal": stringProperty(terminalRef),
 					"command":  stringProperty("Shell command string to run in the terminal."),
@@ -106,7 +106,7 @@ func tools() []tool {
 					"ignore_rows": stringProperty("With stable_ms: screen rows to leave out of the comparison, 1-based from the top or negative from the bottom, single or ranges, e.g. -1 or 1..2,-3..-1."),
 					"ignore":      stringProperty("With stable_ms: RE2 regular expression whose matches are removed from every row before comparing, e.g. [0-9]+ to ignore changing numbers."),
 					"pattern":     stringProperty("RE2 regular expression matched against new shaped output."),
-					"human":       booleanProperty("Hand off to a human: wait for a note, or for the prompt the handoff was about to be answered. Withholds output, so a secret typed into the pane is never quoted back."),
+					"human":       booleanProperty("Hand off to a human: wait for a note, or for the prompt the handoff was about to be answered. Also wakes on a human's decision about a command the approval policy held back. Withholds output, so a secret typed into the pane is never quoted back."),
 					"done":        booleanProperty("Wait for the running command to finish, or for the next one when the terminal is idle. Reports its exit code. Shell terminals only."),
 					"notify":      booleanProperty("Summon the human, best-effort: a desktop notification plus the off-desk targets they configured (phone/chat push or a command). Sends only the terminal name, its project (the basename of the directory it was created in), the host name and the attach command. The result's notified field reports each delivery."),
 					"timeout":     stringProperty("Overall deadline as a Go duration, for example 300s."),
@@ -119,7 +119,7 @@ func tools() []tool {
 			definition: toolDefinition{
 				Name:        "pairmux_send",
 				Title:       "Send terminal input",
-				Description: "Send literal text, named tmux keys, and/or Enter to a live program. Input can confirm destructive actions or expose secrets; never guess or send credentials. Text matching the user's pairmux approval policy is held back (status pending-approval) until a human decides; wait with pairmux_wait (human=true), which returns approved, denied, or withdrawn.",
+				Description: "Send literal text, named tmux keys, and/or Enter to a live program. Input can confirm destructive actions or expose secrets; never guess or send credentials. Text matching the user's pairmux approval policy is held back (status pending-approval) until a human decides; wait with pairmux_wait (human=true, notify=true, timeout 600s), which returns approved (the input was sent), denied, or withdrawn.",
 				InputSchema: objectSchema(map[string]any{
 					"terminal": stringProperty(terminalRef),
 					"text":     stringProperty("Literal text to send without shell expansion."),

@@ -278,8 +278,20 @@ func TestRetryHintKeepsConditions(t *testing.T) {
 		},
 		{
 			name: "long handoff doubles past the floor",
+			seen: map[string]bool{"human": true, "notify": true}, human: true, notify: true, timeout: 400 * time.Second,
+			wantHint: "pairmux wait t1 --human --notify --timeout 13m20s",
+		},
+		{
+			// The retry exists because the human did not come: a hand-off that
+			// did not summon them does so the second time, and says why.
+			name: "a handoff without notify retries with it",
 			seen: map[string]bool{"human": true}, human: true, timeout: 400 * time.Second,
-			wantHint: "pairmux wait t1 --human --timeout 13m20s",
+			wantHint: "pairmux wait t1 --human --notify --timeout 13m20s   # --notify added: the human has not come, so this wait summons them",
+		},
+		{
+			name: "a non-human wait is not made to summon anyone",
+			seen: map[string]bool{"done": true, "note": true}, done: true, note: true, timeout: 30 * time.Second,
+			wantHint: "pairmux wait t1 --done --note --timeout 1m0s",
 		},
 		{
 			name: "pattern is requoted so the hint is runnable",
@@ -313,7 +325,7 @@ func TestRetryHintKeepsConditions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got := waitRetryHint([]string{"t1"},
 				retryFlags(tc.seen, tc.idle, tc.pattern, tc.human, tc.done, tc.note, tc.notify),
-				retryTimeout(tc.timeout, tc.human))
+				retryTimeout(tc.timeout, tc.human)) + retryNote(tc.human, tc.notify)
 			if got != tc.wantHint {
 				t.Fatalf("hint = %q, want %q", got, tc.wantHint)
 			}

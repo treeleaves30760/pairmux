@@ -63,10 +63,10 @@ func (c *Ctx) cmdUpdate(args []string) int {
 
 func (c *Ctx) cmdUpdateWith(args []string, current string, ops updateOps) int {
 	if _, err := parseFlags(args, flagSpec{}); err != nil {
-		return c.usage("pairmux update", err.Error())
+		return c.usage(updateUsage, err.Error())
 	}
 	if len(args) != 0 {
-		return c.usage("pairmux update", "update accepts no arguments or command-specific flags; add global --json for JSON output")
+		return c.usage(updateUsage, "update accepts no arguments or command-specific flags; add global --json for JSON output")
 	}
 	old, err := parseUpdateVersion(current)
 	if err != nil {

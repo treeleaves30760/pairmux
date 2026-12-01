@@ -9,7 +9,7 @@ description: "Look up any pairmux command: its flags, behavior and JSON examples
 usage: pairmux [--json] [--socket S] <command> [args]
 ```
 
-Ordinary non-interactive CLI commands reply through the **`pairmux.v1` envelope**. Add `--json` for the machine-readable one-line form (shown throughout this page); without it, pairmux prints a friendly text block. `attach`, `watch` and `tui` are interactive human interfaces, `help` is always plain text, and `mcp serve` reserves stdout for its JSON-RPC stream rather than emitting an envelope. The examples below are representative snapshots: timing, output, and contextual `next` hints vary with terminal state, and an example may omit a contextual hint that is not relevant to the behavior being illustrated.
+Ordinary non-interactive CLI commands reply through the **`pairmux.v1` envelope**. Add `--json` for the machine-readable one-line form (shown throughout this page); without it, pairmux prints a friendly text block. `attach`, `watch` and `tui` are interactive human interfaces, `help` is always plain text, and `mcp serve` reserves stdout for its JSON-RPC stream rather than emitting an envelope. v1.8.0+: every command answers `--help` and `-h` (and a bare `help` where that word cannot be a terminal name or note text) with its usage line and flags, in plain text whatever `--json` says, exit 0; `pairmux help <command>` prints the same. On v1.7.0 and older `<command> --help` fails with `E_BAD_ARGS: unknown flag --help`; read `pairmux help` instead. The examples below are representative snapshots: timing, output, and contextual `next` hints vary with terminal state, and an example may omit a contextual hint that is not relevant to the behavior being illustrated.
 
 ## Global flags
 
@@ -24,7 +24,7 @@ Ordinary non-interactive CLI commands reply through the **`pairmux.v1` envelope*
 | variable | meaning |
 |----------|---------|
 | `PAIRMUX_SOCKET` | Default endpoint (socket) name; `--socket` overrides it. Socket labels are validated before the backend runs. |
-| `PAIRMUX_BACKEND` | Terminal backend: `tmux`, `builtin`, or `auto` (the same as unset). Auto selects `builtin` on Windows; else `builtin` if a built-in server is already running for this socket (unless a tmux server runs there too, which keeps `tmux`); else `tmux` if tmux 3.2 or newer is on PATH; else `builtin`. Every terminal is created with it set to its own backend, so nested layers stay on it. `tmux` on Windows is an error; an invalid value is `E_BAD_ARGS` (`help`, `version`, `doctor`, `skill`, and `update` still work). See [Concepts](./concepts.md#terminal-backends). |
+| `PAIRMUX_BACKEND` | Terminal backend: `tmux`, `builtin`, or `auto` (the same as unset). Auto selects `builtin` on Windows; else `builtin` if a built-in server is already running for this socket (unless a tmux server runs there too, which keeps `tmux`); else `tmux` if tmux 3.2 or newer is on PATH; else `builtin`. Every terminal is created with it set to its own backend, so nested layers stay on it. `tmux` on Windows is an error; an invalid value is `E_BAD_ARGS` (`help`, `version`, `doctor`, `skill`, `update`, v1.8.0+ `setup`, `notify` and `policy`, and any command's `--help` still work). See [Concepts](./concepts.md#terminal-backends). |
 | `PAIRMUX_TMPDIR` | Root of the built-in server's runtime directory (socket, lock, `<socket>.log`). Unix: `$PAIRMUX_TMPDIR`, else `$TMUX_TMPDIR`, else `/tmp`, then `pairmux-<uid>/`. Windows: `%PAIRMUX_TMPDIR%`, else `%LOCALAPPDATA%\pairmux`, then `run\`. Set it to a short writable directory if the socket path is too long. |
 | `PAIRMUX_SHELL` | Interactive shell for `new`, on every platform; overrides `SHELL` and the Windows default. |
 | `SHELL` | Interactive shell for `new` when `PAIRMUX_SHELL` is unset. On Windows it is honored only if it names an existing file; the default there is `pwsh.exe`, else `powershell.exe`, else `%COMSPEC%`. |
@@ -104,7 +104,7 @@ Terminal statuses are returned directly by `peek`, appear in each `ls` row, and 
 | `dead` | The pane is gone; the journal is retained. |
 | `unknown` | The pane is live but pairmux cannot yet derive a confident state, for example during fresh sentinel activity or when the journal cannot be read. Usually transient; observe again before writing. |
 
-Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; `new --cmd` immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, `awaiting-input`, or (v1.8.0+) `pending-approval` (an approval policy held the command back and nothing was typed; `send --text` can return it too); `peek` returns the derived terminal status; `send`, `note`, `kill` and (v1.8.0+) `export` return `sent`, `noted`, `killed` and `exported`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; v1.8.0+ `setup` returns `dry-run`, `planned`, `applied`, `partial`, `unchanged` or `cancelled`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, v1.8.0+ `stable`, `human-done`, `dead`, or `timeout`, plus (v1.8.0+) `denied` or `approved` when the note it woke on is a human's decision on a held-back command (an approved `run` is followed to completion and returns `done`), and `withdrawn` when an agent dropped the request before a human decided. `approve` returns `approved`, `deny` returns `denied` (or `withdrawn` when run from an agent context), and `policy check` returns `ask`, `deny`, `allow`, `no-match`, or `no-policy`.
+Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; `new --cmd` immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, `awaiting-input`, or (v1.8.0+) `pending-approval` (an approval policy held the command back and nothing was typed; `send --text` can return it too); `peek` returns the derived terminal status; `send`, `note`, `kill` and (v1.8.0+) `export` return `sent`, `noted`, `killed` and `exported`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; v1.8.0+ `setup` returns `dry-run`, `planned`, `applied`, `partial`, `unchanged` or `cancelled`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, v1.8.0+ `stable`, `note` (`--note` woke on a note), `human-done` (`--human` woke on a note), `running` (`--human`: the prompt was answered and the terminal is moving again), `done` (`--done`, or `--human` when the command finished), `dead`, or `timeout`. v1.8.0+, when the note it woke on is a decision on a held-back command: `denied` (a human refused it), `withdrawn` (an agent dropped the request before a human decided), or, for an approval, `done` — an approved `run` is followed to completion and returns its exit code with the decision in `notes` — while `approved` is returned only for an approved `send` (or a `run` whose start the wait could not find in the journal). `prune` returns `pruned`, `ok` (with `--dry-run`, or nothing to prune) or `issues`; `report` returns `reported`; v1.8.0+ `notify` returns `ok`, `notify add` `added`, and `notify test` `sent` or `issues`. `approve` returns `approved`, `deny` returns `denied` (or `withdrawn` when run from an agent context), and `policy check` returns `ask`, `deny`, `allow`, `no-match`, or `no-policy`.
 
 ### Errors
 
@@ -180,7 +180,7 @@ pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]
   shell consumed (`run t git commit -m "two words"`) can never be silently re-split.
 - `--timeout` — Go duration (e.g. `90s`, `5m`). Default `60s`. If the deadline arrives without completion or a recognized prompt, the reply is `status: running`, not an error.
 - `--head N` / `--tail N` — how many leading/trailing lines to keep (defaults 50 / 200). Middle lines are elided with a `truncated` pointer.
-- v1.8.0+: with an [approval policy](./guides/approval-policy.md), a command an `ask` rule matches is not typed: the reply is `status: pending-approval` with an `approval` object, and the agent blocks with `wait <name> --human` for the human's `approve` or `deny`. A `deny` rule fails with `E_POLICY`. `pending-approval` exits 0 with `ok: true`, like `running`: a script must test `status`, not `$?` (for example `jq -e '.status=="done"'`). While a request is pending, every `run` and `send --text` on that terminal fails with `E_BUSY`. `--timeout` does not apply to a held command.
+- v1.8.0+: with an [approval policy](./guides/approval-policy.md), a command an `ask` rule matches is not typed: the reply is `status: pending-approval` with an `approval` object, and its `next` tells the agent to block with `wait <name> --human --notify --timeout 600s` for the human's `approve` or `deny`. A `deny` rule fails with `E_POLICY`. `pending-approval` exits 0 with `ok: true`, like `running`: a script must test `status`, not `$?` (for example `jq -e '.status=="done"'`). While a request is pending, every `run` and `send --text` on that terminal fails with `E_BUSY`. `--timeout` does not apply to a held command.
 
 Completed:
 
@@ -273,10 +273,10 @@ pairmux --json peek build
 
 ### wait
 
-Block until the terminal satisfies a condition. It takes no lock and (v1.8.0+) records only the end of a command whose completion it reports, so a human and an agent can both wait on the same terminal.
+Block until the terminal satisfies a condition. It takes no lock and (v1.8.0+) records only the end of a command whose completion it reports, so a human and an agent can both wait on the same terminal. Several terminals of one layer may be named, separated by spaces or commas: the first to satisfy a condition ends the wait, and the reply names it.
 
 ```text
-pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--done] [--human] [--notify] [--timeout 300s]
+pairmux wait <name>[,<name>...] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout 300s]
 ```
 
 - `--idle MS` — after `MS` milliseconds of output silence (default 800ms), refresh state and resolve
@@ -299,6 +299,10 @@ pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]]
   comparing (`--ignore '[0-9]+'` ignores changing numbers such as a clock).
 - `--pattern RE` — resolve when output appended **after this wait starts** matches the RE2 regex `RE`.
   Existing journal content never satisfies a new pattern wait.
+- `--note` — resolve with `status: note` on a new note on the terminal (or an unseen one already
+  waiting), and on nothing else: the signal another agent's `report` or stop hook, or a human's
+  `note`, leaves. Unlike `--human` it does not return early because the terminal is sitting at a
+  prompt.
 - `--done` — resolve with `status: done` and the `exit_code` when the running command finishes, or
   when the next one does if the terminal is idle. v1.8.0+: a command that `run` reported as `running`
   or `awaiting-input` and that has finished since, with no `run` or `wait` having reported it done,
@@ -311,7 +315,10 @@ pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]]
   moving again (`status: running`, whose `next` offers `--done` for following the rest), or the
   command finished outright (`status: done` with its `exit_code`). A prompt never resolves a
   `--human` wait, and a re-prompt after a rejected answer keeps it blocked. No `output` is returned
-  for those two outcomes — see the note below.
+  for those two outcomes — see the note below. v1.8.0+: on a terminal with a command held by an
+  [approval policy](./guides/approval-policy.md) it wakes on the decision: `denied`, `withdrawn`,
+  `approved` for a `send`, and for a `run` it follows the approved command to completion and
+  returns `done`.
 - `--notify` — summon a human: a desktop notification (best-effort: `osascript` on macOS,
   `notify-send` on Linux, Windows PowerShell on Windows), plus, from v1.8.0, every off-desk target
   the human configured with [`notify`](#notify-v180) (ntfy, Slack, Discord, Telegram, Bark, a JSON webhook, or a
@@ -324,6 +331,8 @@ pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]]
 - `--timeout` — overall deadline (default `300s`). First condition satisfied wins. A `timeout` is an
   outcome, not an error: its `next` repeats the *same* wait — every condition flag preserved — with
   double the deadline, floored at `300s` for a handoff, because a handoff is paced by a person.
+  A handoff (`--human`) that timed out means the human has not come, so its retry also has
+  `--notify`, added when the first wait lacked it, with a `# --notify added: ...` comment saying why.
 
 Because `wait` takes no lock while it blocks, any number of agents can hold a `--done` wait on
 one terminal and every one of them wakes on the same completion mark. That is the whole subscription
@@ -759,7 +768,8 @@ pairmux --json export build --cast -o build.cast
 
 Run the command an [approval policy](./guides/approval-policy.md) held back on a terminal, exactly
 as `run` would have started it (or deliver the held-back `send`), and wake the agent waiting on the
-decision. It does not wait for the command; the agent's `wait --human` follows it to completion.
+decision. It does not wait for the command; the agent's `wait --human` follows an approved `run` to
+completion and returns `done`, and returns `approved` for an approved `send`.
 `--id` pins the request you read, so a request that replaced it is not approved by mistake.
 
 ```text
@@ -1005,7 +1015,8 @@ Targets: `claude-code`, `codex`, `gemini`, `antigravity` (alias `agy`), `cursor`
 `forgecode`, `zencoder`, `command-code`, `grok`, `hermes`, `cortex`, the `~/.agents/skills` readers
 `kimi`, `warp`, `zed` and `pi`, and the cross-agent `agents` directory.
 See [Agent Skills](./skills.md) for paths and evals. `skill install -t cursor` writes the
-project-relative `.cursor/skills/pairmux/`; [`setup`](#setup-v180) uses Cursor's user-level skills instead.
+project-relative `.cursor/skills/pairmux/`; [`setup`](#setup-v180) uses Cursor's user-level skills instead. `-t all` looks for `.cursor` in the current directory only; when it skips Cursor there
+while `~/.cursor` exists, the skip line says so and points at `setup` or at running it inside a project.
 
 ### setup (v1.8.0+)
 
@@ -1127,7 +1138,8 @@ pairmux mcp serve
 
 Configure an MCP client to launch `pairmux` directly with arguments `["mcp", "serve"]`. `tools/list`
 advertises `pairmux_new`, `pairmux_run`, `pairmux_peek`, `pairmux_wait`, `pairmux_send`, `pairmux_log`,
-`pairmux_ls`, `pairmux_kill`, `pairmux_note`, and `pairmux_doctor`, each with a closed JSON Schema.
+`pairmux_ls`, `pairmux_events`, `pairmux_kill`, `pairmux_note`, `pairmux_report`, and `pairmux_doctor`,
+each with a closed JSON Schema.
 `skill install` is intentionally not exposed because it writes agent configuration.
 
 Every tool invokes this same executable with an argv array and `--json`; no wrapper shell is involved.

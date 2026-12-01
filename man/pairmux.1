@@ -31,7 +31,14 @@ For ordinary non\-interactive CLI commands, adding
 emits a machine\-readable envelope; without it the output is human\-friendly
 text.
 .B help
-is always plain text,
+is always plain text, and so is every command's
+.B \-\-help
+(also
+.BR \-h ,
+and
+.B pairmux help
+.IR COMMAND ),
+which prints its usage line and flags;
 .BR attach " and " watch
 are interactive human interfaces, and
 .B mcp serve
@@ -53,8 +60,9 @@ reports its derived live state and is driven with
 not
 .BR run .
 .TP
-.BR run " \fINAME\fR \fICMD\fR.\|.\|. [\fB\-\-timeout\fR \fIDUR\fR] [\fB\-\-head\fR \fIN\fR] [\fB\-\-tail\fR \fIN\fR]"
-Send a command and block until it finishes, a quiet interactive prompt is
+.BR run " \fINAME\fR \fICMD\fR [\fB\-\-timeout\fR \fIDUR\fR] [\fB\-\-head\fR \fIN\fR] [\fB\-\-tail\fR \fIN\fR]"
+Send a command, given as one quoted argument, and block until it finishes, a
+quiet interactive prompt is
 detected, or it times out, returning a structured result. A timeout is not a
 failure: the reply tells the agent how to keep waiting.
 .TP
@@ -78,8 +86,10 @@ else the pairmux terminal the caller runs in, else
 .IR default ;
 agents sharing a terminal from outside pairmux terminals need distinct IDs.
 .TP
-.BR wait " \fINAME\fR [\fB\-\-idle\fR \fIMS\fR] [\fB\-\-stable\fR \fIMS\fR [\fB\-\-ignore\-rows\fR \fIROWS\fR] [\fB\-\-ignore\fR \fIRE\fR]] [\fB\-\-pattern\fR \fIRE\fR] [\fB\-\-done\fR] [\fB\-\-human\fR] [\fB\-\-notify\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
-Block until a condition is met. The default idle condition waits for output
+.BR wait " \fINAME\fR[,\fINAME\fR.\|.\|.] [\fB\-\-idle\fR \fIMS\fR] [\fB\-\-stable\fR \fIMS\fR [\fB\-\-ignore\-rows\fR \fIROWS\fR] [\fB\-\-ignore\fR \fIRE\fR]] [\fB\-\-pattern\fR \fIRE\fR] [\fB\-\-note\fR] [\fB\-\-done\fR] [\fB\-\-human\fR] [\fB\-\-notify\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
+Block until a condition is met. Several terminals of one layer may be named,
+separated by spaces or commas; the first to satisfy a condition ends the
+wait. The default idle condition waits for output
 silence, refreshes liveness and completion state, and returns only when the
 shell is truly idle; a quiet running command keeps waiting. A pattern examines
 only output appended after this wait starts, never existing journal content.
@@ -109,6 +119,14 @@ one terminal and all of them wake on the same completion. It records only the
 end of a command whose completion it reports, so the same completion is never
 reported to a later done wait: the first wait to start after a completion gets
 it, and later ones wait for the next command.
+The note condition
+.RB ( \-\-note )
+resolves on a new note, or an unseen one already waiting, and on nothing else:
+the signal another agent's
+.B report
+or a human's
+.B note
+leaves.
 The human condition hands off to a person: it resolves on a newly written note
 (or immediately on an unseen note already waiting, returning its text in
 .IR output ),
@@ -117,10 +135,21 @@ terminal is visibly moving again, or the command completes. Those two outcomes
 deliberately carry no
 .IR output ,
 because the span they would quote is the span the human typed into.
+It also wakes on a decision about a command an approval policy held back: an
+approved
+.B run
+is followed to completion and returns
+.IR done ;
+an approved
+.B send
+returns
+.IR approved .
 Explicit conditions can be combined; the first condition satisfied wins. A
 timeout is an outcome rather than an error: its next steps repeat the same wait,
 condition flags included, with double the deadline and never under 300 seconds
-for a handoff.
+for a handoff. A handoff's retry also carries
+.BR \-\-notify ,
+added when the first wait lacked it: the human has not come, so it summons them.
 .B \-\-notify
 summons the human: a desktop notification, plus every off\-desk target
 configured with
@@ -174,6 +203,50 @@ owns it. It is the one command a scoped process may aim above its own layer; see
 Kill one or all terminals while keeping their journals on disk. The screens
 .B "peek \-\-diff"
 kept for comparison are deleted.
+.TP
+.BR prune " [\fINAME\fR] [\fB\-\-older\-than\fR \fIDUR\fR] [\fB\-\-dry\-run\fR]"
+Delete the retained journals of dead terminals and the
+.I .prev
+archives left when a name was reused; with
+.IR NAME ,
+a live terminal loses only its archive.
+.B \-\-older\-than
+(a Go duration, or whole days such as
+.IR 7d )
+keeps anything more recently active;
+.B \-\-dry\-run
+lists what would go. A directory whose write lock is held is kept. Pruned
+history cannot be recovered.
+.TP
+.BR events " [\fB\-\-tree\fR] [\fB\-\-wait\fR] [\fB\-\-status\fR \fIS\fR,\fIS\fR] [\fB\-\-max\fR \fIN\fR] [\fB\-\-timeout\fR \fIDUR\fR] [\fB\-\-interval\fR \fIDUR\fR] [\fB\-\-no\-snapshot\fR] [\fB\-\-exit\-with\-parent\fR]"
+Report fleet changes \(em terminals that appear, disappear or change state \(em
+as a JSON\-lines stream
+.RI ( pairmux.events.v1 )
+until interrupted, or with
+.B \-\-wait
+as one envelope after the first change
+.RI ( changed ,
+.I timeout
+(default 10 minutes) or
+.IR interrupted ).
+.B \-\-tree
+(alias
+.BR \-r )
+follows every layer below;
+.B \-\-status
+keeps changes into the given states
+.RI ( running ", " idle ", " awaiting\-input ", " dead ,
+and
+.IR pending\-approval );
+.B \-\-max
+and
+.B \-\-timeout
+end the stream;
+.B \-\-no\-snapshot
+skips its first line;
+.B \-\-exit\-with\-parent
+stops once the process that started it has exited. New output alone is never
+a change.
 .TP
 .BR attach " [\fINAME\fR]"
 Hand control to a human. Standard input and output must be an interactive
@@ -260,7 +333,12 @@ instead returns the message in
 .BR export " \fINAME\fR \fB\-\-cast\fR|\fB\-\-html\fR [\fB\-o\fR \fIFILE\fR|\-] [\fB\-\-force\fR] [\fB\-\-cmd\fR \fIN\fR | \fB\-\-range\fR \fIA\fR:\fIB\fR] [\fB\-\-prev\fR]"
 Write a terminal's journal (live, dead or killed) as an asciicast v2 file or
 one self\-contained HTML page with a player that loads nothing from the
-network. Further options:
+network.
+.B \-o
+is also spelled
+.BR \-\-output ;
+.B \-o \-
+writes the replay to standard output. Further options:
 .B \-\-idle\-limit
 .I D
 (default 2s),
@@ -394,9 +472,9 @@ targets in effect (redacted).
 .BR skill " install [\fB\-\-target\fR \fITARGET\fR|all] [\fB\-\-dry\-run\fR]"
 Install the embedded Agent Skill for Claude Code, Codex, Gemini CLI, Cursor,
 OpenCode, GitHub Copilot, Windsurf, Kiro, Amp, Cline, Roo Code, Kilo Code,
-Factory Droid, or the cross\-agent
+Factory Droid and many more, or the cross\-agent
 .I agents
-directory. Use
+directory (an unknown target's error lists them all). Use
 .B \-t
 as a short alias for
 .BR \-\-target .
@@ -576,15 +654,32 @@ returns
 .IR awaiting-input ,
 .IR pattern-found ,
 .IR stable ,
-.IR human-done ,
+.I note
+.RB ( \-\-note ),
+.I human\-done
+.RB ( \-\-human
+woke on a note),
+.I running
+(a handoff's prompt was answered),
+.I done
+.RB ( \-\-done ,
+or a handoff whose command finished),
 .IR dead ,
 or
-.IR timeout ,
-and
+.IR timeout ;
+on a held\-back command,
 .I denied
-when it wakes on a human's denial of a held\-back command, or
+(a human refused it),
 .I withdrawn
-when an agent dropped the request before a human decided.
+(an agent dropped the request before a human decided), and for an approval
+.I done
+(an approved
+.B run
+is followed to completion) or
+.I approved
+(an approved
+.BR send ,
+or a run whose start could not be found).
 .PP
 .B update
 returns
@@ -637,8 +732,12 @@ error, while
 .BR version ,
 .BR doctor ,
 .BR skill ,
-and
-.B update
+.BR update ,
+.BR setup ,
+.BR notify ,
+.BR policy ,
+and any command's
+.B \-\-help
 still work.
 .PP
 All terminal commands behave the same on both backends.

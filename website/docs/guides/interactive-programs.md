@@ -151,8 +151,11 @@ can still read the retained journal. If the REPL needs shell setup first, use a 
 
 ## Full-screen programs: `wait --stable` and `peek --diff`
 
-*v1.8.0+.* On v1.7.0 and older `wait` has no `--stable` and `peek` no `--diff`; use
-`peek --screen` and `wait --pattern` there.
+*v1.8.0+.* On v1.7.0 and older `wait` has no `--stable` and `peek` no `--diff` (both fail with
+`E_BAD_ARGS: unknown flag`). Fall back to `wait --idle`, or to `wait --pattern` for text that will
+appear later, instead of `--stable`, and to `peek --screen` instead of `peek --diff`. The `next`
+hints that suggest `--stable` or `--diff` come from v1.8.0+ itself, so they always parse on the
+CLI that gave them.
 
 A full-screen program — another coding agent's terminal UI, `htop`, an editor — keeps writing bytes
 while nothing a reader would call a change happens: it repaints an identical frame, refreshes a
