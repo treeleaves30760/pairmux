@@ -8,6 +8,8 @@
 package integration
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -96,15 +98,30 @@ func TestWaitDoneSeesACompletionThatLandedBeforeIt(t *testing.T) {
 	}
 	time.Sleep(1500 * time.Millisecond) // the command is long finished; nothing recorded it
 
+	waitStart := time.Now()
 	env, code, took := waitDoneTimed(t, e, "t1", "10s")
+	waitEnd := time.Now()
 	wantPromptDone(t, env, code, took, 4*time.Second)
 	if !strings.Contains(env.Output, "ok") {
 		t.Fatalf("output = %q, want the command's output", env.Output)
 	}
 	// The wait that reported the completion records it, so the index carries
-	// an end for the command instead of leaving it to the next run.
-	if ends := cmdEnds(t, e, "t1", id); len(ends) != 1 {
+	// an end for the command instead of leaving it to the next run. export
+	// reads both fields: ts is when the wait observed the completion, offset
+	// is where the completion mark starts in raw.log.
+	ends := cmdEnds(t, e, "t1", id)
+	if len(ends) != 1 {
 		t.Fatalf("cmd_end events for #%d = %d, want exactly 1", id, len(ends))
+	}
+	if ts := ends[0].TS; ts.Before(waitStart) || ts.After(waitEnd) {
+		t.Fatalf("cmd_end ts %s is outside the wait [%s, %s]", ts, waitStart, waitEnd)
+	}
+	raw, err := os.ReadFile(filepath.Join(terminalStatePath(e, "t1"), "raw.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off := ends[0].Offset; off < 0 || off >= int64(len(raw)) || !strings.HasPrefix(string(raw[off:]), "\x1b]133;D") {
+		t.Fatalf("cmd_end offset %d does not point at the completion mark (raw.log is %d bytes)", off, len(raw))
 	}
 	// Reported once is reported: a second subscriber is waiting for the next
 	// command, not this one.

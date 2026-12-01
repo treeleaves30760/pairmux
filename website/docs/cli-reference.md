@@ -330,8 +330,10 @@ mechanism — there is nothing to register with, and no daemon involved. It also
 human typed into the pane directly. v1.8.0+: the one thing `wait` records is the end of a command started by
 `run` whose completion it reports (`--done` or `--human`), once, however many subscribers report it.
 That is what keeps a later `--done` from being handed the same completion again, and it puts the
-end in the index when it was observed rather than when the next `run` happens. A subscriber that
-starts after that completion was reported waits for the next command.
+end in the index when it was observed rather than when the next `run` happens: its `ts` is the time
+the wait saw the completion, and its `offset` is where the completion mark starts, as for an end `run`
+records. Every subscriber already waiting when the command finishes gets the completion; after
+that, the first wait to start gets it and later ones wait for the next command.
 
 :::caution A resolved handoff returns no output
 `--human` exists because a human is typing something the agent must not see. The span the command
