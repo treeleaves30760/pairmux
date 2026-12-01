@@ -102,18 +102,28 @@ func (p Prompt) Waiting() bool { return p.Kind != KindNone }
 // must match bare. The prompt must still end in an ASCII or fullwidth colon.
 // Recognition is best-effort and English-biased — see PAIRMUX_SECRET_PROMPT_RE
 // for extending it without a release.
+//
+// SecretPromptWords is the keyword half on its own (case-sensitive as written;
+// callers add (?i)), for export's redaction, which masks what follows such a
+// prompt on the same line.
+const SecretPromptWords = `(?:\b(?:` +
+	`pass\s?(?:word|phrase|code)|passwort|contraseña|senha|mot de passe|` +
+	`pin|otp|mfa|2fa|secret|token|credentials?|` +
+	`(?:verification|security|auth(?:entication)?|access) code|` +
+	`(?:api|encryption|private|ssh|gpg) key` +
+	`)\b|密碼|密码|パスワード|暗証番号|비밀번호|암호|пароль)`
+
 var (
-	reSecretPrompt = regexp.MustCompile(`(?i)(?:\b(?:` +
-		`pass\s?(?:word|phrase|code)|passwort|contraseña|senha|mot de passe|` +
-		`pin|otp|mfa|2fa|secret|token|credentials?|` +
-		`(?:verification|security|auth(?:entication)?|access) code|` +
-		`(?:api|encryption|private|ssh|gpg) key` +
-		`)\b|密碼|密码|パスワード|暗証番号|비밀번호|암호|пароль).*[:：]\s*$`)
-	reConfirmYN   = regexp.MustCompile(`\[[yY]/[nN](?:/[a-zA-Z]+)*\]\s*\??\s*$`)
-	reConfirmWord = regexp.MustCompile(`(?i)\((?:yes/no|y/n)(?:/\w+)*\)\s*\??\s*$`)
-	rePager       = regexp.MustCompile(`--More--|\(END\)\s*$|^:\s*$`)
-	rePressKey    = regexp.MustCompile(`(?i)press (any key|enter|return)`)
+	reSecretPrompt = regexp.MustCompile(`(?i)` + SecretPromptWords + `.*[:：]\s*$`)
+	reConfirmYN    = regexp.MustCompile(`\[[yY]/[nN](?:/[a-zA-Z]+)*\]\s*\??\s*$`)
+	reConfirmWord  = regexp.MustCompile(`(?i)\((?:yes/no|y/n)(?:/\w+)*\)\s*\??\s*$`)
+	rePager        = regexp.MustCompile(`--More--|\(END\)\s*$|^:\s*$`)
+	rePressKey     = regexp.MustCompile(`(?i)press (any key|enter|return)`)
 )
+
+// SecretPromptExtra returns the compiled PAIRMUX_SECRET_PROMPT_RE, or nil
+// when it is unset or invalid.
+func SecretPromptExtra() *regexp.Regexp { return extraSecretRE() }
 
 // SecretPromptEnv names the user extension point for secret-prompt
 // recognition: an RE2 pattern OR'd with (never replacing) the builtin
