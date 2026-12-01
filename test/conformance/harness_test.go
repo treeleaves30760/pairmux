@@ -463,6 +463,45 @@ func (e *endpoint) waitGone(t *testing.T, id string) {
 
 func unnamed(o *createOpts) { o.noName = true }
 
+// waitCurrentCmd waits until the pane is listed with CurrentCmd == want and
+// returns its PaneInfo. tmux reads CurrentCmd from the pane's foreground
+// process (osdep_get_name: tcgetpgrp, then /proc/<pgrp>/cmdline's argv[0] on
+// Linux, the process's p_comm on macOS), so right after creation it passes
+// through transient values — "" before the pane has a foreground process
+// group, "tmux" while the forked child has not exec'd yet, the pairmux helper
+// ("pmxconf") until it execs the program — and only then settles. Waiting
+// on the expected value, not on the absence of known transients, keeps the
+// assertion exact; on timeout every distinct value seen is reported with
+// when it was first seen.
+func (e *endpoint) waitCurrentCmd(t *testing.T, id, want string) mux.PaneInfo {
+	t.Helper()
+	start := time.Now()
+	var seen []string
+	last := "\x00"
+	var info mux.PaneInfo
+	deadline := start.Add(waitLong)
+	for {
+		var ok bool
+		info, ok = e.listed(t, id)
+		v := "(not listed)"
+		if ok {
+			v = fmt.Sprintf("%q", info.CurrentCmd)
+		}
+		if v != last {
+			seen = append(seen, fmt.Sprintf("%s at +%s", v, time.Since(start).Round(time.Millisecond)))
+			last = v
+		}
+		if ok && info.CurrentCmd == want {
+			return info
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: CurrentCmd of %s never became %q within %s; observed: %s",
+				e.kind, id, want, waitLong, strings.Join(seen, ", "))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 var paneIDRe = regexp.MustCompile(`^%[0-9]+$`)
 
 // errClass is how the CLI can tell errors apart: internal/state.IsNoServer

@@ -54,6 +54,10 @@ type waitTarget struct {
 	completionEcho  string
 	completionFull  string
 	completionStart time.Time
+	// completionCmd is the pending command the completion watch is armed on,
+	// 0 when it watches for whatever command comes next. Reporting that
+	// command's completion records it (see settleReported).
+	completionCmd int
 
 	// answered: --human's primary signal, that the prompt is no longer on screen.
 	// All four are set together by armAnswered, which may run at arm time or on
@@ -78,7 +82,8 @@ type waitTarget struct {
 // command finishing (--done), new output matching --pattern, a new note event
 // (--note, or --human with its handoff extras), the rendered screen holding
 // still (--stable MS, see wait_stable.go), or quiescence (--idle MS, the
-// default). It is read-only — it records no events and takes no lock — so a
+// default). It takes no lock while it blocks and records nothing but the end of
+// a pending command whose completion it reports (see settleReported), so a
 // human and any number of agents can wait on the same terminal at once, which
 // is what makes --done a broadcast: every subscriber wakes on the one
 // completion mark.
@@ -318,34 +323,49 @@ func (c *Ctx) armWaitTarget(name string, human, doneFlag, noteFlag bool) (t *wai
 		t.baseEvents = len(evs)
 	}
 
-	// Completion baseline. Nothing writes cmd_end while wait blocks — settlement
-	// is lazy and wait is read-only — so "the command finished" can only be read
-	// from the completion marks in raw.log, never from the event log. That is also
-	// why a cmd_start with no cmd_end is no proof a command is still running: one
-	// that finished during an earlier wait stays pending until the next run
-	// records its end. Derive the real status before trusting the event.
+	// Completion baseline. Only run and wait record a command's end, and each
+	// records exactly the end it reports: run when its command finishes (or, for
+	// one an earlier run left running, lazily before its next command), wait
+	// when it hands a pending command's completion to its caller (see
+	// settleReported). So a cmd_start with no cmd_end is a command whose end no
+	// caller has been told — still running, or finished since the last reply
+	// about it said "running" or "awaiting-input". The completion mark in
+	// raw.log, not the event log, says which of the two.
 	startStatus, _ := detect.ClassifyPending(j, deriveTerminalStatus(j, term.Alive, term.Mode, program), term.Mode, term.Meta.Tty)
 	pending, hasPending, _ := j.PendingCmd()
 	inFlight := hasPending && (startStatus == core.StatusRunning || startStatus == core.StatusAwaitingInput)
 
-	// The two conditions want opposite things from an unsettled completion.
-	// --done subscribes to a future one, so on an idle terminal it watches the
-	// next command rather than being handed a result older than the subscription.
-	// --human watches the pending command either way: a handoff exists because the
-	// agent is blocked on that command, and a human who answers the prompt in the
-	// pane leaves no note and no event behind, so the completion mark is the only
-	// evidence there is. An already-present one is evidence the agent has not seen
-	// yet — the pre-existing-note rule says such a signal resolves the wait
-	// rather than being ignored, and an agent that hands off, does other work, and
-	// only then waits would otherwise be back to blocking for nothing.
+	// Both conditions watch the pending command, whether it is still in flight
+	// or already finished. An unreported completion is the news the caller was
+	// told to wait for: `run` answered "running" or "awaiting-input" and named
+	// this wait as the next step, and a command that finishes before the wait
+	// starts — a prompt answered by send typically finishes within
+	// milliseconds — must not make it sit out its deadline. For --human it is
+	// also the only evidence of a human who answered in the pane, which leaves no
+	// note and no event behind. A completion already reported is settled, so
+	// there is no pending command and --done subscribes to the next one rather
+	// than being handed a result its caller has had.
+	//
+	// One finished command is not news: one followed by a run the approval
+	// policy held back. The caller has moved on to the next command, and that
+	// run would have recorded this end itself had the gate not stopped it
+	// first; handing it to the wait the caller was then told to run — for the
+	// decision — would report the wrong command as done.
 	//
 	// --note arms neither. It is the plain "something signalled" wait, and a
 	// completion it did not ask about is not that signal.
-	watchPending := inFlight || (human && hasPending)
+	if hasPending && !inFlight && heldAfter(j, pending.CmdID) {
+		hasPending = false
+	}
 	if doneFlag || (human && hasPending) {
 		t.completionFrom, t.completionFull = t.baseSize, fmt.Sprintf("pairmux log %s --range 1:end", name)
-		if watchPending {
-			t.completionFrom, t.completionEcho, t.completionStart = pending.Offset, pending.Text, pending.TS
+		if hasPending {
+			t.completionFrom, t.completionEcho, t.completionCmd = pending.Offset, pending.Text, pending.CmdID
+			if inFlight {
+				// A completion that predates the wait has no knowable duration:
+				// measuring to now would report the time it sat unread.
+				t.completionStart = pending.TS
+			}
 			t.completionFull = fmt.Sprintf("pairmux log %s --cmd %d", name, pending.CmdID)
 			if term.Mode == core.ModeSentinel {
 				t.completionEcho = shellhooks.SentinelPrefix(term.Meta.Shell) + t.completionEcho + shellhooks.SentinelSuffix(term.Meta.Shell)
@@ -428,6 +448,13 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 			// its output is what run would have returned, so it is shown.
 			env := completionEnvelope(t.j, res, t.completionFrom, t.completionEcho, t.completionFull,
 				t.completionStart, t.peekHint, !spec.human || t.approved != "")
+			if t.completionCmd > 0 {
+				for _, n := range settleReported(t.j, t.completionCmd, res) {
+					if n != t.approved { // attached below, once
+						env.Notes = append(env.Notes, n)
+					}
+				}
+			}
 			if t.approved != "" {
 				env.Notes = append(env.Notes, t.approved)
 			}
@@ -588,6 +615,7 @@ func (t *waitTarget) onNote(evs []core.Event, note core.Event, human bool) (outp
 	}
 	t.approved = note.Text
 	t.completionFrom, t.completionEcho, t.completionStart = start.Offset, start.Text, start.TS
+	t.completionCmd = note.CmdID
 	if t.term.Mode == core.ModeSentinel {
 		t.completionEcho = shellhooks.SentinelPrefix(t.term.Meta.Shell) + start.Text + shellhooks.SentinelSuffix(t.term.Meta.Shell)
 	}
@@ -679,11 +707,12 @@ func (c *Ctx) answeredEnvelope(t *waitTarget) (output.Envelope, bool, int, bool)
 	return output.Envelope{Status: string(status), Output: body, Next: next}, true, 0, false
 }
 
-// completionEnvelope renders a command that finished while wait was blocked. It
-// is run's "done" shape minus the cmd_end record: wait stays read-only, so the
-// event is left for the next run to settle lazily. started is the cmd_start
-// timestamp when one is known — a --done subscriber that armed on an idle
-// terminal has none, and reports no duration rather than a fabricated one.
+// completionEnvelope renders a command that finished while wait was blocked, or
+// before it started without anyone having been told. It is run's "done" shape;
+// the cmd_end record is the caller's (settleReported). started is the cmd_start
+// timestamp when the command was still running at arm time — a --done
+// subscriber that armed on an idle terminal, or on a completion already in the
+// journal, has none, and reports no duration rather than a fabricated one.
 //
 // reveal is false for a --human handoff, which withholds the output entirely.
 // The span this envelope would quote is exactly the span a human was summoned

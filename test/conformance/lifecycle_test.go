@@ -122,7 +122,12 @@ func TestNewWindowCommand(t *testing.T) {
 			ids[p.id] = true
 		}
 		same(t, e, "distinct pane ids", len(ids), 4)
-		e.waitScreen(t, a, "SLEEP-READY")
+		// Each program prints SLEEP-READY itself, after exec; then wait for the
+		// settled CurrentCmd (tmux passes through transient names first).
+		for _, p := range []*pane{a, b, dup} {
+			e.waitScreen(t, p, "SLEEP-READY")
+			e.waitCurrentCmd(t, p.id, "pmxconf")
+		}
 
 		panes, err := e.m.ListManaged()
 		if err != nil {
@@ -273,29 +278,19 @@ func TestNewWindowShell(t *testing.T) {
 	unixOnly(t, "the default shell there is cmd.exe; covered by the CLI integration suite")
 	eachBackend(t, func(t *testing.T, e *endpoint) {
 		p := e.create(t, "shell", nil)
-		// On tmux the pane starts as the pairmux helper (__pane-exec), which
-		// reads the environment hand-off and only then execs the shell; a
-		// shell has no start gate. Until that exec, CurrentCmd is the helper's
-		// name and typed input is only echoed by the tty, so wait for the shell
-		// itself: CurrentCmd no longer the helper, and its prompt on screen.
-		var info mux.PaneInfo
-		waitFor(t, waitLong, "the shell to replace the pane helper", func() (bool, string) {
-			var ok bool
-			info, ok = e.listed(t, p.id)
-			return ok && info.CurrentCmd != "pmxconf", fmt.Sprintf("%+v", info)
-		})
-		e.waitScreen(t, p, "$")
-		// tmux reports the process name the OS has for the pane's foreground
-		// process (macOS runs /bin/sh as bash; Linux reports the name it was
-		// executed by, sh); the built-in server reports the base name of the
-		// argv it started (deviation current-command).
-		if e.builtin() {
-			same(t, e, "shell CurrentCmd", info.CurrentCmd, "sh")
-		} else if want := map[string]string{"darwin": "bash"}[runtime.GOOS]; want != "" {
-			same(t, e, "shell CurrentCmd", info.CurrentCmd, want)
-		} else {
-			same(t, e, "shell CurrentCmd", info.CurrentCmd, "sh")
+		// The settled value: tmux reports the name the OS has for the pane's
+		// foreground process (macOS runs /bin/sh as bash; Linux reports argv[0]
+		// "-sh" with the dash stripped); the built-in server reports the base
+		// name of the argv it started (deviation current-command). Before it
+		// settles, tmux shows transient names (see waitCurrentCmd), and typed
+		// input would only be echoed by the tty, so wait for the shell itself:
+		// its name, then its prompt.
+		want := "sh"
+		if !e.builtin() && runtime.GOOS == "darwin" {
+			want = "bash"
 		}
+		e.waitCurrentCmd(t, p.id, want)
+		e.waitScreen(t, p, "$")
 		// The quotes split the marker so the echoed command line cannot match;
 		// the result is searched anywhere in a row, after whatever prompt.
 		if err := e.m.SendLiteral(p.id, `echo "ze""ro=[$0]"`); err != nil {
@@ -317,7 +312,14 @@ func TestNewWindowShell(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.waitScreen(t, p, "SLEEP-READY")
-		info, _ = e.listed(t, p.id)
+		// SLEEP-READY is printed by the job itself, so it has exec'd; on tmux
+		// the shell may still be handing it the terminal (tcsetpgrp), so wait
+		// for the settled value and assert it against the deviation.
+		jobCmd := "pmxconf"
+		if e.builtin() {
+			jobCmd = "sh"
+		}
+		info := e.waitCurrentCmd(t, p.id, jobCmd)
 		differ(t, e, "current-command", "CurrentCmd while the shell runs a job", info.CurrentCmd, "pmxconf", "sh")
 	})
 }
