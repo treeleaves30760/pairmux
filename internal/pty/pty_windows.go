@@ -94,13 +94,15 @@ type conPty struct {
 	in      *os.File
 	out     *os.File
 
-	exited   chan struct{}
-	code     int
-	waitErr  error
-	hpcOnce  sync.Once
-	killOnce sync.Once
-	closeMu  sync.Mutex
-	closed   bool
+	exited     chan struct{}
+	killed     chan struct{} // closed once Kill has terminated the job
+	killedOnce sync.Once
+	code       int
+	waitErr    error
+	hpcOnce    sync.Once
+	killOnce   sync.Once
+	closeMu    sync.Mutex
+	closed     bool
 }
 
 func coord(cols, rows int) uintptr {
@@ -137,7 +139,7 @@ func start(o Options) (Pty, error) {
 		syscall.CloseHandle(outR)
 		return nil, fmt.Errorf("pty: CreatePseudoConsole: HRESULT 0x%08x", uint32(hr))
 	}
-	p := &conPty{hpc: hpc, exited: make(chan struct{})}
+	p := &conPty{hpc: hpc, exited: make(chan struct{}), killed: make(chan struct{})}
 	p.in = os.NewFile(uintptr(inW), "conpty-input")
 	p.out = os.NewFile(uintptr(outR), "conpty-output")
 
@@ -302,6 +304,7 @@ func (p *conPty) Kill() error {
 	}
 	var err error
 	p.killOnce.Do(func() {
+		defer p.markKilled()
 		if p.job != 0 {
 			if r, _, _ := procTerminateJobObject.Call(uintptr(p.job), 1); r != 0 {
 				return
@@ -311,6 +314,15 @@ func (p *conPty) Kill() error {
 	})
 	return err
 }
+
+// Killed is closed once Kill has terminated the program's job — every
+// process in it, grandchildren included: Windows has no process groups, and
+// the job is what holds the whole tree (see spawn) — or once Close has
+// closed the kill-on-close job. A program that could not be placed in a job
+// is terminated alone; what it started then is not covered.
+func (p *conPty) Killed() <-chan struct{} { return p.killed }
+
+func (p *conPty) markKilled() { p.killedOnce.Do(func() { close(p.killed) }) }
 
 func (p *conPty) Close() error {
 	p.closeMu.Lock()
@@ -325,6 +337,7 @@ func (p *conPty) Close() error {
 	if p.job != 0 {
 		syscall.CloseHandle(p.job) // kill-on-close: anything left behind goes too
 	}
+	p.markKilled()
 	return syscall.CloseHandle(p.process)
 }
 

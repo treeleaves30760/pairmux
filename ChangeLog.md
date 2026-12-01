@@ -244,6 +244,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   socket in the tmux socket directory. pairmux now removes it once the server process has exited,
   holding tmux's own server-start lock and only if nothing answers on it, so a server another
   client started on the same socket in the meantime keeps its socket.
+- **A built-in multiplexer killed right after several commands started it no longer comes back.**
+  Every command that found no built-in server spawned one, so several agents starting pairmux at
+  the same moment spawned one server process each; all but one yielded, but one still starting
+  when `kill --all` (or a layer's teardown) stopped the winner took the endpoint over, and a server
+  answered again for 30 seconds. Starting a server is now serialized by a start lock next to the
+  endpoint's socket (`<endpoint>.start` in the runtime directory): only the command holding it
+  spawns, after checking again that no server answers, and it holds it until its server answers,
+  killing the server instead if it has not started within 20 seconds. A burst of concurrent starts
+  now spawns exactly one server process. `kill` takes the same lock, so it waits for a start in
+  progress and stops the server that start brought up. Commands from older pairmux versions do not
+  take the lock; with them, servers stay limited to one at a time as before.
+- **On Windows, a built-in server that exits now removes its log file.** Every server left
+  `<endpoint>.log` behind in the runtime directory, so throwaway endpoints (doctor probes, nested
+  layers) accumulated log files. The server's log is both its standard output and standard error,
+  two handles to one file, and only one was closed before the delete, which Windows refuses while
+  a file is open. Both are now closed first, with both standard handles pointed at `NUL`, so
+  anything written in the last moments of shutdown is discarded, as it is on Unix where the log
+  is unlinked while still open.
+- **Stopping the built-in server now ends programs that ignore the hang-up.** Killing a terminal
+  sends its process group SIGHUP and, 2 seconds later, SIGKILL to whatever is left. When the
+  whole server stopped (`kill --all`, a layer's teardown), it exited as soon as each terminal's own
+  program had, before that SIGKILL was due, so a process in a terminal that ignores SIGHUP (started
+  with `nohup`, or behind `trap '' HUP`) outlived the server. The server now waits until each
+  terminal's process group is empty or has been sent SIGKILL, at most 5 seconds in all, including
+  terminals killed one by one just before. On Windows a terminal's processes are held in a job
+  object that is terminated as a whole, which already ended them.
 
 - **`run` no longer refuses a bash 3.2 terminal that `peek` reports idle.** macOS's bash 3.2 marks a
   command's end but not its start, and at its prompt its line editor holds the terminal in raw mode,

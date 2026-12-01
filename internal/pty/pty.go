@@ -56,8 +56,16 @@ type Pty interface {
 	// Exited is closed when the program has exited.
 	Exited() <-chan struct{}
 	// Kill terminates the program and anything else it started on this
-	// terminal. It does not wait; use Wait or Exited.
+	// terminal. It does not wait; use Wait or Exited, and Killed.
 	Kill() error
+	// Killed is closed once a Kill has run its course: nothing the program
+	// started on this terminal is still running, or what is left has been
+	// sent SIGKILL (Unix) or terminated with its job (Windows). It stays open
+	// until Kill is called. A process that must not exit before its
+	// terminals are dead — the server shutting down — waits for it: the
+	// program itself may exit at the hang-up while a member of its process
+	// group that ignores SIGHUP is only ended by the SIGKILL that follows.
+	Killed() <-chan struct{}
 	// Close releases the terminal. Call it after Read has returned EOF.
 	Close() error
 }

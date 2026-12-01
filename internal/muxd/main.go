@@ -20,12 +20,18 @@ func ServeMain(args []string) int {
 	}
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	log.SetOutput(os.Stderr)
+	stdioIsLog = true
 	if err := Serve(socket); err != nil {
 		log.Printf("%v", err)
 		return 1
 	}
 	return 0
 }
+
+// stdioIsLog is set when this process runs as a spawned server, whose standard
+// output and error are its log (see spawnServer). Only then may Serve close
+// them; a server run in-process by tests must leave the test's output alone.
+var stdioIsLog bool
 
 // serverExecutable is the program spawned as the server: this pairmux binary.
 // A package variable so tests can point it elsewhere.
