@@ -320,6 +320,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`approve`'s `E_HUMAN_ONLY` hint gives the agent the same wait as `pending-approval`.** It said
   `pairmux wait <name> --human`, while the reply that held the command said
   `pairmux wait <name> --human --notify --timeout 600s`; both now give the latter.
+- **The reference, the man page and the MCP tool descriptions say what `wait` returns after an
+  approval.** None of them said that `approved` comes back only for an approved `send` (or a `run`
+  whose start the wait cannot find), while an approved `run` is followed to completion and returns
+  `done` with its exit code; the man page did not mention either. The `pairmux_run` and
+  `pairmux_send` descriptions now give the same wait as the CLI (`notify`, a 600-second timeout).
+  A check of every command and flag against the CLI also fixed: `wait --note`, `wait` on several
+  terminals and the `note`, `running` and `done` outcomes were missing from the reference and the
+  man page; the man page had no `prune` or `events` entry, showed `run` taking several command
+  words, and lacked `export --output`; the reference listed 10 of the 12 MCP tools and omitted
+  `setup`, `notify` and `policy` from the commands that work with an invalid `PAIRMUX_BACKEND`;
+  and the interactive-programs guide's advice for v1.7.0 and older now matches the skill's
+  (`--stable` → `--idle` or a later `--pattern`, `peek --diff` → `peek --screen`). A unit test
+  checks that every `pairmux ...` hint the CLI can print names only flags its command accepts.
 
 ## [1.7.0] - 2026-11-27
 
