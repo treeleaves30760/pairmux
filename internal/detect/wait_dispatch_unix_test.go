@@ -148,3 +148,76 @@ func TestRunStillReportsAPromptItsCommandShows(t *testing.T) {
 		}
 	}
 }
+
+// echoOffTTY starts a program that does what `read -s` does: canonical input
+// with echo off, blocked on a read. It returns the terminal once detection
+// sees that discipline.
+func echoOffTTY(t *testing.T) string {
+	t.Helper()
+	p, err := pty.Start(pty.Options{
+		Argv: []string{"/bin/sh", "-c", "stty -echo icanon && echo ready && exec sleep 60"},
+		Env:  os.Environ(),
+	})
+	if err != nil {
+		t.Fatalf("start pty: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = p.Kill()
+		<-p.Exited()
+		_ = p.Close()
+	})
+	go func() {
+		buf := make([]byte, 256)
+		for {
+			if _, err := p.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	tty := p.TTY()
+	deadline := time.Now().Add(10 * time.Second)
+	for !ReadTTYState(tty).Secret() {
+		if time.Now().After(deadline) {
+			t.Fatalf("terminal %q never read as echo-off canonical: %+v", tty, ReadTTYState(tty))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return tty
+}
+
+// TestRunReportsASilentSecretRead: a command that prints nothing of its own
+// and reads with echo off (`read -s x`) is still reported awaiting-input, as a
+// secret prompt. What the terminal showed after the command was typed is the
+// shell's echo of the command line itself, which is all promptCheckDue asks
+// for; the line discipline then settles the rest once the settle period has
+// passed. Hooks and sentinel paths alike.
+func TestRunReportsASilentSecretRead(t *testing.T) {
+	tty := echoOffTTY(t)
+	for _, wait := range []struct {
+		name string
+		run  func(j *journal.Journal, from int64) (RunResult, error)
+	}{
+		{"sentinel", func(j *journal.Journal, from int64) (RunResult, error) {
+			return WaitCommand(j, from, core.ModeSentinel, false, 10*time.Second, 20*time.Millisecond, tty)
+		}},
+		{"hooks", func(j *journal.Journal, from int64) (RunResult, error) {
+			return WaitCommandCorrelated(j, from, 10*time.Second, 20*time.Millisecond, true, tty)
+		}},
+	} {
+		j := mustOpen(t)
+		idlePrompt(t, j)
+		from := j.Size()
+		appendRaw(t, j, []byte("read -s x\r\n")) // the echo, then nothing at all
+		start := time.Now()
+		res, err := wait.run(j, from)
+		if err != nil {
+			t.Fatalf("%s: %v", wait.name, err)
+		}
+		if res.Outcome != OutcomeAwaitingInput || !res.Prompt.Secret() {
+			t.Fatalf("%s: %+v, want a secret awaiting-input", wait.name, res)
+		}
+		if took := time.Since(start); took < refineQuiet-50*time.Millisecond {
+			t.Fatalf("%s: reported after %s, inside the settle period", wait.name, took)
+		}
+	}
+}

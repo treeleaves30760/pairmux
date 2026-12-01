@@ -223,15 +223,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`run` no longer refuses a bash 3.2 terminal that `peek` reports idle.** macOS's bash 3.2 marks a
   command's end but not its start, and at its prompt its line editor holds the terminal in raw mode,
-  which after two quiet seconds reads as a program waiting for a key. Two checks fell for that.
-  Before running, `run` (and `approve`) checked for a prompt before accepting an earlier timed-out
-  command's end, and answered `E_BUSY` "a command is still running". And a `run` typed into a
-  terminal that had been idle that long could report `awaiting-input` on its first look, before the
-  shell had echoed the command (seen on the built-in backend), leaving it pending. Either way every
-  later `run` was refused for as long as the terminal stayed quiet; output in the pane (`send
-  --enter`) was the only way out. An earlier command's end is now recorded from its completion mark
-  alone, the evidence `peek` uses; a completion seen during its grace period is no longer overridden
-  by a prompt; and a command's wait counts silence only from when the command was sent.
+  which after two quiet seconds reads as a program waiting for a key. Before typing a command,
+  `run` (and `approve`) records the end of a command an earlier `run` timed out on, and checked for
+  a prompt before accepting that end: it answered `E_BUSY` "a command is still running", and kept
+  doing so for as long as the terminal stayed quiet; output in the pane (`send --enter`) was the
+  only way out. That end is now recorded from its completion mark alone, the evidence `peek` uses,
+  and a completion seen during its grace period is never overridden by a prompt.
 - **`run` no longer mistakes the shell's own idle prompt for its command asking a question.**
   `run` types the command and starts watching at once. When the shell had not yet picked the
   command up (a busy machine, a slow terminal), the stream still ended at the prompt it was typed

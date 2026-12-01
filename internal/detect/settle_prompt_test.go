@@ -39,54 +39,50 @@ func TestCorrelatedHeldDBeatsAPrompt(t *testing.T) {
 		}
 	}
 
-	// Without a D the same screen is a prompt — but only once the wait itself
-	// has seen it hold still (TestCommandQuietCountsFromItsStart).
+	// Without a D the same screen, past the typed offset, is a prompt.
 	j2 := mustOpen(t)
 	writeRawFile(t, j2, []byte("$ read -p 'Continue? [y/N] ' a\r\nContinue? [y/N] "))
 	if err := os.Chtimes(j2.RawPath(), old, old); err != nil {
 		t.Fatal(err)
 	}
-	if res, _ := WaitCommandCorrelated(j2, 2, 3*time.Second, 20*time.Millisecond, true, ""); res.Outcome != OutcomeAwaitingInput {
+	if res, _ := WaitCommandCorrelated(j2, 2, 0, 0, true, ""); res.Outcome != OutcomeAwaitingInput {
 		t.Fatalf("no completion: outcome = %v, want awaiting-input", res.Outcome)
 	}
 }
 
-// TestCommandQuietCountsFromItsStart: a terminal that sat quiet before the
-// command was typed has not been quiet *for the command*. The first poll of a
-// run's wait used to see the earlier silence — before the shell had echoed
-// anything — and call the screen a prompt; on bash 3.2 at its idle prompt that
-// was "a program parked on a keystroke", and run answered awaiting-input for a
-// command that had not started. The settle period now counts from the wait's
-// start, so a prompt is reported refineQuiet after it at the earliest.
-func TestCommandQuietCountsFromItsStart(t *testing.T) {
+// TestPromptNeedsOutputPastTheTypedOffset distinguishes the rule kept in
+// promptCheckDue (something arrived after the command was typed) from the one
+// it replaced (quiet counted from the wait's start). Here the journal ends
+// exactly where the command was typed, on a line that is a recognised prompt
+// and has been quiet for a minute — a shell that has not reacted yet, frozen
+// or slow. Counting quiet from the wait's start would report it once the
+// settle period had passed inside the wait; the shell has shown nothing for
+// this command, so the wait must keep waiting.
+func TestPromptNeedsOutputPastTheTypedOffset(t *testing.T) {
 	old := time.Now().Add(-time.Minute)
 	for _, tc := range []struct {
 		name string
-		wait func(j *journal.Journal) (RunResult, error)
+		wait func(j *journal.Journal, from int64) (RunResult, error)
 	}{
-		{"hooks correlated", func(j *journal.Journal) (RunResult, error) {
-			return WaitCommandCorrelated(j, 2, 3*time.Second, 20*time.Millisecond, true, "")
+		{"hooks correlated", func(j *journal.Journal, from int64) (RunResult, error) {
+			return WaitCommandCorrelated(j, from, 1500*time.Millisecond, 20*time.Millisecond, true, "")
 		}},
-		{"sentinel", func(j *journal.Journal) (RunResult, error) {
-			return WaitCommand(j, 2, core.ModeSentinel, false, 3*time.Second, 20*time.Millisecond, "")
+		{"sentinel", func(j *journal.Journal, from int64) (RunResult, error) {
+			return WaitCommand(j, from, core.ModeSentinel, false, 1500*time.Millisecond, 20*time.Millisecond, "")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j := mustOpen(t)
-			writeRawFile(t, j, []byte("$ Continue? [y/N] "))
+			writeRawFile(t, j, []byte("Continue? [y/N] "))
 			if err := os.Chtimes(j.RawPath(), old, old); err != nil {
 				t.Fatal(err)
 			}
-			start := time.Now()
-			res, err := tc.wait(j)
+			res, err := tc.wait(j, j.Size())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if res.Outcome != OutcomeAwaitingInput {
-				t.Fatalf("outcome = %v, want awaiting-input", res.Outcome)
-			}
-			if took := time.Since(start); took < refineQuiet {
-				t.Fatalf("prompt reported after %s, before the wait had seen %s of quiet", took, refineQuiet)
+			if res.Outcome != OutcomeTimeout {
+				t.Fatalf("outcome = %v, want timeout: nothing arrived after the command was typed", res.Outcome)
 			}
 		})
 	}
