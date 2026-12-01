@@ -20,13 +20,13 @@ import (
 func (c *Ctx) cmdNote(args []string) int {
 	pos, err := parseFlags(args, flagSpec{})
 	if err != nil {
-		return c.usage("pairmux note <name> <text...>", err.Error())
+		return c.usage(noteUsage, err.Error())
 	}
 	if len(pos) < 2 {
 		if isNotifyAction(pos0(pos)) && !c.terminalExists(pos[0]) {
-			return c.usage("pairmux note <name> <text...>", notifyMixupHint(pos[0]))
+			return c.usage(noteUsage, notifyMixupHint(pos[0]))
 		}
-		return c.usage("pairmux note <name> <text...>", `pairmux note build "use the staging token"`)
+		return c.usage(noteUsage, `pairmux note build "use the staging token"`)
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc

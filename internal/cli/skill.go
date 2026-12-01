@@ -159,7 +159,7 @@ func skillTargetPresent(target, dir string) (bool, string) {
 
 // cmdSkill routes the skill subcommand family (currently only install).
 func (c *Ctx) cmdSkill(args []string) int {
-	const usageLine = "pairmux skill install [--target T|all] [--dry-run] (-t is an alias for --target)"
+	const usageLine = skillUsage
 	if len(args) == 0 {
 		return c.usage(usageLine, "pairmux skill install")
 	}
@@ -173,7 +173,7 @@ func (c *Ctx) cmdSkill(args []string) int {
 // skills directory. It only ever writes our own files — a user's unrelated
 // files in the same directory are never touched or deleted.
 func (c *Ctx) cmdSkillInstall(args []string) int {
-	const usageLine = "pairmux skill install [--target T|all] [--dry-run] (-t is an alias for --target)"
+	const usageLine = skillUsage
 	var target string
 	var dryRun bool
 	pos, err := parseFlags(args, flagSpec{

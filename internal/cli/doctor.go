@@ -40,7 +40,7 @@ type doctorCheck struct {
 // individual check failures surface as "issues" in the report.
 func (c *Ctx) cmdDoctor(args []string) int {
 	if _, err := parseFlags(args, flagSpec{}); err != nil {
-		return c.usage("pairmux doctor", err.Error())
+		return c.usage(doctorUsage, err.Error())
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc

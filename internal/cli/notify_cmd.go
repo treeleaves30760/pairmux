@@ -19,9 +19,9 @@ var notifyStdin io.Reader = os.Stdin
 
 const notifyUsage = `pairmux notify [status | add [TARGET] | test]`
 
-const notifyHelp = `pairmux notify — where wait --notify reaches you when you are away from the desk
+// notifyHelp is the body of notify --help (see help.go).
+const notifyHelp = `Where wait --notify reaches you when you are away from the desk:
 
-usage:
   pairmux notify              show the targets in effect (credentials redacted)
   pairmux notify add [TARGET] append a target to the config file; with no TARGET it
                               is read from stdin, which keeps it out of shell history
@@ -59,14 +59,9 @@ func (c *Ctx) cmdNotify(args []string) int {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		action, args = args[0], args[1:]
 	}
-	var help bool
-	pos, err := parseFlags(args, flagSpec{bools: map[string]*bool{"help": &help, "h": &help}})
+	pos, err := parseFlags(args, flagSpec{})
 	if err != nil {
 		return c.usage(notifyUsage, err.Error())
-	}
-	if help {
-		_, _ = io.WriteString(c.Stdout, notifyHelp)
-		return 0
 	}
 	switch action {
 	case "status":
@@ -84,9 +79,6 @@ func (c *Ctx) cmdNotify(args []string) int {
 			return c.usage(notifyUsage, "unexpected argument "+pos[0])
 		}
 		return c.notifyTest()
-	case "help":
-		_, _ = io.WriteString(c.Stdout, notifyHelp)
-		return 0
 	}
 	// notify and note are one letter apart. Someone who meant to leave a message
 	// for an agent is told so, rather than just that the action is unknown.

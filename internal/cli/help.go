@@ -1,0 +1,335 @@
+package cli
+
+import (
+	"io"
+	"strings"
+)
+
+// Per-command help. Every dispatched command answers `<cmd> --help` and
+// `<cmd> -h` (and, where a bare word cannot be a terminal name or note text,
+// `<cmd> help`; also `pairmux help <cmd>`) from the one table below, before
+// its own flag parsing runs, in plain text whatever --json says — the same as
+// the top-level help. Each entry's usage is the constant the command itself
+// reports on a usage error, so the two cannot drift; its flags are checked
+// against the command's real parser by TestEveryCommandAnswersHelp.
+
+// Usage lines. A command reports its own on a usage error (c.usage) and its
+// --help prints it; the constants that predate this file (peekUsage,
+// eventsUsage, exportUsage, notifyUsage, setupUsage) live with their commands.
+const (
+	newUsage     = `pairmux new [--name N] [--cwd D] [--cmd "..."]`
+	runUsage     = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
+	waitUsage    = `pairmux wait <name>[,<name>...] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
+	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter]"
+	logUsage     = "pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]"
+	lsUsage      = "pairmux ls [--tree] [--plain]"
+	killUsage    = "pairmux kill <name> | --all"
+	pruneUsage   = `pairmux prune [name] [--older-than 7d] [--dry-run]`
+	attachUsage  = "pairmux attach [name]"
+	watchUsage   = "pairmux watch [--interval 2s]"
+	tuiUsage     = "pairmux tui [--interval 1s]"
+	noteUsage    = "pairmux note <name> <text...>"
+	reportUsage  = `pairmux report <text...>`
+	approveUsage = `pairmux approve <name> [--id ID]`
+	denyUsage    = `pairmux deny <name> [reason...] [--id ID]`
+	policyUsage  = `pairmux policy [show | check "<cmd>" | init]`
+	doctorUsage  = "pairmux doctor"
+	updateUsage  = "pairmux update"
+	skillUsage   = "pairmux skill install [--target T|all] [--dry-run] (-t is an alias for --target)"
+	mcpUsage     = "pairmux mcp serve"
+	versionUsage = "pairmux version"
+	helpUsage    = "pairmux help [command]"
+)
+
+// maxCommandHelpLines caps one command's help (enforced by a test). export's,
+// the longest, documents five groups of flags and its redaction caveat.
+const maxCommandHelpLines = 48
+
+// helpFlag documents one flag. names holds the long name first, then aliases
+// (one letter renders as -x); arg is the value placeholder, "" for a switch.
+type helpFlag struct {
+	names []string
+	arg   string
+	desc  string
+}
+
+// cmdHelp is one command's entry.
+type cmdHelp struct {
+	usage string
+	// about is printed under the usage line; flags follow it, rendered.
+	about string
+	flags []helpFlag
+	// text, when set, is printed instead of about and the rendered flags (for
+	// the commands whose help was written as one block). flags still declares
+	// every flag, for the scan below and the test.
+	text string
+	// word: a bare `help` argument asks for help. Off where the first argument
+	// is a terminal name or note text (`pairmux note help "..."` is a note for
+	// terminal help).
+	word bool
+	// command: the tokens after <name> are a command (run), so only
+	// `run --help` and `run <name> --help` ask for help.
+	command bool
+}
+
+func hf(names, arg, desc string) helpFlag {
+	return helpFlag{names: strings.Split(names, ","), arg: arg, desc: desc}
+}
+
+var intervalFlag = func(def string) helpFlag {
+	return hf("interval", "D", "refresh period (Go duration; default "+def+")")
+}
+
+// commandHelp is the table. Aliases (list, ui) share their command's entry.
+var commandHelp = map[string]*cmdHelp{
+	"new": {usage: newUsage, word: true,
+		about: "Create a terminal: an interactive shell with completion tracking, or with --cmd a program\n(driven with send/peek/wait, not run).",
+		flags: []helpFlag{
+			hf("name", "N", "terminal name ([a-z0-9][a-z0-9_-]*, max 32 chars; default auto), or a\npath such as worker/lint to create it in that layer"),
+			hf("cwd", "D", "working directory (default: the current one)"),
+			hf("cmd", `"..."`, "run this program instead of an interactive shell"),
+		}},
+	"run": {usage: runUsage, command: true,
+		about: "Type one command into a shell terminal and block until it finishes, a prompt appears, or\nthe timeout passes (status running: not an error). The command is ONE quoted argument.",
+		flags: []helpFlag{
+			hf("timeout", "D", "how long to block (Go duration; default 60s)"),
+			hf("head", "N", "leading output lines to keep (default 50)"),
+			hf("tail", "N", "trailing output lines to keep (default 200); the middle is in log --cmd"),
+		}},
+	"peek": {usage: peekUsage,
+		about: "Show recent output and the derived status. Read-only: no lock, nothing recorded.",
+		flags: []helpFlag{
+			hf("screen", "", "the rendered screen (for full-screen programs) instead of the output tail"),
+			hf("diff", "", "the screen rows that changed since this caller's previous --diff"),
+			hf("as", "ID", "with --diff: whose previous look to compare with (default $PAIRMUX_PEEK_AS,\nthe pairmux terminal you run in, else default)"),
+			hf("tail", "N", "output lines to show (default 60)"),
+		}},
+	"wait": {usage: waitUsage,
+		about: "Block until a condition holds on any of the named terminals; the first one wins. Without a\ncondition flag it waits for idle. A timeout is an outcome: its next hint is the retry.",
+		flags: []helpFlag{
+			hf("idle", "MS", "output quiet for MS milliseconds and the shell idle (default 800)"),
+			hf("stable", "MS", "the rendered screen unchanged for MS milliseconds (full-screen programs)"),
+			hf("ignore-rows", "ROWS", "with --stable: rows left out (1-based, negative from the bottom, A..B)"),
+			hf("ignore", "RE", "with --stable: text matching RE left out of every row"),
+			hf("pattern", "RE", "new output matches the RE2 regex RE"),
+			hf("note", "", "a note arrives (another agent's report, or a human's note)"),
+			hf("human", "", "hand-off: a note or a decision on a held command, the prompt answered,\nor the command done"),
+			hf("done", "", "the running (or next) command finishes; returns its exit code"),
+			hf("notify", "", "summon the human: a desktop notification plus `pairmux notify` targets"),
+			hf("timeout", "D", "overall deadline (Go duration; default 300s)"),
+		}},
+	"send": {usage: sendUsage,
+		about: "Deliver input to the program in a terminal: text, then keys, then Enter. No lock, so it\ncan answer a running program. At least one flag is required.",
+		flags: []helpFlag{
+			hf("text", "S", "literal text (no key names interpreted)"),
+			hf("key", "K", "a named key, repeatable: Enter Escape Tab Space Up Down Left Right Home End\nPPage NPage BSpace DC F1-F12 C-a..C-z M-a..M-z"),
+			hf("enter", "", "press Enter last"),
+		}},
+	"log": {usage: logUsage,
+		about: "Read retained output. With no flag: a bounded recent view (last 500 lines). The selectors\nare complete and mutually exclusive.",
+		flags: []helpFlag{
+			hf("cmd", "N", "the full output of command N"),
+			hf("grep", "RE", "every line matching RE, with its line number"),
+			hf("range", "A:B", "lines A to B (1-based, inclusive; A:end to the end)"),
+		}},
+	"ls": {usage: lsUsage, word: true,
+		about: "List terminals with status, mode, command, lock holder, unseen notes and last activity.\nA bare ls at a person's interactive terminal opens the tui instead. list is an alias.",
+		flags: []helpFlag{
+			hf("tree,r", "", "also list every layer below, each row addressed by its path"),
+			hf("plain", "", "print the listing even at an interactive terminal"),
+		}},
+	"kill": {usage: killUsage,
+		about: "Kill a terminal, or every managed terminal. Journals are kept; prune reclaims them.",
+		flags: []helpFlag{hf("all", "", "kill every terminal on this endpoint")}},
+	"prune": {usage: pruneUsage,
+		about: "Delete the retained journals of dead terminals and the .prev archives of reused names.\nA live terminal loses only its .prev archive. Pruned history cannot be recovered.",
+		flags: []helpFlag{
+			hf("older-than", "D", "only those last active longer ago than D (Go duration, or 7d)"),
+			hf("dry-run", "", "list what would be pruned; remove nothing"),
+		}},
+	"attach": {usage: attachUsage,
+		about: "Take over a terminal (needs an interactive terminal). Detach with Ctrl-b d, then tell\nthe agent what you did: pairmux note <name> \"...\". With no name: the only live terminal."},
+	"watch": {usage: watchUsage, word: true,
+		about: "A live dashboard of every terminal until Ctrl-C (!! awaiting input, xx dead).",
+		flags: []helpFlag{intervalFlag("2s")}},
+	"tui": {usage: tuiUsage, word: true,
+		about: "The interactive session manager: the layer tree, a preview, and keys to attach, create,\nkill, prune, note and send (? lists them). ui is an alias.",
+		flags: []helpFlag{intervalFlag("1s")}},
+	"events": {usage: eventsUsage, word: true,
+		about: "Report fleet changes: a JSON-lines stream (pairmux.events.v1) until interrupted, or with\n--wait one pairmux.v1 envelope after the first change.",
+		flags: []helpFlag{
+			hf("tree,r", "", "also follow every layer below"),
+			hf("wait", "", "return one envelope after the first change (default timeout 10m)"),
+			hf("status", "S,S", "only changes into these states: running idle awaiting-input dead\npending-approval (removals always pass)"),
+			hf("max", "N", "stop after N changes"),
+			hf("timeout", "D", "stop after D (Go duration)"),
+			intervalFlag("1s"),
+			hf("no-snapshot", "", "skip the stream's first snapshot line"),
+			hf("exit-with-parent", "", "stop once the process that started events has exited"),
+		}},
+	"note": {usage: noteUsage,
+		about: "Leave a message for the agent driving a terminal. It sees it in the notes of its next\nrun or peek, or wakes on it in wait --human / --note. Not to be confused with notify."},
+	"report": {usage: reportUsage,
+		about: "From inside a pairmux terminal: leave a note on it in the layer that owns it, which the\nowner wakes on with wait <name> --note. Outside a terminal it fails."},
+	"notify": {usage: notifyUsage, word: true, text: notifyHelp},
+	"approve": {usage: approveUsage,
+		about: "Run the command an approval policy held back on a terminal (or deliver the held send),\nand wake the agent waiting on it. A person only: refused in an agent context.",
+		flags: []helpFlag{hf("id", "ID", "approve only this request (the id ls and the dialog show)")}},
+	"deny": {usage: denyUsage,
+		about: "Drop the held-back command; the reason reaches the waiting agent as a note. From an agent\ncontext it is recorded as withdrawn, not as a human's denial.",
+		flags: []helpFlag{hf("id", "ID", "deny only this request")}},
+	"policy": {usage: policyUsage, word: true,
+		about: "The approval policy file: show it (default), check which rule a command matches (nothing\nis run), or init it with starter rules. Path: $PAIRMUX_POLICY, else the pairmux config dir."},
+	"doctor": {usage: doctorUsage, word: true,
+		about: "Probe the backend, the state directory, shell integration per shell, notifications and the\noff-desk notify targets; prints a fix for each issue."},
+	"update": {usage: updateUsage, word: true,
+		about: "Reinstall the running uv tool installation of pairmux from PyPI (latest stable release).\nNo flags. Other installs (Homebrew, RPM, pipx, manual) use their own manager."},
+	"skill": {usage: skillUsage, word: true,
+		about: "Install the embedded agent skill. A named target is created; -t all installs only into\nagent directories that exist. -t cursor is project-relative (.cursor/skills); for the\nuser-level Cursor skill and MCP registration use pairmux setup.",
+		flags: []helpFlag{
+			hf("target,t", "T", "claude-code (default), codex, cursor, ... or all"),
+			hf("dry-run", "", "print what would be written; write nothing"),
+		}},
+	"setup": {usage: setupUsage, word: true, text: setupHelp,
+		flags: []helpFlag{
+			hf("agent,target,t", "A", ""), hf("mcp", "", ""), hf("no-mcp", "", ""), hf("no-skill", "", ""),
+			hf("yes,y", "", ""), hf("dry-run", "", ""),
+		}},
+	"mcp": {usage: mcpUsage, word: true,
+		about: "Serve the pairmux tools over MCP (newline-delimited JSON-RPC on stdio) until the client\nhangs up. Configure the client to run: pairmux mcp serve"},
+	"export": {usage: exportUsage, text: exportHelp,
+		flags: []helpFlag{
+			hf("cast", "", ""), hf("html", "", ""), hf("output,o", "FILE", ""), hf("force", "", ""),
+			hf("max-size", "SIZE", ""), hf("cmd", "N", ""), hf("range", "A:B", ""), hf("prev", "", ""),
+			hf("idle-limit", "D", ""), hf("size", "COLSxROWS", ""), hf("redact", "RE", ""),
+			hf("keep-identity", "", ""), hf("no-redact", "", ""),
+		}},
+	"version": {usage: versionUsage, word: true, about: "Print the version."},
+	"help":    {usage: helpUsage, word: true, about: "Print the command list, or one command's help."},
+}
+
+func init() {
+	commandHelp["list"] = commandHelp["ls"]
+	commandHelp["ui"] = commandHelp["tui"]
+}
+
+// helpRequested reports whether args (a command's arguments, globals already
+// stripped) ask for that command's help. It scans flag tokens up to "--",
+// skipping the values of the command's value flags, so `send t --text --help`
+// still sends "--help".
+func (h *cmdHelp) helpRequested(args []string) bool {
+	values := map[string]bool{}
+	for _, fl := range h.flags {
+		if fl.arg != "" {
+			for _, n := range fl.names {
+				values[n] = true
+			}
+		}
+	}
+	positional, asked := 0, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if a == "--help" || a == "-h" {
+			asked = true
+			continue
+		}
+		if len(a) > 1 && a[0] == '-' {
+			if name, _, hasVal := splitFlag(a); values[name] && !hasVal {
+				i++
+			}
+			continue
+		}
+		if positional == 0 && h.word && a == "help" {
+			asked = true
+		}
+		positional++
+	}
+	// run: with a command as well as a name, --help is one of its tokens.
+	return asked && (!h.command || positional <= 1)
+}
+
+// render returns the help text, ending in a newline.
+func (h *cmdHelp) render() string {
+	var b strings.Builder
+	b.WriteString("usage: " + h.usage + "\n\n")
+	if h.text != "" {
+		b.WriteString(h.text)
+		return b.String()
+	}
+	b.WriteString(h.about + "\n")
+	if len(h.flags) > 0 {
+		b.WriteString("\n")
+	}
+	for _, fl := range h.flags {
+		var names []string
+		for _, n := range fl.names {
+			if len(n) == 1 {
+				names = append(names, "-"+n)
+			} else {
+				names = append(names, "--"+n)
+			}
+		}
+		left := "  " + strings.Join(names, ", ")
+		if fl.arg != "" {
+			left += " " + fl.arg
+		}
+		const col = 22
+		lines := strings.Split(fl.desc, "\n")
+		if len(left) >= col {
+			b.WriteString(left + "\n" + strings.Repeat(" ", col))
+		} else {
+			b.WriteString(left + strings.Repeat(" ", col-len(left)))
+		}
+		b.WriteString(lines[0] + "\n")
+		for _, l := range lines[1:] {
+			b.WriteString(strings.Repeat(" ", col) + l + "\n")
+		}
+	}
+	b.WriteString("\npairmux help lists every command and the global flags (--json, --socket).\n")
+	return b.String()
+}
+
+// helpFor answers a help request for cmd, if args make one. Plain text in
+// every mode, exit 0.
+func (c *Ctx) helpFor(cmd string, args []string) (int, bool) {
+	h := commandHelp[cmd]
+	if h == nil || !h.helpRequested(args) {
+		return 0, false
+	}
+	io.WriteString(c.Stdout, h.render())
+	return 0, true
+}
+
+// isHelpRequest reports whether rest (globals stripped) asks for help: the
+// top-level help, `help <cmd>`, or `<cmd> --help`. Such a request needs no
+// multiplexer and is never refused by scope.
+func isHelpRequest(rest []string) bool {
+	if len(rest) > 0 && rest[0] == "--" {
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return false
+	}
+	switch rest[0] {
+	case "help", "--help", "-h":
+		return true
+	}
+	h := commandHelp[rest[0]]
+	return h != nil && h.helpRequested(rest[1:])
+}
+
+// cmdHelpCommand is `pairmux help [command]`.
+func (c *Ctx) cmdHelpCommand(args []string) int {
+	if len(args) > 0 {
+		if h := commandHelp[args[0]]; h != nil {
+			io.WriteString(c.Stdout, h.render())
+			return 0
+		}
+		return c.unknownCmd(args[0])
+	}
+	c.printHelp()
+	return 0
+}

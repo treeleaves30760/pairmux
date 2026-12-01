@@ -23,7 +23,7 @@ import (
 // terminal's journal is never touched (by name, only its ".prev" archive is
 // reclaimed), and a directory whose write lock is held is skipped.
 func (c *Ctx) cmdPrune(args []string) int {
-	const usageLine = `pairmux prune [name] [--older-than 7d] [--dry-run]`
+	const usageLine = pruneUsage
 	var olderS string
 	var dryRun bool
 	pos, err := parseFlags(args, flagSpec{

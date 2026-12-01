@@ -286,7 +286,7 @@ func (c *Ctx) lockedRequest(name, id string) (term *state.Terminal, req *approva
 // cmdApprove sends a held-back command to its terminal, exactly as run (or
 // send) would have, and wakes the agent waiting on the decision.
 func (c *Ctx) cmdApprove(args []string) int {
-	const usageLine = `pairmux approve <name> [--id ID]`
+	const usageLine = approveUsage
 	var id string
 	pos, err := parseFlags(args, flagSpec{vals: map[string]*string{"id": &id}})
 	if err != nil {
@@ -425,7 +425,7 @@ func (c *Ctx) replaySend(term *state.Terminal, req *approval.Request) error {
 // request it no longer wants. An agent's deny is never reported as a human's
 // decision: it is recorded, and reported to the waiting agent, as "withdrawn".
 func (c *Ctx) cmdDeny(args []string) int {
-	const usageLine = `pairmux deny <name> [reason...] [--id ID]`
+	const usageLine = denyUsage
 	var id string
 	pos, err := parseFlags(args, flagSpec{vals: map[string]*string{"id": &id}})
 	if err != nil {
@@ -480,7 +480,7 @@ func (c *Ctx) cmdDeny(args []string) int {
 
 // cmdPolicy shows, tests and creates the approval policy file.
 func (c *Ctx) cmdPolicy(args []string) int {
-	const usageLine = `pairmux policy [show | check "<cmd>" | init]`
+	const usageLine = policyUsage
 	pos, err := parseFlags(args, flagSpec{})
 	if err != nil {
 		return c.usage(usageLine, err.Error())

@@ -296,6 +296,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what an inferred raw-mode prompt looks like. `run` then answered `awaiting-input` with no output
   while the command went on to run unobserved. A prompt is now only reported once the terminal
   has shown something after the command was typed.
+- **Every command answers `--help`.** `pairmux wait --help`, `peek --help`, `approve --help`,
+  `deny --help`, `policy --help` and the others failed with `E_BAD_ARGS: unknown flag --help`, while
+  `setup`, `export` and `notify` printed help. Every command now accepts `--help` and `-h` (and a
+  bare `help` where the word cannot be a terminal name or note text: `pairmux note help "..."` is
+  still a note for terminal `help`) and prints its usage line, a short description and its flags,
+  in plain text whatever `--json` says, exit 0, as the top-level help does. `pairmux help <command>`
+  prints the same. The help comes from one table whose usage lines are the ones each command
+  reports on a usage error, and a test checks that it documents exactly the flags each command's
+  parser accepts. A help request needs no terminal backend and is never refused by scope. For
+  `run`, only `run --help` and `run <name> --help` ask for help; in `run t make --help` the flag is
+  part of the command, as before.
 
 ## [1.7.0] - 2026-11-27
 

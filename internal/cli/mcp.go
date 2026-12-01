@@ -17,7 +17,7 @@ import (
 // therefore reported on stderr rather than through a pairmux.v1 envelope.
 func (c *Ctx) cmdMCP(args []string) int {
 	if len(args) != 1 || args[0] != "serve" {
-		return c.usage("pairmux mcp serve", "serve is the only supported MCP transport command")
+		return c.usage(mcpUsage, "serve is the only supported MCP transport command")
 	}
 	executable, err := os.Executable()
 	if err != nil {

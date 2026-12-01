@@ -19,9 +19,8 @@ import (
 
 const setupUsage = "pairmux setup [--agent A[,B]] [--mcp | --no-mcp] [--no-skill] [--yes] [--dry-run]"
 
-const setupHelp = `usage: ` + setupUsage + `
-
-Connect pairmux to the coding agents on this machine: install the pairmux
+// setupHelp is the body of setup --help (see help.go).
+const setupHelp = `Connect pairmux to the coding agents on this machine: install the pairmux
 skill for each detected agent and, with --mcp, register 'pairmux mcp serve'
 in the agents pairmux knows how to configure (claude-code, codex, cursor,
 opencode). Everything is user-global; nothing is written into a project.
@@ -96,12 +95,6 @@ var (
 
 // cmdSetup plans and (when allowed) applies the agent integration.
 func (c *Ctx) cmdSetup(args []string) int {
-	for _, a := range args {
-		if a == "--help" || a == "-h" || a == "help" {
-			fmt.Fprint(c.Stdout, setupHelp)
-			return 0
-		}
-	}
 	var o setupOptions
 	var agents []string
 	var noMCP bool

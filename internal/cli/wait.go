@@ -101,7 +101,7 @@ type waitTarget struct {
 // it without --human's habit of returning early on a terminal that was already
 // sitting at a prompt when the wait was armed.
 func (c *Ctx) cmdWait(args []string) int {
-	const usageLine = `pairmux wait <name>[,<name>...] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
+	const usageLine = waitUsage
 
 	var idleS, patternS, timeoutS, stableS, ignoreRowsS, ignoreS string
 	var human, notifyHuman, doneFlag, noteFlag bool
