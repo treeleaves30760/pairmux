@@ -309,8 +309,8 @@ usage: pairmux [--json] [--socket S] <command> [args]
 agent commands:
   new   [--name N] [--cwd D] [--cmd "..."]         create a terminal            e.g. pairmux new --name build
   run   <name> "<cmd>" [--timeout 60s] [--head N] [--tail N]  run and wait      e.g. pairmux run build "make -j4"
-  peek  <name> [--screen | --tail N]               recent output + status       e.g. pairmux peek build
-  wait  <name> [--idle MS] [--pattern RE] [--done] [--human] [--notify] [--timeout D]  e.g. pairmux wait build --done
+  peek  <name> [--screen | --diff | --tail N]      recent output + status       e.g. pairmux peek build
+  wait  <name> [--idle MS] [--stable MS] [--pattern RE] [--done] [--human] [--notify] [--timeout D]  e.g. pairmux wait build --done
   send  <name> [--text S] [--key K] [--enter]      send input to a program      e.g. pairmux send build --text y --enter
   log   <name> [--cmd N|--grep RE|--range A:B|A:end] bounded tail or selection  e.g. pairmux log build --cmd 2
   ls    [--tree] [--plain]                         list terminals + status      e.g. pairmux ls --tree

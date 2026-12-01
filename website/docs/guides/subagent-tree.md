@@ -45,6 +45,20 @@ pairmux peek api            # read the report in notes, then check the evidence 
 pairmux kill api            # done: ends api and everything below it
 ```
 
+A child's report is the reliable end-of-turn signal. When you need to look at a child's terminal UI
+mid-turn — it may be showing a permission dialog, or have stopped without reporting — wait for its
+screen to settle and read only what changed, rather than re-reading the whole screen on every poll
+(v1.8.0+):
+
+```bash
+pairmux wait api --stable 1500 --timeout 600s   # its screen text has not changed for 1.5s
+pairmux peek api --diff                          # first look: full screen; later: changed rows only
+```
+
+A child that is still working usually shows a spinner or timer, which keeps `--stable` from firing;
+that is intended. If its UI has a row that changes while idle, exclude it (`--ignore-rows -1`,
+`--ignore '[0-9]+'`). See [Full-screen programs](./interactive-programs.md#full-screen-programs-wait---stable-and-peek---diff).
+
 A grandchild is the same loop run inside the child's terminal; its `pairmux new` lands one layer
 further down, and its report goes to the child, which folds it into its own.
 

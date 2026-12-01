@@ -22,6 +22,7 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/journal"
 	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/output"
+	"github.com/treeleaves30760/pairmux/internal/screen"
 	"github.com/treeleaves30760/pairmux/internal/shape"
 	"github.com/treeleaves30760/pairmux/internal/shellhooks"
 	"github.com/treeleaves30760/pairmux/internal/state"
@@ -659,15 +660,21 @@ func deriveTerminalStatus(j *journal.Journal, alive bool, mode core.Mode, progra
 // cmdPeek shows recent output and the derived status without taking the write
 // lock or recording any event (read-only).
 func (c *Ctx) cmdPeek(args []string) int {
-	var screen bool
-	var tailS string
+	var screenFlag, diff bool
+	var tailS, asS string
+	seen := map[string]bool{}
 	pos, err := parseFlags(args, flagSpec{
-		bools: map[string]*bool{"screen": &screen},
-		vals:  map[string]*string{"tail": &tailS},
+		bools: map[string]*bool{"screen": &screenFlag, "diff": &diff},
+		vals:  map[string]*string{"tail": &tailS, "as": &asS},
+		seen:  seen,
 	})
 	if err != nil {
-		return c.usage("pairmux peek <name> [--screen | --tail N]", err.Error())
+		return c.usage(peekUsage, err.Error())
 	}
+	if rc, bad := c.checkPeekDiffFlags(diff, seen); bad {
+		return rc
+	}
+	screenFlag = screenFlag || diff
 	if len(pos) == 0 {
 		return c.usage("pairmux peek <name>", "pairmux ls")
 	}
@@ -703,7 +710,13 @@ func (c *Ctx) cmdPeek(args []string) int {
 
 	var body string
 	var trunc *output.TruncInfo
-	if screen && term.Alive {
+	if diff && term.Alive {
+		out, err := c.Mux.CapturePane(term.PaneID, 0)
+		if err != nil {
+			return c.muxErr(err)
+		}
+		body = c.peekDiff(term, out, peekCaller(asS))
+	} else if screenFlag && term.Alive {
 		out, err := c.Mux.CapturePane(term.PaneID, 0)
 		if err != nil {
 			return c.muxErr(err)
@@ -728,6 +741,9 @@ func (c *Ctx) cmdPeek(args []string) int {
 	next := peekNext(name, status)
 	if status == core.StatusAwaitingInput {
 		next = awaitingNext(name, prompt)
+	}
+	if diff && term.Alive && status == core.StatusRunning {
+		next = peekDiffNext(name, asS)
 	}
 	return c.emit(output.Envelope{
 		Status: string(status), Terminal: name, Mode: string(term.Mode),
@@ -773,11 +789,12 @@ func awaitingNext(name string, p detect.Prompt) []string {
 			// shows what is actually on it. And there is no command to complete, so
 			// --done would block until the *program itself exits* — for a terminal
 			// UI that is never, which turns the one hint an unsure agent is most
-			// likely to follow into a hang. Wait for something nameable instead.
+			// likely to follow into a hang. Wait for its screen to stop changing
+			// instead: --idle may never fire on a program that keeps repainting.
 			return []string{
 				"a full-screen program holds this terminal — look at the screen, not the stream",
 				fmt.Sprintf("pairmux peek %s --screen", name),
-				fmt.Sprintf("pairmux wait %s --pattern RE   # if it turns out to still be working", name),
+				fmt.Sprintf("pairmux wait %s --stable 1500   # if it turns out to still be working", name),
 				fmt.Sprintf("pairmux send %s --text <answer> --enter", name),
 			}
 		}
@@ -1014,6 +1031,7 @@ func (c *Ctx) cmdKill(args []string) int {
 		_ = c.Mux.KillWindowOf(term.PaneID) // ignore: pane may already be gone
 	}
 	removePaneEnv(term.Dir)
+	_ = screen.RemoveBaselines(term.Dir) // they hold screen content of a pane that is gone
 	dropApproval(term.Dir)
 	if j, err := journal.Open(term.Dir); err == nil {
 		_ = j.AppendEvent(core.Event{Type: core.EvNote, Text: "killed"})
@@ -1050,6 +1068,7 @@ func (c *Ctx) killAll() int {
 			if term, err := state.ResolveAt(c.Mux, c.StateDir, p.Name); err == nil {
 				dir = term.Dir
 			}
+			_ = screen.RemoveBaselines(dir)
 			dropApproval(dir)
 			if j, err := journal.Open(dir); err == nil {
 				_ = j.AppendEvent(core.Event{Type: core.EvNote, Text: "killed"})

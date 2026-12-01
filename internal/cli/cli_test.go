@@ -448,8 +448,10 @@ func TestAwaitingNext(t *testing.T) {
 	if !strings.Contains(joined, "peek t1 --screen") {
 		t.Errorf("raw prompt next = %v, want a --screen hint", next)
 	}
-	if !strings.Contains(joined, "wait t1 --pattern") {
-		t.Errorf("raw prompt next = %v, want a --pattern hint to carry on waiting", next)
+	// --idle may never fire on a program that keeps repainting; the screen
+	// settling is what can be waited for.
+	if !strings.Contains(joined, "wait t1 --stable") {
+		t.Errorf("raw prompt next = %v, want a --stable hint to carry on waiting", next)
 	}
 }
 

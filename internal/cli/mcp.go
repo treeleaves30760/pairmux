@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/mcpserver"
 	"github.com/treeleaves30760/pairmux/internal/version"
@@ -22,6 +23,12 @@ func (c *Ctx) cmdMCP(args []string) int {
 	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "pairmux mcp: resolve executable: %v\n", err)
 		return 1
+	}
+	// One peek --diff baseline per connected agent: every tool call is a fresh
+	// pairmux process, so without an identity of its own an MCP client would
+	// share the "default" baseline with whoever else peeks without one.
+	if os.Getenv(PeekAsEnv) == "" {
+		_ = os.Setenv(PeekAsEnv, fmt.Sprintf("mcp-%d-%d", os.Getpid(), time.Now().Unix()))
 	}
 	server := mcpserver.New(
 		mcpserver.SubprocessExecutor{Path: executable},
