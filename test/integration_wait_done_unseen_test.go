@@ -220,3 +220,57 @@ func TestWaitDoneBroadcastsAReportedRunningCommand(t *testing.T) {
 		t.Fatalf("cmd_end events for #%d = %d, want exactly 1", id, len(ends))
 	}
 }
+
+// TestWaitAfterAGatedRunIgnoresTheCommandBeforeIt: run reported the first
+// command running, it finished unreported, and the agent then asked to run a
+// second one, which the approval policy held back. The agent has moved on — a
+// run would have recorded the first command's end itself, had the gate not
+// stopped it first — so neither --done nor the --human wait the agent is told
+// to run may hand back the first command's completion as if it were news.
+func TestWaitAfterAGatedRunIgnoresTheCommandBeforeIt(t *testing.T) {
+	e := newEnv(t, bashShell)
+	withApprovalPolicy(t)
+	pmx(t, e, "new", "--name", "t1")
+
+	if env, _ := pmx(t, e, "run", "t1", "sleep 1; echo first", "--timeout", "100ms"); env.Status != "running" {
+		t.Fatalf("run: %+v, want running", env)
+	}
+	time.Sleep(2 * time.Second)
+	if env, _ := pmx(t, e, "run", "t1", "echo approve-me"); env.Status != "pending-approval" {
+		t.Fatalf("gated run: %+v, want pending-approval", env)
+	}
+
+	if env, _, _ := waitDoneTimed(t, e, "t1", "2s"); env.Status != "timeout" {
+		t.Fatalf("wait --done while a run awaits approval: %+v, want timeout", env)
+	}
+	start := time.Now()
+	env, _ := pmx(t, e, "wait", "t1", "--human", "--timeout", "2s")
+	t.Logf("wait --human -> status=%q output=%q after %s", env.Status, env.Output, time.Since(start).Round(time.Millisecond))
+	if env.Status != "timeout" {
+		t.Fatalf("wait --human while a run awaits approval: %+v, want timeout (no decision yet)", env)
+	}
+}
+
+// TestWaitDoneSeesAnApprovedRunThatAlreadyFinished: an approved run is an
+// ordinary command (cmd_start at approval), so a wait --done started after it
+// finished still reports it — the race wait --human's follow-through exists to
+// avoid does not lose the result any more.
+func TestWaitDoneSeesAnApprovedRunThatAlreadyFinished(t *testing.T) {
+	e := newEnv(t, bashShell)
+	withApprovalPolicy(t)
+	pmx(t, e, "new", "--name", "t1")
+
+	env, _ := pmx(t, e, "run", "t1", "echo approve-me; echo result-$((40+2))")
+	if env.Status != "pending-approval" || env.Approval == nil {
+		t.Fatalf("gated run: %+v", env)
+	}
+	if ok := pmxAtTerminal(t, e, "approve", "t1", "--id", env.Approval.ID); ok.Status != "approved" {
+		t.Fatalf("approve: %+v", ok)
+	}
+	time.Sleep(1500 * time.Millisecond) // finished long before the wait starts
+
+	got, code, took := waitDoneTimed(t, e, "t1", "10s")
+	if code != 0 || got.Status != "done" || took > 4*time.Second || !strings.Contains(got.Output, "result-42") {
+		t.Fatalf("wait --done after an approved run finished: code=%d env=%+v after %s", code, got, took)
+	}
+}

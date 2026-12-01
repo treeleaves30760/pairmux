@@ -107,3 +107,22 @@ func TestSettleReportedReturnsTheNotesItCloses(t *testing.T) {
 		t.Fatalf("unseen notes after settlement = %v, want none", left)
 	}
 }
+
+func TestHeldAfterEvents(t *testing.T) {
+	start := core.Event{Type: core.EvCmdStart, CmdID: 2}
+	held := core.Event{Type: core.EvApproval}
+	for _, tc := range []struct {
+		name string
+		evs  []core.Event
+		want bool
+	}{
+		{"nothing after", []core.Event{start}, false},
+		{"held after", []core.Event{start, {Type: core.EvSent}, held}, true},
+		{"held before only", []core.Event{held, start}, false},
+		{"other command", []core.Event{{Type: core.EvCmdStart, CmdID: 1}, held}, false},
+	} {
+		if got := heldAfterEvents(tc.evs, 2); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

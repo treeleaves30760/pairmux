@@ -167,7 +167,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has reported, now resolves the wait at once with its exit code and output. `wait` now records the
   end of a command whose completion it reports, so a later `--done` still waits for the next command
   instead of being handed the same one again, and the command's `cmd_end` carries the time it was
-  observed rather than the time of the next `run`.
+  observed rather than the time of the next `run`. A finished command followed by a `run` the
+  approval policy held back resolves neither `--done` nor `--human`: the agent has moved on, and the
+  wait it is told to run is for the decision.
 
 ## [1.7.0] - 2026-11-27
 

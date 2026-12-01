@@ -346,8 +346,17 @@ func (c *Ctx) armWaitTarget(name string, human, doneFlag, noteFlag bool) (t *wai
 	// there is no pending command and --done subscribes to the next one rather
 	// than being handed a result its caller has had.
 	//
+	// One finished command is not news: one followed by a run the approval
+	// policy held back. The caller has moved on to the next command, and that
+	// run would have recorded this end itself had the gate not stopped it
+	// first; handing it to the wait the caller was then told to run — for the
+	// decision — would report the wrong command as done.
+	//
 	// --note arms neither. It is the plain "something signalled" wait, and a
 	// completion it did not ask about is not that signal.
+	if hasPending && !inFlight && heldAfter(j, pending.CmdID) {
+		hasPending = false
+	}
 	if doneFlag || (human && hasPending) {
 		t.completionFrom, t.completionFull = t.baseSize, fmt.Sprintf("pairmux log %s --range 1:end", name)
 		if hasPending {

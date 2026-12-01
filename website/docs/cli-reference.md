@@ -302,7 +302,8 @@ pairmux wait <name> [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]]
   when the next one does if the terminal is idle. v1.8.0+: a command that `run` reported as `running`
   or `awaiting-input` and that has finished since, with no `run` or `wait` having reported it done,
   resolves the wait at once (with no `duration_ms`, which is unknown by then, and with any unseen
-  notes in `notes`); one already reported done never does. Shell terminals only: a `--cmd` program terminal emits no completion marks and
+  notes in `notes`); one already reported done never does, nor does one followed by a `run` that an
+  approval policy held back. Shell terminals only: a `--cmd` program terminal emits no completion marks and
   returns `E_BAD_ARGS`.
 - `--human` — hand off to a human. Resolves on a `note` (or an unseen one already waiting, returned
   in `output`), and on the human being finished: the prompt is answered and the terminal is visibly

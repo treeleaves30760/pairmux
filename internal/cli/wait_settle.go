@@ -42,3 +42,28 @@ func settleReported(j *journal.Journal, cmdID int, res detect.RunResult) []strin
 	}
 	return notes
 }
+
+// heldAfter reports whether a command was held for approval after pending
+// command cmdID started: the caller asked for its next command, so cmdID's
+// completion is no longer news to it (see armWaitTarget).
+func heldAfter(j *journal.Journal, cmdID int) bool {
+	evs, err := j.Events()
+	if err != nil {
+		return false
+	}
+	return heldAfterEvents(evs, cmdID)
+}
+
+// heldAfterEvents is heldAfter over an event list. Pure: unit-tested directly.
+func heldAfterEvents(evs []core.Event, cmdID int) bool {
+	started := false
+	for _, ev := range evs {
+		switch {
+		case ev.Type == core.EvCmdStart && ev.CmdID == cmdID:
+			started = true
+		case started && ev.Type == core.EvApproval:
+			return true
+		}
+	}
+	return false
+}
