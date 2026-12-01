@@ -214,6 +214,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`export` no longer masks rows a program paints after a password prompt.** The `secret-prompt`
+  and `assignment` rules mask "the rest of the line" after wording such as `Password:`, and a line
+  ran to the next newline, so text drawn on other rows with cursor moves (another tmux pane, a
+  status line) was masked although nothing secret was on it. Export now follows the cursor with
+  pairmux's terminal emulator: a move to another row, a jump of more than three columns or a
+  cleared screen ends the line. An answer drawn after the cursor came back to the prompt's row
+  stays masked: the prompt opens an answer field on its row that masks text later drawn there,
+  until the row is left by a line feed, redrawn from its start, or the screen is cleared. Text
+  further right on that row (a pane beside it) is outside the field.
 - **Output lines a program ends with `\r\n` itself are no longer lost.** On a cooked tty such a
   line reaches the journal as `line\r\r\n`; carriage-return collapsing treated the extra `\r` as an
   overwrite and kept nothing, so `run` output, `log` (including `--cmd` and `--grep`), `peek`,

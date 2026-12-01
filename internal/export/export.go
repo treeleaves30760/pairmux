@@ -364,7 +364,7 @@ func Run(w io.Writer, in Input, opts Options) (*Stats, error) {
 		}
 		cur, curStart = cur[:0], -1
 	}
-	stream := newStreamAt(red, from, func(t token, data []byte) {
+	stream := newStreamSized(red, from, cols, rows, func(t token, data []byte) {
 		for ci < len(cuts) && cuts[ci] <= t.off {
 			if curStart >= 0 {
 				flush()

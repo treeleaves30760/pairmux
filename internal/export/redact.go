@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/treeleaves30760/pairmux/internal/detect"
+	"github.com/treeleaves30760/pairmux/internal/vt"
 )
 
 // Redaction is best effort. It works on the text a viewer would read, not on
@@ -34,6 +35,9 @@ type Rule struct {
 	needAlso []string
 	// multiline patterns run over the whole text view instead of per line.
 	multiline bool
+	// field rules (the secret prompts) also open an answer field at the end
+	// of the prompt: see stream.scanFields.
+	field bool
 	// lower, when set, is re without case folding, for the lowercased line:
 	// the same matches, much faster than (?i).
 	lower *regexp.Regexp
@@ -70,7 +74,7 @@ func builtinRules() []Rule {
 		// What follows a secret prompt on the same line: the echo of an
 		// answer typed into a prompt that echoes. Same wording as the
 		// awaiting-input detector.
-		withLower(Rule{Name: "secret-prompt", fill: fillSecret,
+		withLower(Rule{Name: "secret-prompt", fill: fillSecret, field: true,
 			re: regexp.MustCompile(`(?im)` + detect.SecretPromptWords + `[^\n:：]*[:：][ \t]*([^\n]*)`),
 			need: []string{"pass", "pin", "otp", "mfa", "2fa", "secret", "token", "credential", "code", "key",
 				"senha", "contrase", "mot de passe", "密碼", "密码", "パスワード", "暗証番号", "비밀번호", "암호", "пароль"},
@@ -94,7 +98,7 @@ func builtinRules() []Rule {
 	}
 	if extra := detect.SecretPromptExtra(); extra != nil {
 		if re, err := regexp.Compile(`(?m)(?:` + extra.String() + `)[ \t]*([^\n]*)`); err == nil {
-			rules = append(rules, Rule{Name: "secret-prompt-env", re: re, fill: fillSecret})
+			rules = append(rules, Rule{Name: "secret-prompt-env", re: re, fill: fillSecret, field: true})
 		}
 	}
 	return rules
@@ -246,6 +250,10 @@ func (r *Redactor) Enabled() bool { return r.enabled }
 type interval struct {
 	a, b int
 	rule int
+	// anchor, for a rule that opens an answer field (the secret prompts),
+	// is the token that ends the prompt wording, or -1. a > b when the
+	// prompt's row has nothing after it in the text view.
+	anchor int
 }
 
 // match runs every rule over a text view and returns the token intervals to
@@ -262,10 +270,19 @@ func (r *Redactor) match(view []byte, viewTok []int32, skipLine func(start, end 
 			if len(m) >= 4 {
 				s, e = m[2], m[3]
 			}
+			if r.rules[ri].field && len(m) >= 4 && m[2] > m[0] {
+				anc := int(viewTok[base+m[2]-1])
+				iv := interval{a: anc + 1, b: anc, rule: ri, anchor: anc}
+				if s >= 0 && e > s {
+					iv.a, iv.b = int(viewTok[base+s]), int(viewTok[base+e-1])
+				}
+				out = append(out, iv)
+				continue
+			}
 			if s < 0 || e <= s {
 				continue
 			}
-			out = append(out, interval{a: int(viewTok[base+s]), b: int(viewTok[base+e-1]), rule: ri})
+			out = append(out, interval{a: int(viewTok[base+s]), b: int(viewTok[base+e-1]), rule: ri, anchor: -1})
 		}
 	}
 	lowerView := bytes.ToLower(view)
@@ -372,7 +389,47 @@ type stream struct {
 
 	view    []byte
 	viewTok []int32
+
+	// The cursor is tracked by a terminal emulator fed every kept token, so
+	// each token knows the row and column it lands at (see place).
+	scr     *vt.Screen
+	gen     uint32
+	alt     bool
+	seqBase int64 // sequence number of toks[0]
+	fields  []field
+	done    map[int64]bool // anchors of fields already closed
 }
+
+// field is the answer area after a secret prompt: the prompt's row, from the
+// column after the prompt. Text later drawn there (a program that echoes the
+// answer after moving the cursor, a TUI that redraws its password field) is
+// masked wherever its bytes are in the stream; text drawn on other rows, or
+// far to the right on the same row (another tmux pane), is not.
+type field struct {
+	rule    int
+	row     int32
+	col     int32 // first column of the answer
+	maxCol  int32 // rightmost column masked so far
+	gen     uint32
+	anchor  int64 // sequence number of the prompt's last token
+	next    int64 // sequence number of the next token to scan
+	counted bool
+}
+
+const (
+	// fieldGap is how far right of what a field already covers new text may
+	// start and still belong to it (a skipped cell or two, ConPTY's cursor
+	// moves in place of spaces).
+	fieldGap = 3
+	// rowJump is the forward move along a row that ends a line of the text
+	// view: a jump to another pane rather than a skipped space.
+	rowJump = 3
+	// maxFields bounds the open answer fields; the oldest is dropped.
+	maxFields = 64
+	// Size of the cursor-tracking screen for text outside a recording
+	// (command lines, notes).
+	textCols, textRows = 512, 8
+)
 
 const (
 	processAt   = 512 << 10 // process once this many raw bytes are pending
@@ -387,12 +444,60 @@ func newStream(r *Redactor, out func(token, []byte)) *stream {
 }
 
 func newStreamAt(r *Redactor, base int64, out func(token, []byte)) *stream {
-	s := &stream{r: r, out: out, base: base}
+	return newStreamSized(r, base, textCols, textRows, out)
+}
+
+// newStreamSized is a stream whose cursor tracking starts on a cols x rows
+// screen (the recording's size).
+func newStreamSized(r *Redactor, base int64, cols, rows int, out func(token, []byte)) *stream {
+	s := &stream{r: r, out: out, base: base, scr: vt.New(cols, rows, 0)}
+	s.scr.SetForwarding(false)
 	s.z = newTokenizer(base, func(t token) {
+		s.place(&t)
 		s.toks = append(s.toks, t)
 		s.mask = append(s.mask, 0)
 	})
 	return s
+}
+
+// place records where a token lands and whether it breaks the text view's
+// line. Dropped tokens never reach a viewer, so they do not move the cursor.
+func (s *stream) place(t *token) {
+	x, y := s.scr.Cursor()
+	t.col, t.row = int32(x), int32(y)
+	if t.kind == tkDrop {
+		t.gen = s.gen
+		return
+	}
+	b := s.bytesOf(*t)
+	s.scr.Feed(b)
+	x2, y2 := s.scr.Cursor()
+	reset := false
+	if t.kind == tkSeq && len(b) >= 2 {
+		final := b[len(b)-1]
+		switch {
+		case b[1] == 'c' && len(b) == 2: // RIS
+			reset = true
+		case b[1] == '[' && final == 'J':
+			t.brk = true // erase in display ends the line it was drawn on
+			if p := string(b[2 : len(b)-1]); p == "2" || p == "3" {
+				reset = true
+			}
+		}
+	}
+	if alt := s.scr.Modes().AltScreen; alt != s.alt {
+		s.alt, reset = alt, true
+	}
+	if reset {
+		s.gen++
+		t.brk = true
+	}
+	t.gen = s.gen
+	if t.kind == tkSeq || t.kind == tkCtl {
+		if y2 != y || x2 > x+rowJump {
+			t.brk = true
+		}
+	}
 }
 
 func (s *stream) write(p []byte) {
@@ -423,6 +528,9 @@ var replacement = []byte(string(utf8.RuneError))
 // over both and their masks are combined: neither view alone catches both
 // cases, and masking too much is the safe direction.
 func (s *stream) viewBytes(t token, split bool) []byte {
+	if t.brk {
+		return []byte{'\n'}
+	}
 	if split && t.kind == tkCtl {
 		if s.buf[t.off-s.base] == '\r' {
 			return []byte{'\n'}
@@ -562,10 +670,12 @@ func (s *stream) process(eof bool) {
 				s.mask[i] = rule.fill
 			}
 		}
-		if iv.a >= s.ci && iv.a < c {
+		if iv.a >= s.ci && iv.a < c && iv.a <= iv.b {
 			s.r.Counts[rule.Name]++
 		}
 	}
+	s.openFields(ivs)
+	s.scanFields()
 
 	var fillBuf []byte
 	for i := s.ci; i < c; i++ {
@@ -590,6 +700,96 @@ func (s *stream) process(eof bool) {
 	s.trim()
 }
 
+// openFields starts an answer field for every secret-prompt match not seen
+// before.
+func (s *stream) openFields(ivs []interval) {
+	for _, iv := range ivs {
+		if iv.anchor < 0 || iv.anchor >= len(s.toks) {
+			continue
+		}
+		seq := s.seqBase + int64(iv.anchor)
+		if s.done[seq] {
+			continue
+		}
+		known := false
+		for _, f := range s.fields {
+			if f.anchor == seq {
+				known = true
+				break
+			}
+		}
+		if known {
+			continue
+		}
+		t := s.toks[iv.anchor]
+		w := int32(1)
+		if t.kind == tkText {
+			w = int32(t.w)
+		}
+		col := t.col + w
+		if len(s.fields) >= maxFields {
+			s.closeField(0)
+		}
+		s.fields = append(s.fields, field{rule: iv.rule, row: t.row, col: col, maxCol: col - 1,
+			gen: t.gen, anchor: seq, next: seq + 1})
+	}
+}
+
+func (s *stream) closeField(i int) {
+	if s.done == nil {
+		s.done = map[int64]bool{}
+	}
+	s.done[s.fields[i].anchor] = true
+	s.fields = append(s.fields[:i], s.fields[i+1:]...)
+}
+
+// scanFields masks what each open field covers among the held tokens. A
+// field ends when its row is left by a line feed, when its row is redrawn
+// from before the answer's column (a new prompt there opens a new field),
+// or when the screen is cleared, reset or switched.
+func (s *stream) scanFields() {
+	for fi := 0; fi < len(s.fields); fi++ {
+		f := &s.fields[fi]
+		closed := false
+		i := int(f.next - s.seqBase)
+		if i < 0 {
+			i = 0
+		}
+		for ; i < len(s.toks) && !closed; i++ {
+			t := s.toks[i]
+			switch {
+			case t.kind == tkDrop:
+			case t.gen != f.gen:
+				closed = true
+			case t.kind == tkNewline && t.row == f.row:
+				closed = true
+			case t.kind == tkText && t.row == f.row:
+				if t.col < f.col {
+					closed = true
+					break
+				}
+				if t.col <= f.maxCol+1+fieldGap {
+					if s.mask[i] == 0 && i >= s.ci {
+						s.mask[i] = s.r.rules[f.rule].fill
+						if !f.counted {
+							f.counted = true
+							s.r.Counts[s.r.rules[f.rule].Name]++
+						}
+					}
+					if end := t.col + int32(t.w) - 1; end > f.maxCol {
+						f.maxCol = end
+					}
+				}
+			}
+		}
+		f.next = s.seqBase + int64(i)
+		if closed {
+			s.closeField(fi)
+			fi--
+		}
+	}
+}
+
 // trim drops context beyond the look-behind window and the raw bytes nothing
 // refers to any more.
 func (s *stream) trim() {
@@ -602,6 +802,12 @@ func (s *stream) trim() {
 		}
 	}
 	if keep > 0 {
+		s.seqBase += int64(keep)
+		for seq := range s.done {
+			if seq < s.seqBase {
+				delete(s.done, seq)
+			}
+		}
 		s.toks = append(s.toks[:0], s.toks[keep:]...)
 		s.mask = append(s.mask[:0], s.mask[keep:]...)
 		s.ci -= keep

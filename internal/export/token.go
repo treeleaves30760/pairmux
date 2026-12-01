@@ -34,6 +34,16 @@ type token struct {
 	view byte // for a tkSeq: a byte it stands for in the text view (' '), or 0
 	r    rune // for a tkText
 	bad  bool // a tkText made of bytes that are not UTF-8 (shown as U+FFFD)
+	// brk marks a control or sequence that moves the cursor to another row
+	// (or far along this one), or clears the screen: it ends a line of the
+	// text view just as a newline does. Set by the redaction stream, which
+	// tracks the cursor (see stream.place).
+	brk bool
+	// row and col are the cursor position before the token, and gen the
+	// screen generation (bumped by a clear, a reset or an alternate-screen
+	// switch); set by the redaction stream.
+	row, col int32
+	gen      uint32
 }
 
 func (t token) end() int64 { return t.off + int64(t.n) }
