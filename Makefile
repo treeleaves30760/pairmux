@@ -5,7 +5,7 @@ PKG     := ./cmd/pairmux
 VERSION ?= 0.1.0-dev
 LDFLAGS := -X github.com/treeleaves30760/pairmux/internal/version.Version=$(VERSION)
 
-.PHONY: all build test vet integration fmt clean release-check installsh-check \
+.PHONY: all build test vet integration conformance fmt clean release-check installsh-check \
 	pypi-test local-wheel
 
 # Default: the green tree (vet + unit tests + binary). Integration is separate
@@ -26,6 +26,11 @@ vet:
 # cleanly when tmux is absent.
 integration: build
 	go test -tags integration -count=1 ./test/...
+
+# The mux.Mux parity suite alone: every Mux method against every backend
+# available (tmux skipped when absent). Part of `integration` too.
+conformance:
+	go test -race -tags integration -count=1 ./test/conformance/
 
 fmt:
 	gofmt -w .
