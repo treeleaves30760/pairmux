@@ -327,12 +327,25 @@ const (
 	EnvHookTest      = "PAIRMUX_NOTIFY_TEST"
 )
 
+// hookPrelude runs before the human's command line in Windows PowerShell. It
+// imports the two modules that hold the everyday cmdlets (Set-Content,
+// Out-File, Invoke-RestMethod, ...) by their path under $PSHOME. Otherwise the
+// first such cmdlet is auto-loaded through command discovery, which analyses
+// the modules on PSModulePath ("Preparing modules for first use"). Measured on
+// the GitHub Windows runners, whose PSModulePath holds the Az, AWS, Graph and
+// SqlServer modules: 17-31 s on x64 with a cold module analysis cache, and
+// 22-29 s on ARM64 on every call, against DefaultTimeout's 5 s. With the
+// prelude the same hook took 0.2-0.4 s. A cmdlet from any other module is
+// still discovered the slow way.
+const hookPrelude = `Import-Module -ErrorAction SilentlyContinue "$PSHOME\Modules\Microsoft.PowerShell.Management", "$PSHOME\Modules\Microsoft.PowerShell.Utility"` + "\n"
+
 // hookShell builds the argv that runs the human's command line: sh -c on Unix,
-// PowerShell on Windows (as an encoded command, so nothing needs quoting). The
-// command line is the human's own text; the notification is not part of it.
+// PowerShell on Windows (as an encoded command, so nothing needs quoting,
+// after hookPrelude). The command line is the human's own text; the
+// notification is not part of it.
 func hookShell(goos, cmdline string) []string {
 	if goos == "windows" {
-		return []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", shellhooks.EncodeCommand(cmdline)}
+		return []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", shellhooks.EncodeCommand(hookPrelude + cmdline)}
 	}
 	return []string{"/bin/sh", "-c", cmdline}
 }

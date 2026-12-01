@@ -56,6 +56,13 @@ pairmux --json peek build
 The example reaches `idle`, but `wait --idle` can also return `awaiting-input`, `dead`, or `timeout`.
 Read the returned `status` and follow its `next` field.
 
+To get the command's exit code and output instead, use `wait build --done`. It returns `status: done`
+when the command finishes, and also when the command already finished before the wait started (as a
+prompt answered with `send` usually has) and no `run` or `wait` has reported it yet; that late report
+has no `duration_ms`. The wait records the command's end, so only the first `wait --done` to start
+after the command finished gets it, and later ones wait for the next command. Every wait already
+blocked when it finishes gets it.
+
 ## Choosing a timeout
 
 `--timeout` is a Go duration (`30s`, `2m`, `1h`). Pick a value that bounds how long you're willing to

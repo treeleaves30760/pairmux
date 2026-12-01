@@ -135,6 +135,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   redacted to kind, scheme and host. A failed push never fails the wait. The MCP `pairmux_wait`
   tool's `notify` parameter does the same.
 
+- **`pairmux export` turns a terminal's journal into a replay.** `--cast` writes asciicast v2 for
+  `asciinema play` or asciinema-player; `--html` writes one self-contained page whose player has
+  play/pause, a scrubber, speed and a list of commands (exit code, duration), notes and sends. The
+  page loads nothing (`default-src 'none'`), and its screen keyframes are rendered by pairmux's own
+  terminal emulator. Dead, killed and archived (`--prev`) journals export too, a command or a range
+  of commands can be picked (`--cmd`, `--range`), and pauses are capped (`--idle-limit`, default
+  2s). Files are created 0600 on macOS and Linux and not overwritten without `--force`; `-o -`
+  writes to stdout. It is a human command with no MCP tool. Approval requests and the human's
+  approve, deny or withdraw decisions appear as markers, with the held command redacted like any
+  command line; event types export does not know are skipped.
+  - Redaction is on by default and best effort. Rules run on the text a viewer reads, with escape
+    sequences taken out, so a secret split across writes or coloured in the middle is still found,
+    and each masked character is replaced by as many cells of `*` (or `#` for identity), so the
+    layout is kept. It masks the rest of a line after a password-style prompt, PEM private keys,
+    AWS, GitHub, GitLab, OpenAI/Anthropic, Slack, Google, Stripe and npm tokens, JWTs,
+    `Authorization`/`Bearer` credentials, URL credentials, `password=`-style values, and the home
+    directory, user name and host name (`--keep-identity` keeps them). `--redact RE` adds patterns;
+    `--no-redact` must be asked for. Command lines and notes go through the same rules. OSC, DCS and
+    similar strings (window titles, hyperlinks, clipboard writes) and device queries are always
+    dropped. Every export reports what each rule masked and reminds that the file must be reviewed
+    before it is shared. The guide lists what redaction does not catch.
+  - `raw.log` has no timestamps. On tmux, export reconstructs timing from the journal's events
+    (`timing: reconstructed`) and says so. The built-in backend now records `raw.timing` beside
+    `raw.log`: when each chunk was written (about one record per 10 ms) and pane resizes, so its
+    exports report `timing: recorded`. The sidecar is capped at 32 MiB (about 1.7 hours of a
+    program writing continuously, months of an ordinary shell); past it the rest is reconstructed.
+    Markers are placed at their own time on the replay's clock, between the output before and after
+    the point they were recorded at, and notes left after the last output are included. `send` now
+    records `raw.log`'s size in its `sent` event (so does the send `approve` replays), one more
+    anchor for reconstruction. The
+    `pairmux.v1` envelope gains an `export` object.
+
 - **Promo images in English and Traditional Chinese.** `assets/promo/` holds a README banner and
   post images for X and Threads (`*.png` and `*.zh-TW.png`), rendered from `promo.html` by
   `render.sh` (headless Chrome). The copy is plainer: "real terminal" instead of PTY jargon.
@@ -150,6 +182,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the few parts it lacked: "Why pairmux" and "When to use it" in Getting Started, a safe
   secret-handoff rehearsal in the human collaboration guide, the sudo locales pairmux recognizes,
   and an `events` one-liner in Integrations.
+
 ### Fixed
 
 - **Output lines a program ends with `\r\n` itself are no longer lost.** On a cooked tty such a
@@ -158,6 +191,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `wait --pattern`, `wait --done` output, the TUI preview and prompt detection all missed those
   lines. A run of `\r` immediately before `\n` is now read as the line ending. Views of the
   rendered screen were not affected.
+- **`run` in PowerShell no longer returns a history suggestion as output.** PSReadLine 2.1 and
+  later (the one pwsh 7 ships, and the one Windows PowerShell loads when started with pwsh 7's
+  `PSModulePath`) draws a dimmed suggestion from the history after each typed character. It
+  reached the journal between the typed command and its output, so `run ps "echo iter-2"` could
+  return `echo iter-29` followed by `iter-2`; repeated on the GitHub Windows runners, the test
+  failed 29 times in 100 on x64 and 17 in 100 on ARM64. pairmux's PowerShell integration now
+  turns inline prediction off (`Set-PSReadLineOption -PredictionSource None`) in the terminals it
+  starts; the user's profile and other shells are unchanged, and history is still saved.
+- **A Windows `cmd` notification target no longer misses its 5 s deadline on its first cmdlet.**
+  The first ordinary cmdlet in the command line (`Set-Content`, `Invoke-RestMethod`, ...) made
+  Windows PowerShell analyse the modules on `PSModulePath` to find it. On the GitHub Windows
+  runners, with the Az, AWS and Graph modules installed and the machine's `PSModulePath`, that
+  took 17 to 31 s on x64 while the module analysis cache was cold, and 22 to 29 s on ARM64 on
+  every call. The hook now imports the
+  two modules that hold those cmdlets from `$PSHOME` before the command line, and the same hook
+  took 0.2 to 0.4 s. A cmdlet from another module is still found the slow way; import that module
+  explicitly in the command line. The first PowerShell started on a freshly booted machine can
+  still take several seconds (2 to 4 s on the x64 runner, 9 to 23 s on ARM64).
+
+- **`wait --done` no longer misses a command that finished before the wait started.** After `run`
+  returned `running` or `awaiting-input`, a command that finished before the `wait --done` its `next`
+  pointed to (a prompt answered with `send` typically finishes within milliseconds) was treated as an
+  old result, and the wait ran out its whole deadline. Such a completion, which no `run` or `wait`
+  has reported, now resolves the wait at once with its exit code and output. `wait` now records the
+  end of a command whose completion it reports, so a later `--done` still waits for the next command
+  instead of being handed the same one again, and the command's `cmd_end` carries the time it was
+  observed rather than the time of the next `run`. A finished command followed by a `run` the
+  approval policy held back resolves neither `--done` nor `--human`: the agent has moved on, and the
+  wait it is told to run is for the decision.
 
 - **`run` no longer refuses a bash 3.2 terminal that `peek` reports idle.** macOS's bash 3.2 marks a
   command's end but not its start, and at its prompt its line editor holds the terminal in raw mode,
