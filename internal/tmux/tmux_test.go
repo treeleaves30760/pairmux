@@ -16,9 +16,18 @@ import (
 // recRunner records every argv it is handed and replays canned responses by
 // call index.
 type recRunner struct {
-	calls [][]string
-	outs  []string
-	errs  []error
+	calls  [][]string
+	stdins [][]byte // per call; nil for calls made without standard input
+	outs   []string
+	errs   []error
+}
+
+func (r *recRunner) input(argv []string, stdin []byte) (string, error) {
+	for len(r.stdins) < len(r.calls) {
+		r.stdins = append(r.stdins, nil)
+	}
+	r.stdins = append(r.stdins, append([]byte{}, stdin...))
+	return r.fn(argv)
 }
 
 func (r *recRunner) fn(argv []string) (string, error) {
@@ -36,7 +45,7 @@ func (r *recRunner) fn(argv []string) (string, error) {
 }
 
 func newClient(r *recRunner) *Client {
-	return &Client{Socket: core.DefaultSocket, runner: r.fn}
+	return &Client{Socket: core.DefaultSocket, runner: r.fn, input: r.input}
 }
 
 func TestNewDefaultsSocket(t *testing.T) {

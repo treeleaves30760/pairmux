@@ -158,6 +158,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `wait --pattern`, `wait --done` output, the TUI preview and prompt detection all missed those
   lines. A run of `\r` immediately before `\n` is now read as the line ending. Views of the
   rendered screen were not affected.
+- **`send --text` delivers text over 16 KiB on tmux.** tmux carries a command line to its server
+  in one message of at most 16 KiB, so a larger `send --text` (or `run` command) failed with
+  "command too long" and typed nothing; the built-in backend was not affected. Text over 8 KiB now
+  goes through a tmux paste buffer read from standard input (`load-buffer` then `paste-buffer -r
+  -S`, never bracketed), which types the bytes exactly as given, in one write that no other send
+  to the pane can interleave with. Shorter text is sent as before.
 
 ## [1.7.0] - 2026-11-27
 

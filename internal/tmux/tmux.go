@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/mux"
@@ -25,10 +26,17 @@ import (
 // Client so unit tests can assert on constructed argv without a real tmux.
 type runner func(argv []string) (string, error)
 
+// inputRunner is runner with data for tmux's standard input.
+type inputRunner func(argv []string, stdin []byte) (string, error)
+
 // Client targets one tmux server socket.
 type Client struct {
 	Socket string
 	runner runner
+	// input runs commands that read standard input (load-buffer -).
+	input inputRunner
+	// noPasteS records a tmux too old for paste-buffer -S (see SendLiteral).
+	noPasteS atomic.Bool
 	// paneExec overrides paneexec.Executable, for tests.
 	paneExec func() (string, bool)
 }
@@ -48,7 +56,7 @@ func New(socket string) *Client {
 	if socket == "" {
 		socket = core.DefaultSocket
 	}
-	return &Client{Socket: socket, runner: execRunner}
+	return &Client{Socket: socket, runner: execRunner, input: execInputRunner}
 }
 
 var _ mux.Mux = (*Client)(nil)
@@ -65,18 +73,42 @@ func (c *Client) AtomicJournal() bool { return false }
 
 // run prepends the "tmux -L <socket>" prefix and dispatches to the runner.
 func (c *Client) run(args ...string) (string, error) {
-	if !ValidSocketName(c.Socket) {
-		return "", fmt.Errorf("%w: %q", ErrInvalidSocket, c.Socket)
+	argv, err := c.argv(args)
+	if err != nil {
+		return "", err
 	}
-	argv := make([]string, 0, len(args)+3)
-	argv = append(argv, "tmux", "-L", c.Socket)
-	argv = append(argv, args...)
 	return c.runner(argv)
 }
 
-func execRunner(argv []string) (string, error) {
+// runInput is run with stdin fed to tmux's standard input.
+func (c *Client) runInput(stdin []byte, args ...string) (string, error) {
+	argv, err := c.argv(args)
+	if err != nil {
+		return "", err
+	}
+	if c.input == nil {
+		return execInputRunner(argv, stdin)
+	}
+	return c.input(argv, stdin)
+}
+
+func (c *Client) argv(args []string) ([]string, error) {
+	if !ValidSocketName(c.Socket) {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidSocket, c.Socket)
+	}
+	argv := make([]string, 0, len(args)+3)
+	argv = append(argv, "tmux", "-L", c.Socket)
+	return append(argv, args...), nil
+}
+
+func execRunner(argv []string) (string, error) { return execInputRunner(argv, nil) }
+
+func execInputRunner(argv []string, stdin []byte) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(argv[0], argv[1:]...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -218,12 +250,6 @@ func (c *Client) newWindowLegacy(args []string, r NewWindowReq) (string, error) 
 // argument via sh, so the path is single-quoted with embedded quotes escaped.
 func (c *Client) PipePaneAppend(paneID, file string) error {
 	_, err := c.run("pipe-pane", "-t", paneID, "-o", "cat >> "+shSingleQuote(file))
-	return err
-}
-
-// SendLiteral sends text verbatim (no key-name interpretation).
-func (c *Client) SendLiteral(paneID, text string) error {
-	_, err := c.run("send-keys", "-t", paneID, "-l", "--", text)
 	return err
 }
 

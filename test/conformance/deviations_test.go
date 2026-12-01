@@ -72,10 +72,6 @@ var deviations = []deviation{
 	{ID: "unknown-key", Summary: "SendKeys with a name outside the key table (the CLI's allowlist never sends one)",
 		Tmux: "typed literally, no error", Builtin: "error \"unknown key\"",
 		Cause: "internal/tmux/tmux.go:232 internal/muxd/keys.go:103"},
-	{ID: "literal-size-limit", Bug: true,
-		Summary: "BUG: tmux SendLiteral fails for text over ~16 KiB (tmux's command size limit); `pairmux send --text` with a large paste fails on tmux only",
-		Tmux:    "error \"command too long\", nothing delivered", Builtin: "delivered (input queue bound 8 MiB)",
-		Cause: "internal/tmux/tmux.go:225-227 internal/muxd/server.go:62"},
 
 	// Lifecycle.
 	{ID: "kill-process-group", Bug: true,
