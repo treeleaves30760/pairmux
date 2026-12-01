@@ -221,6 +221,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   approval policy held back resolves neither `--done` nor `--human`: the agent has moved on, and the
   wait it is told to run is for the decision.
 
+- **`send --text` delivers text over 16 KiB on tmux.** tmux carries a command line to its server
+  in one message of at most 16 KiB, so a larger `send --text` (or `run` command) failed with
+  "command too long" and typed nothing; the built-in backend was not affected. Text over 8 KiB now
+  goes through a tmux paste buffer read from standard input (`load-buffer` then `paste-buffer -r
+  -S`, never bracketed), which types the bytes exactly as given, in one write that no other send
+  to the pane can interleave with. Shorter text is sent as before.
+- **`kill` on tmux ends the terminal program's whole process group, as the built-in backend does.**
+  tmux's hang-up reaches only the program itself; on macOS a process it had started in its process
+  group without the terminal as its stdio (a daemon, a server started with pipes or `/dev/null`)
+  survived `kill`, `kill --all` and the teardown of a nested layer, reparented to launchd, and on
+  any OS a member that ignores SIGHUP survived. pairmux now looks up each pane's process group
+  before tmux kills it and, once the program has exited, sends the rest of the group SIGHUP and
+  SIGCONT and, 2 seconds later, SIGKILL to whatever is left; a group is only signalled when its
+  leader was the pane's program, and never pairmux's own. Unlike the built-in backend, a program
+  still running 2 seconds after the hang-up (a shell finishing its exit trap, or one ignoring
+  SIGHUP) is left to finish, with its group, and is not signalled a second time. `kill` can take up
+  to those seconds to return. Processes the program moved to another process group (a shell's
+  jobs) are left to the program, on both backends.
+- **Killing a tmux server no longer leaves its socket file behind.** tmux's `kill-server` stops the
+  server but keeps the socket, so `doctor`'s probes and every torn-down nested layer left a stale
+  socket in the tmux socket directory. pairmux now removes it once the server process has exited,
+  holding tmux's own server-start lock and only if nothing answers on it, so a server another
+  client started on the same socket in the meantime keeps its socket.
+
 ## [1.7.0] - 2026-11-27
 
 ### Added

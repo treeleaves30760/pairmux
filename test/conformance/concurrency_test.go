@@ -81,6 +81,61 @@ func TestConcurrentOnePane(t *testing.T) {
 	})
 }
 
+// TestConcurrentLargeLiterals — concurrent SendLiteral calls on one pane,
+// each larger than one tmux command can carry.
+//
+// Contract (the Mux layer's, whatever the size): each SendLiteral call is
+// atomic with respect to every other SendLiteral on the pane — its bytes
+// arrive contiguous, exactly once, never interleaved with another call's —
+// with no lock held by the caller. The CLI's per-terminal send lock
+// (journal.AcquireSendLock) is a separate, wider guarantee: it keeps a whole
+// `pairmux send` (text, keys, Enter) together across processes, which no
+// single Mux call can.
+func TestConcurrentLargeLiterals(t *testing.T) {
+	unixOnly(t, inputOnWindows)
+	eachBackend(t, func(t *testing.T, e *endpoint) {
+		k := newKeylog(t, e, false)
+		const senders, per, size = 4, 3, 40 << 10
+		var tokens []string
+		total := 0
+		for g := 0; g < senders; g++ {
+			for i := 0; i < per; i++ {
+				var b strings.Builder
+				for n := 0; b.Len() < size; n++ {
+					fmt.Fprintf(&b, "<%d.%d:%06d>", g, i, n)
+				}
+				tokens = append(tokens, b.String())
+				total += b.Len()
+			}
+		}
+		var wg sync.WaitGroup
+		errs := make(chan error, senders*per)
+		for g := 0; g < senders; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < per; i++ {
+					if err := e.m.SendLiteral(k.p.id, tokens[g*per+i]); err != nil {
+						errs <- fmt.Errorf("SendLiteral: %w", err)
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Errorf("concurrent call: %v", err)
+		}
+		data := string(waitFile(t, k.file, total))
+		same(t, e, "bytes received", len(data), total)
+		for i, tok := range tokens {
+			if n := strings.Count(data, tok); n != 1 {
+				t.Errorf("%s: send %d (%d bytes) arrived whole %d times (want exactly once, contiguous)", e.kind, i, len(tok), n)
+			}
+		}
+	})
+}
+
 // TestConcurrentPanes — creating and killing different panes concurrently.
 //
 // Contract: concurrent NewWindow/SetPaneOption/KillWindowOf on different
