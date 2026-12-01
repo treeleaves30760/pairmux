@@ -57,8 +57,10 @@ pairmux --json wait lead/checks --done --timeout 5s
   returned `done` but the reply never reached you), and the wait was holding out for the *next*
   command. Read the output with `log`; the activity view shows the recorded exit code. On v1.7.0 and
   older, `--done` on an idle shell always waits for the next command.
-- Don't add `--idle` here: on a shell that is already idle, `idle` wins and the missed result is
-  not returned.
+- Plain `--done` is enough here. Adding `--idle` can hide the result on bash 3.2 (macOS's
+  `/bin/bash`): that shell writes no command-start mark, so `wait` holds the finish mark for
+  250 ms before accepting it, and a shell that has already been quiet for the `--idle` interval
+  returns `idle` first.
 
 **To read the output**, use `log PATH --cmd N`. It works on a dead terminal too. `ok` means the read
 succeeded, not that the command did, and the reply has no exit code. The selector is uncapped: it
