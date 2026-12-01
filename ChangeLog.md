@@ -173,6 +173,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The embedded skill covers the 1.8 commands.** `skills/pairmux/` is synced from pairmux-skills.
+  Its most important addition is a rule for `pending-approval`: nothing ran, so the agent must not
+  retry, rephrase or reroute the command (its own shell, a script, `send`), and blocks with the
+  `wait <name> --human --notify` in `next` until `done`, `denied` or `withdrawn`. It also teaches the
+  `send` → `wait --stable` → `peek --diff` loop for another agent's terminal UI, what `notified` means
+  for telling the human they may not have been reached, which commands are the human's (`setup`,
+  `export`, `notify add`, `approve`/`deny`/`policy`), and the new `wait --done` behaviour; every
+  statement that pure `--done` at idle always waits for a future command is corrected. On an older
+  CLI it falls back from `--stable` to `--idle`/`--pattern` and from `peek --diff` to `peek --screen`.
+  SKILL.md stays within its 220-line limit (219).
 - **The README is a short front page, with a Traditional Chinese twin.** `README.md` drops from
   779 to about 130 lines: what pairmux is for, install one-liners (`uv tool install pairmux` first),
   a quickstart, the human-handoff example, when to use it, and links. `README.zh-TW.md` has the same
