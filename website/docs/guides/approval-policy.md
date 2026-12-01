@@ -183,7 +183,10 @@ decision is in `notes`:
 {"schema":"pairmux.v1","ok":true,"status":"done","terminal":"deploy","mode":"hooks","exit_code":0,"duration_ms":1840,"output":"...","notes":["approved by a human: git push --force origin main — running as command 7"],"next":["pairmux peek deploy"]}
 ```
 
-`log deploy --cmd 7` works as for any command. If a command is still running in the terminal,
+`log deploy --cmd 7` works as for any command. An approved `send --text` has no command to follow:
+the wait returns `status: approved` with the decision in `output`. (`approved` also comes back for a
+`run` in the rare case the wait cannot find the command's start in the journal; `log --cmd` then
+shows it.) If a command is still running in the terminal,
 `approve` fails with `E_BUSY` and the request stays pending.
 
 **4b. Deny.**

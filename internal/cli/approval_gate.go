@@ -80,7 +80,7 @@ func (c *Ctx) gate(name string, term *state.Terminal, in heldInput) (rc int, sto
 			msg += " (its record is unreadable: " + err.Error() + ")"
 		}
 		return c.fail(output.CodeBusy, msg,
-			fmt.Sprintf("pairmux wait %s --human --notify --timeout 600s   # wait for the human's decision; do not retry", name)), true
+			decisionWait(name)+"   # wait for the human's decision; do not retry"), true
 	}
 
 	rule, matched := pol.Match(in.text)
@@ -120,7 +120,7 @@ func (c *Ctx) gate(name string, term *state.Terminal, in heldInput) (rc int, sto
 		Approval: requestInfo(req), Notes: notes,
 		Next: []string{
 			"a human must approve this first — do NOT retry it, and do NOT run it another way (your own shell, a script, send)",
-			fmt.Sprintf("pairmux wait %s --human --notify --timeout 600s   # wakes when a human decides", name),
+			decisionWait(name) + "   # wakes when a human decides",
 		},
 	}), true
 }
@@ -283,10 +283,17 @@ func (c *Ctx) lockedRequest(name, id string) (term *state.Terminal, req *approva
 	return term, req, release, loadErr, 0, false
 }
 
+// decisionWait is the wait an agent runs for a human's decision on a held
+// command. Every reply that tells an agent to wait for one gives this same
+// command: it summons the human (--notify) and allows a person's pace.
+func decisionWait(name string) string {
+	return fmt.Sprintf("pairmux wait %s --human --notify --timeout 600s", name)
+}
+
 // cmdApprove sends a held-back command to its terminal, exactly as run (or
 // send) would have, and wakes the agent waiting on the decision.
 func (c *Ctx) cmdApprove(args []string) int {
-	const usageLine = `pairmux approve <name> [--id ID]`
+	const usageLine = approveUsage
 	var id string
 	pos, err := parseFlags(args, flagSpec{vals: map[string]*string{"id": &id}})
 	if err != nil {
@@ -304,7 +311,7 @@ func (c *Ctx) cmdApprove(args []string) int {
 	}
 	if why := approverRefusal(); why != "" {
 		return c.fail(output.CodeHumanOnly, why,
-			"a person approves from their own shell or the tui; an agent waits with pairmux wait "+name+" --human")
+			decisionWait(name)+"   # a person approves from their own shell or the tui; an agent waits for the decision")
 	}
 	term, req, release, loadErr, rc, failed := c.lockedRequest(name, id)
 	if failed {
@@ -425,7 +432,7 @@ func (c *Ctx) replaySend(term *state.Terminal, req *approval.Request) error {
 // request it no longer wants. An agent's deny is never reported as a human's
 // decision: it is recorded, and reported to the waiting agent, as "withdrawn".
 func (c *Ctx) cmdDeny(args []string) int {
-	const usageLine = `pairmux deny <name> [reason...] [--id ID]`
+	const usageLine = denyUsage
 	var id string
 	pos, err := parseFlags(args, flagSpec{vals: map[string]*string{"id": &id}})
 	if err != nil {
@@ -480,7 +487,7 @@ func (c *Ctx) cmdDeny(args []string) int {
 
 // cmdPolicy shows, tests and creates the approval policy file.
 func (c *Ctx) cmdPolicy(args []string) int {
-	const usageLine = `pairmux policy [show | check "<cmd>" | init]`
+	const usageLine = policyUsage
 	pos, err := parseFlags(args, flagSpec{})
 	if err != nil {
 		return c.usage(usageLine, err.Error())

@@ -29,7 +29,7 @@ import (
 func (c *Ctx) cmdTUI(args []string) int {
 	var intervalS string
 	if _, err := parseFlags(args, flagSpec{vals: map[string]*string{"interval": &intervalS}}); err != nil {
-		return c.usage("pairmux tui [--interval 1s]", err.Error())
+		return c.usage(tuiUsage, err.Error())
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
@@ -38,7 +38,7 @@ func (c *Ctx) cmdTUI(args []string) int {
 	if intervalS != "" {
 		d, err := parseInterval(intervalS)
 		if err != nil {
-			return c.usage("pairmux tui [--interval 1s]", "bad --interval: "+err.Error())
+			return c.usage(tuiUsage, "bad --interval: "+err.Error())
 		}
 		interval = d
 	}

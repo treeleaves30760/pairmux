@@ -203,7 +203,7 @@ func (c *Ctx) rewriteCommand(line string) string {
 // only way a scoped agent addresses anything above its own layer, and all it
 // can do there is talk about itself.
 func (c *Ctx) cmdReport(args []string) int {
-	const usageLine = `pairmux report <text...>`
+	const usageLine = reportUsage
 	pos, err := parseFlags(args, flagSpec{})
 	if err != nil {
 		return c.usage(usageLine, err.Error())

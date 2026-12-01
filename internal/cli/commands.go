@@ -35,10 +35,10 @@ func (c *Ctx) cmdNew(args []string) int {
 	var name, cwd, cmdOverride string
 	pos, err := parseFlags(args, flagSpec{vals: map[string]*string{"name": &name, "cwd": &cwd, "cmd": &cmdOverride}})
 	if err != nil {
-		return c.usage(`pairmux new [--name N] [--cwd D] [--cmd "..."]`, err.Error())
+		return c.usage(newUsage, err.Error())
 	}
 	if len(pos) > 0 {
-		return c.usage(`pairmux new [--name N] [--cwd D] [--cmd "..."]`, "unexpected argument "+pos[0])
+		return c.usage(newUsage, "unexpected argument "+pos[0])
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
@@ -343,7 +343,7 @@ func prepareTerminalJournalWith(dir string, ops terminalJournalOps) (*journal.Jo
 // prompt, and returns the shaped output. On timeout it returns status "running"
 // and leaves the command for lazy settlement by a later run.
 func (c *Ctx) cmdRun(args []string) int {
-	const usageLine = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
+	const usageLine = runUsage
 	timeoutS, headS, tailS, pos, err := parseRun(args)
 	if err != nil {
 		return c.usage(usageLine, err.Error())
@@ -697,7 +697,7 @@ func (c *Ctx) cmdPeek(args []string) int {
 	}
 	screenFlag = screenFlag || diff
 	if len(pos) == 0 {
-		return c.usage("pairmux peek <name>", "pairmux ls")
+		return c.usage(peekUsage, "pairmux ls")
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
@@ -711,7 +711,7 @@ func (c *Ctx) cmdPeek(args []string) int {
 		if v, err := strconv.Atoi(tailS); err == nil {
 			tailN = v
 		} else {
-			return c.usage("pairmux peek <name> --tail N", "bad --tail: "+tailS)
+			return c.usage(peekUsage, "bad --tail: "+tailS)
 		}
 	}
 
@@ -846,10 +846,10 @@ func (c *Ctx) cmdSend(args []string) int {
 		seen:  seen,
 	})
 	if err != nil {
-		return c.usage("pairmux send <name> [--text S] [--key K ...] [--enter]", err.Error())
+		return c.usage(sendUsage, err.Error())
 	}
 	if len(pos) == 0 {
-		return c.usage("pairmux send <name> [--text S] [--key K ...] [--enter]", "pairmux ls")
+		return c.usage(sendUsage, "pairmux ls")
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
@@ -952,7 +952,7 @@ const shapedViewCap = 4 << 20
 func (c *Ctx) cmdLs(args []string) int {
 	var tree, plain bool
 	if _, err := parseFlags(args, flagSpec{bools: map[string]*bool{"tree": &tree, "r": &tree, "plain": &plain}}); err != nil {
-		return c.usage("pairmux ls [--tree] [--plain]", err.Error())
+		return c.usage(lsUsage, err.Error())
 	}
 	// A person typing a bare ls at their own terminal wants to manage the
 	// sessions, not read a table: hand them the session manager. Any flag,
@@ -1020,7 +1020,7 @@ func (c *Ctx) cmdKill(args []string) int {
 	var all bool
 	pos, err := parseFlags(args, flagSpec{bools: map[string]*bool{"all": &all}})
 	if err != nil {
-		return c.usage("pairmux kill <name> | --all", err.Error())
+		return c.usage(killUsage, err.Error())
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
@@ -1032,7 +1032,7 @@ func (c *Ctx) cmdKill(args []string) int {
 		return c.killAll()
 	}
 	if len(pos) == 0 {
-		return c.usage("pairmux kill <name> | --all", "pairmux ls")
+		return c.usage(killUsage, "pairmux ls")
 	}
 	name := pos[0]
 	if rc, rejected := c.resolveTarget(&name); rejected {

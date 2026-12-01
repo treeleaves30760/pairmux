@@ -125,7 +125,8 @@ pane death, or timeout. Add `--idle MS` when either condition should race idle/p
 *because* of a prompt and then being handed that prompt straight back is a spin, so `--human` waits
 for the prompt to be **answered** — a human `note`, the terminal visibly moving again (`running`),
 or the command completing (`done`). If it times out, the human has not come yet: the `next` repeats
-the same wait with a longer deadline, and following it is the correct move. If the tool client
+the same wait with a longer deadline (adding `--notify` if you left it out), and following it is the
+correct move. If the tool client
 interrupts, reissue that handoff immediately; keep the 300s default or an explicit duration ≥300s.
 A resumed program uses `--idle 800`, never `--done`. A `human-done` note alone is not completion;
 check state with `ls` before another wait: on v1.8.0+ pure `--done` at idle returns a finished,

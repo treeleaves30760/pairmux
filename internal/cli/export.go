@@ -24,9 +24,8 @@ import (
 
 const exportUsage = "pairmux export <name> (--cast | --html) [-o FILE|-] [--cmd N | --range A:B|A:end] [--force]"
 
-const exportHelp = `usage: pairmux export <name> (--cast | --html) [options]
-
-Write a terminal's journal (live, dead or killed) as a replay:
+// exportHelp is the body of export --help (see help.go).
+const exportHelp = `Write a terminal's journal (live, dead or killed) as a replay:
   --cast              asciicast v2 (.cast), for asciinema play / asciinema-player
   --html              one self-contained HTML page with a player (no network,
                       works from file://); the screen is rendered by pairmux
@@ -67,15 +66,15 @@ share it.
 
 func (c *Ctx) cmdExport(args []string) int {
 	var (
-		cast, html, force, noRedact, keepIdentity, prev, help, h bool
-		outPath, cmdS, rangeS, idleS, sizeS, maxS, outLong       string
-		redacts                                                  []string
+		cast, html, force, noRedact, keepIdentity, prev    bool
+		outPath, cmdS, rangeS, idleS, sizeS, maxS, outLong string
+		redacts                                            []string
 	)
 	seen := map[string]bool{}
 	pos, err := parseFlags(args, flagSpec{
 		bools: map[string]*bool{
 			"cast": &cast, "html": &html, "force": &force, "no-redact": &noRedact,
-			"keep-identity": &keepIdentity, "prev": &prev, "help": &help, "h": &h,
+			"keep-identity": &keepIdentity, "prev": &prev,
 		},
 		vals: map[string]*string{
 			"o": &outPath, "output": &outLong, "cmd": &cmdS, "range": &rangeS,
@@ -86,10 +85,6 @@ func (c *Ctx) cmdExport(args []string) int {
 	})
 	if err != nil {
 		return c.usage(exportUsage, err.Error())
-	}
-	if help || h {
-		io.WriteString(c.Stdout, exportHelp)
-		return 0
 	}
 	if seen["output"] {
 		outPath = outLong

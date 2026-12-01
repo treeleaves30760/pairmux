@@ -157,9 +157,32 @@ func skillTargetPresent(target, dir string) (bool, string) {
 	return false, filepath.Join(home, filepath.FromSlash(t.detect[0]))
 }
 
+// skillSkipLine explains why -t all skipped target. A project-relative target
+// (Cursor) is looked for in the current directory only, so a user-level
+// install of that agent does not count; when one exists, say so and name the
+// command that does install there, or the skip reads as "not installed".
+func skillSkipLine(target, checked string, projectRelative bool) string {
+	line := fmt.Sprintf("skipped %s: %s not found (agent not installed?)", target, checked)
+	t, _ := lookupSkillTarget(target)
+	if !projectRelative || t.userSkillsDir == "" {
+		return line
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return line
+	}
+	userBase := filepath.Join(home, filepath.Dir(filepath.FromSlash(t.userSkillsDir)))
+	if !isDir(userBase) {
+		return line
+	}
+	return fmt.Sprintf("skipped %s: -t %s is project-relative and this directory has no %s; "+
+		"%s exists: for its user-level skill run pairmux setup (v1.8.0+), or run this inside a project that has %s",
+		target, target, checked, userBase, checked)
+}
+
 // cmdSkill routes the skill subcommand family (currently only install).
 func (c *Ctx) cmdSkill(args []string) int {
-	const usageLine = "pairmux skill install [--target T|all] [--dry-run] (-t is an alias for --target)"
+	const usageLine = skillUsage
 	if len(args) == 0 {
 		return c.usage(usageLine, "pairmux skill install")
 	}
@@ -173,7 +196,7 @@ func (c *Ctx) cmdSkill(args []string) int {
 // skills directory. It only ever writes our own files — a user's unrelated
 // files in the same directory are never touched or deleted.
 func (c *Ctx) cmdSkillInstall(args []string) int {
-	const usageLine = "pairmux skill install [--target T|all] [--dry-run] (-t is an alias for --target)"
+	const usageLine = skillUsage
 	var target string
 	var dryRun bool
 	pos, err := parseFlags(args, flagSpec{
@@ -225,7 +248,7 @@ func (c *Ctx) cmdSkillInstall(args []string) int {
 		}
 		if skipMissing {
 			if present, checked := skillTargetPresent(tgt, dir); !present {
-				lines = append(lines, fmt.Sprintf("skipped %s: %s not found (agent not installed?)", tgt, checked))
+				lines = append(lines, skillSkipLine(tgt, checked, projRel))
 				continue
 			}
 		}

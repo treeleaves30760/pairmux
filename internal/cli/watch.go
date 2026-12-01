@@ -25,14 +25,14 @@ import (
 func (c *Ctx) cmdWatch(args []string) int {
 	var intervalS string
 	if _, err := parseFlags(args, flagSpec{vals: map[string]*string{"interval": &intervalS}}); err != nil {
-		return c.usage("pairmux watch [--interval 2s]", err.Error())
+		return c.usage(watchUsage, err.Error())
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
 	}
 	interval, err := parseInterval(intervalS)
 	if err != nil {
-		return c.usage("pairmux watch [--interval 2s]", "bad --interval: "+err.Error())
+		return c.usage(watchUsage, "bad --interval: "+err.Error())
 	}
 	if !isTTY() {
 		return c.fail(output.CodeBadArgs,

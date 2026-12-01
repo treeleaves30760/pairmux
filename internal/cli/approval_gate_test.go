@@ -102,7 +102,7 @@ func TestGateParksAskAndReportsIt(t *testing.T) {
 		t.Errorf("notes = %v: unseen notes must go out with the reply", e.Notes)
 	}
 	if len(e.Next) < 2 || !strings.Contains(e.Next[0], "do NOT retry") ||
-		!strings.HasPrefix(e.Next[1], "pairmux wait t --human --notify") {
+		!strings.HasPrefix(e.Next[1], "pairmux wait t --human --notify --timeout 600s ") {
 		t.Errorf("next = %q", e.Next)
 	}
 	req, err := approval.Load(term.Dir)
@@ -254,7 +254,9 @@ func TestApproveRefusesAgents(t *testing.T) {
 		t.Fatalf("rc = %d", rc)
 	}
 	e := decode(t, &buf)
-	if e.Error == nil || e.Error.Code != output.CodeHumanOnly || !strings.Contains(e.Error.Hint, "wait t --human") {
+	// The same wait the pending-approval reply teaches: it summons the human.
+	if e.Error == nil || e.Error.Code != output.CodeHumanOnly ||
+		!strings.HasPrefix(e.Error.Hint, "pairmux wait t --human --notify --timeout 600s ") {
 		t.Fatalf("envelope = %+v", e)
 	}
 }

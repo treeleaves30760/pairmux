@@ -18,7 +18,7 @@ description: >-
 
 `pairmux` gives agents real, persistent terminals and blocking operations instead of timing guesses;
 a human can watch or take over the same terminal (`tui` is the human's manager for the whole tree).
-CLI replies support `--json` (`pairmux.v1`); `help` is text, `attach`/`watch` interactive, `mcp serve` JSON-RPC.
+CLI replies support `--json` (`pairmux.v1`); `help`/`<cmd> --help` are text, `attach`/`watch` interactive, `mcp serve` JSON-RPC.
 
 ## When to use pairmux (and when not to)
 

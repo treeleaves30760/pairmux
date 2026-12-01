@@ -182,6 +182,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The embedded skill matches the new retry hint.** Its references now say that a timed-out
+  `wait --human` retries with `--notify` added when it was missing, and that `<command> --help` is
+  plain text. The top-level help lists `wait --note` and several terminal names, and mentions
+  `<command> --help`.
+
 - **The embedded skill covers the 1.8 commands.** `skills/pairmux/` is synced from pairmux-skills.
   Its most important addition is a rule for `pending-approval`: nothing ran, so the agent must not
   retry, rephrase or reroute the command (its own shell, a script, `send`), and blocks with the
@@ -201,6 +206,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the few parts it lacked: "Why pairmux" and "When to use it" in Getting Started, a safe
   secret-handoff rehearsal in the human collaboration guide, the sudo locales pairmux recognizes,
   and an `events` one-liner in Integrations.
+- **`skill install -t all` says why it skipped Cursor when `~/.cursor` exists.** `-t cursor` is
+  project-relative by design, so outside a project `-t all` skips Cursor while `setup` installs
+  its user-level skill in `~/.cursor/skills`. The skip line now says that the target is
+  project-relative and points at `pairmux setup` (v1.8.0+) or at running it inside a project. What
+  is installed is unchanged.
 
 ### Fixed
 
@@ -305,6 +315,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what an inferred raw-mode prompt looks like. `run` then answered `awaiting-input` with no output
   while the command went on to run unobserved. A prompt is now only reported once the terminal
   has shown something after the command was typed.
+- **Every command answers `--help`.** `pairmux wait --help`, `peek --help`, `approve --help`,
+  `deny --help`, `policy --help` and the others failed with `E_BAD_ARGS: unknown flag --help`, while
+  `setup`, `export` and `notify` printed help. Every command now accepts `--help` and `-h` (and a
+  bare `help` where the word cannot be a terminal name or note text: `pairmux note help "..."` is
+  still a note for terminal `help`) and prints its usage line, a short description and its flags,
+  in plain text whatever `--json` says, exit 0, as the top-level help does. `pairmux help <command>`
+  prints the same. The help comes from one table whose usage lines are the ones each command
+  reports on a usage error, and a test checks that it documents exactly the flags each command's
+  parser accepts. A help request needs no terminal backend and is never refused by scope. For
+  `run`, only `run --help` and `run <name> --help` ask for help; in `run t make --help` the flag is
+  part of the command, as before.
+- **A timed-out hand-off's retry summons the human.** The retry hint of a `wait --human` that
+  timed out repeated its flags, so a hand-off started without `--notify` was retried without it
+  and the human, who had not come, was never told. The retry now adds `--notify` when the first
+  wait lacked it, with a `# --notify added: ...` comment saying why. Other waits' retries are
+  unchanged.
+- **`approve`'s `E_HUMAN_ONLY` hint gives the agent the same wait as `pending-approval`.** It said
+  `pairmux wait <name> --human`, while the reply that held the command said
+  `pairmux wait <name> --human --notify --timeout 600s`; both now give the latter.
+- **The reference, the man page and the MCP tool descriptions say what `wait` returns after an
+  approval.** None of them said that `approved` comes back only for an approved `send` (or a `run`
+  whose start the wait cannot find), while an approved `run` is followed to completion and returns
+  `done` with its exit code; the man page did not mention either. The `pairmux_run` and
+  `pairmux_send` descriptions now give the same wait as the CLI (`notify`, a 600-second timeout).
+  A check of every command and flag against the CLI also fixed: `wait --note`, `wait` on several
+  terminals and the `note`, `running` and `done` outcomes were missing from the reference and the
+  man page; the man page had no `prune` or `events` entry, showed `run` taking several command
+  words, and lacked `export --output`; the reference listed 10 of the 12 MCP tools and omitted
+  `setup`, `notify` and `policy` from the commands that work with an invalid `PAIRMUX_BACKEND`;
+  and the interactive-programs guide's advice for v1.7.0 and older now matches the skill's
+  (`--stable` → `--idle` or a later `--pattern`, `peek --diff` → `peek --screen`). A unit test
+  checks that every `pairmux ...` hint the CLI can print names only flags its command accepts.
 
 ## [1.7.0] - 2026-11-27
 

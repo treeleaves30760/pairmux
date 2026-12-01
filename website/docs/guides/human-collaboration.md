@@ -84,8 +84,9 @@ see [Reach me when I'm away](#reach-me-when-im-away); on v1.7.0 and older `--not
 notification only. `wait --human`
 returns on a note, on the handoff resolving without one (below), on pane death, or on the deadline;
 its default timeout is 300 seconds. A `status: timeout` means the human has not come yet: the `next`
-repeats that exact wait — conditions preserved, deadline doubled, never under 300 seconds — so
-follow it and keep waiting instead of sleeping or acting alone.
+repeats that exact wait — conditions preserved, deadline doubled, never under 300 seconds, and with
+`--notify` added if you left it out, since the human has not come — so follow it and keep waiting
+instead of sleeping or acting alone.
 
 **3. The human takes over, answers, detaches, and leaves a non-secret note:**
 
@@ -162,7 +163,8 @@ delivery with the target redacted to its kind and host:
 
 A push that fails is reported as `failed` and never fails or delays the wait; pushes are sent in the
 background while the wait blocks, at most 5 seconds each, and not retried. The timed-out wait's
-`next` already repeats `--notify`, so the summons is re-sent on each retry; a push for the same
+`next` always includes `--notify` (it adds it when the first wait lacked it), so the summons is
+sent on each retry; a push for the same
 terminal within 60 seconds of the last one is `skipped`, which stops an agent looping on short waits
 from flooding your phone.
 

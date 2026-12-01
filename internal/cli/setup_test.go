@@ -665,7 +665,7 @@ func TestSetupFlags(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	c := newTestCtx(&buf, false)
-	if rc := c.cmdSetup([]string{"--help"}); rc != 0 || !strings.Contains(buf.String(), "usage: pairmux setup") {
+	if rc := c.dispatch([]string{"setup", "--help"}); rc != 0 || !strings.Contains(buf.String(), "usage: pairmux setup") {
 		t.Errorf("--help: rc=%d %s", rc, buf.String())
 	}
 }

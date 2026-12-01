@@ -159,7 +159,7 @@ func TestExportUsageErrors(t *testing.T) {
 	}
 	buf.Reset()
 	c = newTestCtx(&buf, false)
-	if rc := c.cmdExport([]string{"--help"}); rc != 0 || !strings.Contains(buf.String(), "best effort") {
+	if rc := c.dispatch([]string{"export", "--help"}); rc != 0 || !strings.Contains(buf.String(), "best effort") {
 		t.Errorf("--help: rc %d %q", rc, buf.String())
 	}
 }
