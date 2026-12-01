@@ -15,6 +15,11 @@ only with explicit user authorization; agents must not install or self-update du
 workflows on their own. See [Getting Started](./getting-started.mdx#install) for CLI installation.
 Agents keep their host's native sub-agents unless you explicitly ask for a pairmux sub-agent tree;
 see [Sub-agent trees (opt-in)](./guides/subagent-tree.md).
+From v1.8.0 it also teaches agents to treat a command your [approval policy](./guides/approval-policy.md)
+holds (`pending-approval`) as yours to decide: they block on `wait --human --notify` instead of
+retrying or running it another way. It covers the `send` → `wait --stable` → `peek --diff` loop for
+another agent's terminal UI, tells the agent to say so when `notified` shows you may not have been
+reached, and leaves `setup`, `export`, `notify add`, `approve`, `deny` and `policy` to you.
 
 ## Install
 

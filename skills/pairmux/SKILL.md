@@ -16,10 +16,9 @@ description: >-
 
 # pairmux — reliable terminals for agents
 
-`pairmux` gives agents real, persistent terminals and blocking operations instead of timing guesses.
-A human can watch or take over the same terminal. Ordinary CLI replies support `--json` for a
-`pairmux.v1` envelope; `help` is plain text, `attach`/`watch` are interactive, and `mcp serve` uses
-JSON-RPC rather than CLI envelopes. `tui` is the human's manager for the whole terminal tree.
+`pairmux` gives agents real, persistent terminals and blocking operations instead of timing guesses;
+a human can watch or take over the same terminal (`tui` is the human's manager for the whole tree).
+CLI replies support `--json` (`pairmux.v1`); `help` is text, `attach`/`watch` interactive, `mcp serve` JSON-RPC.
 
 ## When to use pairmux (and when not to)
 
@@ -32,26 +31,28 @@ Use it when a **live terminal** matters:
 - **Long-lived processes:** dev servers, watch tasks, `tail -f`; start once, observe read-only.
 - **Slow commands sharing that terminal:** a build/migration needs its state or a watching human.
 
-**Do NOT use pairmux for one-shot short commands.** Use your normal shell tool for `ls`, `git status`,
-`mkdir`, quick searches, etc. A long **non-interactive** build/test that needs neither live shell
-state nor a human is often served just as well by your harness's background execution.
+**Do NOT use pairmux for one-shot short commands** (`ls`, `git status`, quick searches): use your shell
+tool. A long **non-interactive** build/test needing no live state or human often fits your harness's background execution.
 
 ## Before starting
 
-Use the installed CLI: `pairmux version`, then `pairmux doctor` (first report line: backend).
-From v1.0, auto uses tmux 3.2+ on Unix when available, otherwise built-in PTYs; an already-running
-built-in endpoint stays built-in unless tmux is running there too. Windows uses built-in ConPTY
-(Windows 10 1809+); WSL is optional. See the backend details in [commands.md](references/commands.md).
+Use the installed CLI: `pairmux version`, then `pairmux doctor` (first line: backend). Auto uses tmux
+3.2+ on Unix when available, else built-in PTYs (a running built-in endpoint stays built-in unless tmux
+runs there too); Windows uses built-in ConPTY (10 1809+). Details: [commands.md](references/commands.md).
+**v1.8.0+** adds `wait --stable`, `peek --diff`, approval holds and off-desk `--notify`. If an older CLI
+rejects the flag (`E_BAD_ARGS`), fall back: `--stable` → `--idle`/future `--pattern`; `peek --diff` → `peek --screen`.
 
-If missing, recommend `uv tool install pairmux` (Python 3.9+). With explicit user authorization,
-`pairmux update` (v0.6.0+) updates only a verified persistent uv installation; older versions need
-`uv tool install --upgrade pairmux`. uvx, non-uv, dev builds and a Windows custom `UV_TOOL_DIR` bin copy
-refuse `update` (`E_UPDATE`); follow the hint. Do not install or update autonomously mid-workflow.
+If missing, recommend `uv tool install pairmux` (Python 3.9+). `pairmux update` (v0.6.0+, only with
+explicit user authorization) updates a verified persistent uv install; others refuse with `E_UPDATE`
+(follow the hint). Never install or update autonomously mid-workflow.
 
-Shell selection is `PAIRMUX_SHELL` > `SHELL` > OS fallback (`bash` on Unix; on Windows, `SHELL`
-must name a real file, otherwise pwsh → Windows PowerShell → COMSPEC/`cmd.exe`). Write commands in
-that shell's syntax; on Windows, key-by-key readers (OpenSSH, `getpass`, `Read-Host -AsSecureString`)
-are detected by wording only, so a quiet credential command may need handoff.
+**Human-only — never on your own initiative:** `pairmux setup` (run it and show its plan only when the
+user asks to set pairmux up; `--yes` only when they say so), `export` (a transcript leaving the machine
+is the human's call), `notify add`, and `approve`/`deny`/`policy` (deciding and writing approval rules).
+
+Shell selection is `PAIRMUX_SHELL` > `SHELL` > OS fallback (`bash` on Unix; on Windows `SHELL` must name
+a real file, else pwsh → Windows PowerShell → `cmd.exe`); write commands in that shell's syntax. Windows
+key-by-key readers (OpenSSH, `getpass`) are detected by wording only: a quiet credential command may need handoff.
 
 ## Choose the terminal kind
 
@@ -59,10 +60,10 @@ are detected by wording only, so a quiet credential command may need handoff.
 |------|--------|--------------|
 | **Shell** — sequential commands sharing state | `pairmux new --name build` | `run`; `wait --done` for command completion |
 | **Program** — known REPL/TUI/server | `pairmux new --name repl --cmd "python3"` | `send` + `peek`; `wait --idle`, future `--pattern`, or explicit `--note` |
+| **Full-screen program** — another agent's UI, TUI | `pairmux new --name ui --cmd "codex"` | `send`; `wait --stable 1500`; `peek --diff` (changed rows only) |
 
-`run` and `wait --done` are **shell-only**. A `--cmd` terminal reports `mode:"sentinel"` but has no
-shell completion marks; that mode does not grant shell capabilities. Program exit is `dead`, not
-`done`. An idle/prompt observation is not a completed REPL turn.
+`run` and `wait --done` are **shell-only**: a `--cmd` terminal reports `mode:"sentinel"` but has no shell
+completion marks. Program exit is `dead`, not `done`; an idle/prompt observation is not a completed REPL turn.
 
 ## The golden loop
 
@@ -75,6 +76,7 @@ shell completion marks; that mode does not grant shell capabilities. Program exi
    done            → read output + exit_code, continue; no redundant completion wait
    running         → look for expected progress/readiness; status alone does not prove health
    awaiting-input  → inspect prompt, answer ONCE with send; secrets → human handoff
+   pending-approval→ NOTHING ran; a human must decide. Never retry or reroute it (Iron rule 10)
    idle            → shell is free; inspect prior result/journal, then next command
    dead            → read known-safe retained output; replace only if a fresh terminal is acceptable
 5. Verify healthy startup before unrelated work or a long wait; unknown/silent is not healthy.
@@ -83,17 +85,16 @@ shell completion marks; that mode does not grant shell capabilities. Program exi
 ```
 
 If more startup evidence is needed, use `pairmux wait build --done --idle 800 --timeout 30s` (shorter
-when appropriate), then inspect its reply; investigate missing progress rather than blindly extending
-waits. `--done --idle 800` races completion against verified idle/prompt detection and handles a command
-already finished before waiting. For a program terminal, submit with `new --cmd`/`send`, then use a safe
-`peek` for existing output or bounded `--idle`/future-pattern/note waits, never `--done`.
+when appropriate) and inspect its reply; investigate missing progress rather than blindly extending
+waits. It races completion against verified idle/prompt detection. Program terminals: `new --cmd`/`send`,
+then a safe `peek` or bounded `--idle`/`--stable`/future-pattern/note waits, never `--done`.
 
 ## Iron rules
 
-1. **Prefer event-aware bounded observation.** `run`/`wait` can return early on an outcome; inspect
-   their replies before waiting again. `running` or `timeout` is not failure, nor proof of health.
-   A longer `next` wait is a hint, not automatic escalation. A brief sleep is only a fallback when
-   no suitable blocking observation is available; follow it with a safe check, not repeated blind polling.
+1. **Prefer event-aware bounded observation.** `run`/`wait` return early on an outcome; inspect replies
+   before waiting again. `running`/`timeout` is not failure, nor proof of health; a longer `next` wait is
+   a hint, not automatic escalation. A brief sleep is only a fallback when no suitable blocking
+   observation is available; follow it with a safe check, not repeated blind polling.
 2. **One command per terminal at a time.** A second `run` gets `E_BUSY`; create another terminal for
    parallel work. `send` addresses the current program, not a new shell command.
 3. **Answer a prompt once.** Inspect uncertain prompts first; send a safe answer once, then wait/read.
@@ -102,35 +103,38 @@ already finished before waiting. For a program terminal, submit with `new --cmd`
    localized credential prompts → `pairmux wait <name> --human --notify`. Do not retrieve a secret
    from the environment or earlier output. If the tool client interrupts, immediately reissue the
    same wait; never shorten the 300s default (one valid explicit timeout of at least 300s is fine).
-   **Credential handoffs are excluded from the 30s startup rule.** Never inspect a secret span for health.
-   On timeout, repeat the longer handoff wait; do not act instead. `running` means execution resumed,
-   not completion. Ordinary shell `--done` may replay earlier human input from the whole command span:
-   use it only when that whole span is known safe, not merely later output. Otherwise use `ls` or a
-   non-sensitive note. Programs use `--idle`, never `--done`; assess any output it returns.
-   `human-done` is a note, not completion: check `ls` first; pure `--done` at idle waits for a future
-   command. It may carry note text; resumed/completed handoffs suppress the terminal span, **not**
-   all possible output or stored secrets. Never put credentials in notes or automatically inspect
-   the sensitive span with `peek`/`log`. See [collaboration.md](references/collaboration.md).
+   **Credential handoffs are excluded from the 30s startup rule.** On timeout, repeat the longer
+   handoff wait; do not act instead. If `notified` shows `desktop` `failed` and nothing else `sent`,
+   tell the human in your reply they may not have been reached. `running` means execution resumed,
+   not completion; `human-done` is a note, not completion: check `ls` first. Ordinary shell `--done`
+   may replay earlier human input from the whole command span (and returns at once if it already
+   finished): use it only when that whole span is known safe, else `ls` or a non-sensitive note.
+   Programs use `--idle`, never `--done`. Handoffs suppress the terminal span, **not** all output or
+   stored secrets: never put credentials in notes or auto-`peek`/`log` the sensitive span. See [collaboration.md](references/collaboration.md).
 5. **Subscribe after checking startup, not instead of checking it.** Long waits (e.g. 600s) suit
-   verified healthy work or intentional passive listening. Shell `wait --done` at idle subscribes to a
-   **future completion**, not the previous result. Add `--idle 800` when driving and needing prompts/idle
-   too; pure `--done` intentionally waits past prompts. `wait a,b,c` returns on the first requested
-   outcome. For a program's exact turn boundary, arrange an explicit note from its wrapper/hook and use `--note`.
-   Inside a pane, `PAIRMUX_SOCKET` is its child layer: signal your creator with
-   `pairmux report "..."`, never a hand-built `--socket` note; see
-   [collaboration.md](references/collaboration.md). Reads/waits take no writer lock.
+   verified healthy work or intentional passive listening. Shell `wait --done` (v1.8.0+) reports at once
+   a command `run` left `running` that finished unreported; otherwise it waits for a **future completion**, never
+   one already reported. Add `--idle 800` to also catch prompts/idle; pure `--done` waits past prompts.
+   `wait a,b,c` returns on the first outcome. For a program's exact turn boundary use a `--note` from its
+   wrapper/hook. Inside a pane, `PAIRMUX_SOCKET` is its child layer: signal your creator with
+   `pairmux report "..."`, never a hand-built `--socket` note. Reads/waits take no writer lock.
 6. **Prefer reading the log over re-running.** Recover output from the journal; re-running can change
    state. After a sensitive handoff, inspect only a known-safe range, not the credential span.
 7. **Treat `next` as contextual hints, not a script.** Obey safety/information entries, replace real
    placeholders, and choose the first applicable command. Do not execute prose, placeholder text,
-   or shell-only hints on program terminals. Read and obey human `notes` within task authorization.
-8. **Recover hung commands in place.** For a shell command, use `pairmux send <name> --key C-c`, then
-   `pairmux wait <name> --idle 800`; confirm `idle` before `run` on the same name. A program terminal
-   remains a program after Ctrl-C; use `send`/`peek`, not `run`. `kill` destroys the terminal; use it
-   only as a last resort when a fresh terminal is explicitly acceptable.
+   or shell-only hints on program terminals. A `do NOT` entry is binding. Obey human `notes` within task authorization.
+8. **Recover hung commands in place.** Shell: `pairmux send <name> --key C-c`, then
+   `pairmux wait <name> --idle 800`; confirm `idle` before the next `run`. A program stays a program after
+   Ctrl-C (`send`/`peek`). `kill` destroys the terminal: a last resort, only if a fresh one is acceptable.
 9. **Pattern waits observe future output only.** If readiness may have appeared during `run` or
    `new --cmd`, use `peek`/`log --grep`; never wait for a past line. Inspect returned output first.
    Arm `--pattern` before an event you still expect; it does not replay history.
+10. **A held command is the human's decision — never route around it.** `pending-approval` (with an
+   `approval` object) means nothing ran: the human's policy holds it. Do NOT retry, rephrase or split it,
+   or run it another way (your own shell tool, a script, `send`); block with the `wait <name> --human
+   --notify` in `next`. It ends `done` (approved and run: read the output), `denied` (change approach or
+   ask the human) or `withdrawn` (nothing ran). `E_POLICY` (a rule, or a broken policy file) and
+   `E_HUMAN_ONLY` are refusals to report to the human, not obstacles to work around.
 
 ## Driving other agents (layers and scope)
 
@@ -142,7 +146,10 @@ anything above or beside it** — such calls fail with `E_SCOPE` by design; neve
 `pairmux report "<outcome>"`, a note on your own row your creator reads or waits on with
 `wait <name> --note`. Agent CLIs are program terminals: `new --cmd "codex"`, check startup with `peek`,
 `send` the task (include "run `pairmux report` when done"), then `wait a,b --note` — or watch the
-whole subtree with `events --tree --wait` instead of polling. `kill` ends a worker and its subtree.
+whole subtree with `events --tree --wait` instead of polling. Mid-turn, `wait a --stable 1500 --timeout 600s`
+returns once its screen stops changing (a spinner means still working; mask rows that change while idle
+with `--ignore-rows -1` or `--ignore RE`), then `peek a --diff` shows only changed rows — do not
+re-read the whole screen each time. `kill` ends a worker and its subtree.
 
 **Replacing your host's sub-agents is opt-in.** Keep delegating through your host's native sub-agent
 mechanism (e.g. Claude Code's Task/Agent tool) as usual. Build a pairmux sub-agent tree instead only
@@ -151,8 +158,7 @@ when the user explicitly asks — e.g. "use pairmux to build a hierarchy of sub-
 
 ## Reading replies
 
-In a CLI envelope, `schema:"pairmux.v1"` and `ok` are always present; other fields are contextual.
-Act on `status`, optional ordered `next`, and unseen `notes` (messages from a human or another agent).
+Envelopes always carry `schema:"pairmux.v1"` and `ok`; act on `status`, ordered `next`, and unseen `notes`.
 
 | status | meaning / action |
 |--------|------------------|
@@ -160,33 +166,27 @@ Act on `status`, optional ordered `next`, and unseen `notes` (messages from a hu
 | `done` | shell command completed; read `exit_code` (and output if appropriate) |
 | `running` | still active; `run` may have timed out, or a handoff resumed execution |
 | `awaiting-input` | recognized or inferred prompt; inspect before safe input / handoff |
+| `pending-approval` | `run`/`send --text` held by the human's policy; nothing ran (Iron rule 10) |
 | `idle` | shell free, not a REPL turn-completion signal |
 | `dead` | pane gone; journal retained |
-| `pattern-found`, `note`, `human-done` | the requested event fired; not necessarily command completion |
+| `pattern-found`, `note`, `human-done`, `stable` | the requested event fired (`stable`: screen text stopped changing); not command completion |
+| `denied`, `withdrawn` | a held command was refused / withdrawn; nothing ran: change approach, never rerun it |
 | `timeout` | wait deadline, not a failed command; inspect safe evidence and choose the next bounded wait |
 
-`peek` returns **derived terminal status**, not generic `ok`; `ls` has `status:"ok"` plus row states.
-`new --cmd` returns `running` or `dead`. `doctor` can return `ok:true,status:"issues"`; read its report.
-Errors have `ok:false` and `error.code` (`E_BUSY`, `E_BAD_ARGS`, `E_DEAD`, `E_SCOPE`, etc.); follow `hint`/`next`.
+`peek` returns **derived terminal status**, not generic `ok`; `ls` has `status:"ok"` plus row states;
+`new --cmd` returns `running` or `dead`; `doctor` can return `ok:true,status:"issues"` (read its report).
+Errors have `ok:false` and `error.code` (`E_BUSY`, `E_BAD_ARGS`, `E_DEAD`, `E_SCOPE`, `E_POLICY`, `E_HUMAN_ONLY`…); follow `hint`/`next`.
 See [commands.md](references/commands.md) for all statuses, fields, and error codes.
 
 ## Worked examples
 
-Slow shell command: inspect the initial reply; only wait further if it still needs observation:
-
 ```bash
+# Slow shell command: inspect the initial reply; only wait further if it still needs observation.
 pairmux run build "make -j4" --timeout 30s
-# If still running, verify expected build progress before unrelated work or a longer wait.
-# If more evidence is needed, take another bounded observation (no wait if already done):
+# If still running, verify expected build progress before unrelated work or a longer wait;
+# if more evidence is needed, take another bounded observation (no wait if already done):
 pairmux wait build --done --idle 800 --timeout 30s
-```
-```json
-{"schema":"pairmux.v1","ok":true,"status":"done","terminal":"build","mode":"hooks","exit_code":0,"output":"BUILD SUCCESSFUL"}
-```
-
-Program terminal: send a REPL line; a prompt observation still requires checking the result:
-
-```bash
+# Program terminal: send a REPL line; a prompt observation still requires checking the result.
 pairmux new --name repl --cmd "python3"
 pairmux peek repl
 pairmux send repl --text "2 + 2" --enter
@@ -200,19 +200,20 @@ pairmux peek repl
 |---------|---------|
 | `new [--name N] [--cwd D] [--cmd "..."]` | shell, or known program entrypoint |
 | `run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]` | shell command; block until done/input/timeout |
-| `wait <name>[,<name>...] [--done] [--idle MS] [--pattern RE] [--note] [--human] [--notify] [--timeout 300s]` | race only requested conditions |
-| `peek <name> [--screen \| --tail N]` | recent output/current screen + derived state |
+| `wait <name>[,<name>...] [--done] [--idle MS] [--stable MS] [--pattern RE] [--note] [--human] [--notify] [--timeout 300s]` | race only requested conditions |
+| `peek <name> [--screen \| --diff \| --tail N]` | recent output/current screen/changed rows + derived state |
 | `send <name> [--text S] [--key K ...] [--enter]` | literal text / named keys to the current program |
 | `log <name> [--cmd N \| --grep RE \| --range A:B\|A:end]` | retained history, not re-execution |
 | `ls [--tree]` · `kill <name> \| --all` · `prune [name] [--older-than 7d] [--dry-run]` | inventory (with sub-layers) / destructive lifecycle |
 | `events --tree --wait [--status S,S] [--timeout 30m]` | block until any terminal in your subtree changes state |
 | `report "<text>"` | inside a pane: note your own row for your creator (the only upward call) |
 | `note <name> "<text>"` · `attach [name]` · `watch` · `tui` | side channel / human takeover / dashboard / human manager |
+| `setup` · `export` · `notify add` · `approve`/`deny`/`policy` | **human-only**: never on your own initiative (see Before starting) |
 
 ## Go deeper (references/)
 
 - [references/commands.md](references/commands.md) — flags, backend/shell selection, envelope and errors.
 - [references/interactive.md](references/interactive.md) — prompt inference, secrets, REPLs, TUIs and keys.
-- [references/collaboration.md](references/collaboration.md) — handoff outcomes, privacy limits, reporting from a pane.
+- [references/collaboration.md](references/collaboration.md) — handoff outcomes, privacy limits, approval holds, `notified`, reporting from a pane.
 - [references/hierarchy.md](references/hierarchy.md) — full recipe: sub-agents, paths, scope (`E_SCOPE`), `report`, `ls --tree`, `events --wait`; opt-in sub-agent tree.
 - [references/troubleshooting.md](references/troubleshooting.md) — busy/dead panes, in-place recovery, waits and backends.

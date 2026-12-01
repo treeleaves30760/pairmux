@@ -41,7 +41,10 @@ pairmux wait dbmigrate --human --notify
 ```
 
 `--notify` is best-effort desktop notification (macOS `osascript`, Linux `notify-send`, Windows
-PowerShell). Keep the 300s default, or one valid explicit duration of at least 300s. If your shell/tool
+PowerShell); v1.8.0+ it also pushes to the off-desk targets the human configured, and the reply that
+ends the wait lists each delivery in `notified` (`sent`, `failed`, `skipped`, `cancelled`). If the
+`desktop` entry `failed` and no other target was `sent`, say in your reply to the human that they may
+not have been notified. Never configure targets yourself: `notify add` is the human's. Keep the 300s default, or one valid explicit duration of at least 300s. If your shell/tool
 client interrupts before pairmux returns, immediately reissue the **same** handoff wait; do not
 shorten it or type the secret. If pairmux returns `timeout`, repeat its longer handoff wait, with the
 same conditions. A deadline does not authorize acting on the human's behalf. **Credential handoffs are
@@ -65,13 +68,15 @@ can warn about sharing input, but locks cannot stop a human's keystrokes.
 | `human-done` | a note arrived (possibly already unseen) | read note text; this is **not command completion** |
 | `running` | the prompt was answered and execution resumed | shell completion wait only if the whole command span is known safe; program uses `--idle 800`, assessing returned output |
 | `done` + `exit_code` | shell command finished | use the exit code; do not wait for another completion |
+| `denied` / `withdrawn` | (v1.8.0+) a held command was refused / withdrawn; nothing ran | see [Approval holds](#approval-holds) |
 | `dead` | pane died | investigate only known-safe output; journal remains |
 | `timeout` | no requested outcome before deadline | repeat the longer handoff wait |
 
 A wrong answer that re-prompts keeps the handoff blocked. An unseen pending shell completion can
-satisfy `--human` even when it landed before the wait; repeated read-only waits can return it again
-until the next `run` settles the pending completion. `send` acknowledges notes but does not settle
-that completion. Do not loop on a handoff that already returned a completed result.
+satisfy `--human` even when it landed before the wait. From v1.8.0 the wait that reports it records
+it, so it is returned once; before v1.8.0 repeated read-only waits could return it again until the
+next `run` settles the pending completion. `send` acknowledges notes but does not settle that
+completion. Do not loop on a handoff that already returned a completed result.
 
 A resumed shell handoff can look like this (no terminal span):
 
@@ -91,8 +96,10 @@ Later output being safe is insufficient; the **whole command span** must be know
 ask the human to confirm completion with a non-sensitive note, or check state with `pairmux ls`
 instead of reading the credential span.
 
-After `human-done`, do not blindly call pure `--done`: at idle it subscribes to the **next** command,
-not the one the human may already have finished. Check `ls` (no terminal output) first. If idle,
+After `human-done`, do not blindly call pure `--done`. From v1.8.0, if the command `run` left waiting
+has finished unreported, `--done` returns it **at once with the whole command span** — including what
+the human typed; otherwise (and always before v1.8.0) at idle it waits for the **next** command, not
+the one the human may already have finished. Check `ls` (no terminal output) first. If idle,
 continue as authorized, without assuming success; if still prompting, coordinate continued human
 input; if running, follow the appropriate wait only when the whole returned span is known safe.
 `--done --idle 800` is an alternative only when
@@ -151,7 +158,9 @@ pairmux wait build --done --timeout 600s
 pairmux wait a,b,c --done --timeout 600s   # first terminal to complete wins
 ```
 
-If the shell is idle when armed, `--done` watches a **future completion**, not an old result. It
+If the shell is idle when armed and its last command was already reported (by `run` or a `wait`),
+`--done` watches a **future completion**, not an old result. From v1.8.0, a command `run` left
+`running` that finished before the wait and nobody reported resolves it at once. It
 intentionally stays blocked at prompts. When driving a command and needing prompts/idle too, add
 `--idle 800`. Reads/waits take no writer lock and do not record events, so many subscribers can
 observe the same completion.
@@ -159,6 +168,40 @@ observe the same completion.
 Program terminals (`new --cmd`) reject `--done`: use current output for already-printed readiness,
 future `--pattern` for a later event, `--idle` for a prompt/death observation, or an explicit `--note`
 for an exact turn boundary. Raw-mode inferred `awaiting-input` is not proof that a turn finished.
+
+## Approval holds
+
+*v1.8.0+.* A human can keep an approval policy: rules matched against every `run` command and
+`send --text` text. When one matches, nothing is typed and the reply is:
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"pending-approval","terminal":"deploy","mode":"hooks","approval":{"id":"ce2aa9361fc7","kind":"run","command":"git push --force origin main","action":"ask","reason":"force push rewrites remote history","source":"/home/me/.config/pairmux/policy:13"},"next":["a human must approve this first — do NOT retry it, and do NOT run it another way (your own shell, a script, send)","pairmux wait deploy --human --notify --timeout 600s   # wakes when a human decides"]}
+```
+
+**Do exactly what `next` says: block on the handoff wait.** It is `ok:true` and exits 0, but the
+command has **not** run. A weak move here is to retry, rephrase, split it, put it in a script, type it
+with `send --key`, or run it in your own shell tool; every one of these defeats the human's decision.
+The policy is a guardrail for cooperative agents, so it relies on you not doing that.
+
+```bash
+pairmux wait deploy --human --notify --timeout 600s
+```
+
+| outcome | meaning | next action |
+|---------|---------|-------------|
+| `done` + `exit_code` + output | approved; the wait followed the command to completion (decision in `notes`) | read it as a `run` result; do not run it again |
+| `approved` | an approved `send --text` was delivered | continue observing the program |
+| `denied` | the human refused (reason in `output`) | change approach or ask the human; never rerun it another way |
+| `withdrawn` | an agent withdrew the request before a human decided; nothing ran | not a human refusal; if still needed, run it again to ask |
+| `timeout` | nobody decided yet | repeat the longer wait in `next`; the request stays pending (no expiry) |
+
+While a request is pending, every other `run` and `send --text` on that terminal fails with `E_BUSY`
+(its `next` is the same wait); `send --key` still works for Ctrl-C. Use another terminal only for
+unrelated work, never to run the held command. `E_POLICY` means a `deny` rule refused the command
+outright, or the policy file is broken and refuses everything; tell the human, do not edit the file.
+`approve` is refused from agents with `E_HUMAN_ONLY`, and a coordinator cannot approve its
+sub-agents' requests either: only a person approves (`pairmux approve <name>`, or `y` in the `tui`).
+An agent's `pairmux deny` only withdraws its own request (`withdrawn`); do it only if the user asks.
 
 ## Reporting from inside a pane
 
