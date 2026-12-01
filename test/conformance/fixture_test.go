@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/muxd"
@@ -33,7 +35,10 @@ import (
 //	size                  print "SIZE CxR" now and after every resize
 //	sleep                 cooked mode; print SLEEP-READY and wait (Ctrl-C kills it)
 //	oldtmux DIR           not a pane program: see TestErrorsUnsupported
-//	spawn                 start a `sleep` child (same process group) and wait
+//	spawn [nohup]         start a child (same process group, stdio not on the
+//	                      terminal: os/exec's default) and wait; the child is
+//	                      `sleep`, or with nohup `sleep-nohup`
+//	sleep-nohup           sleep, ignoring SIGHUP
 
 const pidDirVar = "PMXCONF_PIDDIR"
 
@@ -143,8 +148,15 @@ func fixtureMain(args []string) int {
 		return oldTmuxMain(rest[0])
 	case "sleep":
 		os.Stdout.WriteString("SLEEP-READY\r\n")
+	case "sleep-nohup":
+		signal.Ignore(syscall.SIGHUP)
+		os.Stdout.WriteString("SLEEP-READY\r\n")
 	case "spawn":
-		child := exec.Command(os.Args[0], fixtureCmd, "sleep")
+		childMode := "sleep"
+		if len(rest) > 0 && rest[0] == "nohup" {
+			childMode = "sleep-nohup"
+		}
+		child := exec.Command(os.Args[0], fixtureCmd, childMode)
 		child.Env = os.Environ()
 		if err := child.Start(); err != nil {
 			fmt.Fprintln(os.Stderr, "fixture: spawn:", err)

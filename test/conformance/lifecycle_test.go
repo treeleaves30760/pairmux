@@ -381,7 +381,10 @@ func TestNewWindowFailures(t *testing.T) {
 // and the exit status is not available through Mux at all — pairmux reads
 // exit codes from the journal (sentinels). KillWindowOf removes the pane from
 // ListManaged before it returns and ends the program and its process group
-// (a child it started); killing it again is an error. Ctrl-C (SendKeys "C-c")
+// (a child it started, even one that holds no terminal or ignores SIGHUP:
+// SIGHUP, then SIGKILL after a grace period); killing it again is an error.
+// A program still running after the grace differs (deviation
+// kill-busy-program). Ctrl-C (SendKeys "C-c")
 // interrupts a program in cooked mode.
 func TestLiveness(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *endpoint) {
@@ -394,42 +397,70 @@ func TestLiveness(t *testing.T) {
 		_, err := e.m.CapturePane(ok3.id, 0)
 		same(t, e, "CapturePane(exited pane) error class", errClass(err), "error")
 
-		sp := e.create(t, "spawn", fixture("spawn"))
-		e.waitScreen(t, sp, "SPAWN-READY")
-		waitFor(t, waitLong, "spawn and its child to record pids", func() (bool, string) {
-			roles := map[string]bool{}
-			for _, r := range fixturePIDs(e.pidDir) {
-				roles[r] = true
+		// The pane's program starts a child in its process group whose stdio is
+		// not the terminal (os/exec's default). On macOS such a child survived
+		// tmux's hang-up of the pane: the kernel signals only the session
+		// leader, and its exit no longer reaches the group once it was the
+		// last process holding the terminal. A child that ignores SIGHUP
+		// survives a hang-up on every OS unless SIGKILL follows.
+		for _, variant := range []struct{ name, child string }{{"", "sleep"}, {"nohup", "sleep-nohup"}} {
+			before := fixturePIDs(e.pidDir)
+			args := []string{}
+			if variant.name != "" {
+				args = append(args, variant.name)
 			}
-			return roles["spawn"] && roles["sleep"], ""
-		})
-		same(t, e, "KillWindowOf()", e.m.KillWindowOf(sp.id), error(nil))
-		_, listed := e.listed(t, sp.id)
-		same(t, e, "listed right after KillWindowOf", listed, false)
-		var spawnPID, childPID proc
-		for p, role := range fixturePIDs(e.pidDir) {
-			switch role {
-			case "spawn":
-				spawnPID = p
-			case "sleep":
-				childPID = p
+			sp := e.create(t, "spawn", fixture("spawn", args...))
+			e.waitScreen(t, sp, "SPAWN-READY")
+			var spawnPID, childPID proc
+			waitFor(t, waitLong, "spawn and its child to record pids", func() (bool, string) {
+				for p, role := range fixturePIDs(e.pidDir) {
+					if _, old := before[p]; old {
+						continue
+					}
+					switch role {
+					case "spawn":
+						spawnPID = p
+					case variant.child:
+						childPID = p
+					}
+				}
+				return spawnPID.pid > 0 && childPID.pid > 0, ""
+			})
+			same(t, e, "KillWindowOf()", e.m.KillWindowOf(sp.id), error(nil))
+			_, listed := e.listed(t, sp.id)
+			same(t, e, "listed right after KillWindowOf", listed, false)
+			waitFor(t, waitLong, "the pane's program to die after KillWindowOf", func() (bool, string) { return !alive(spawnPID), "" })
+			// Both backends signal the pane's process group: SIGHUP, then SIGKILL
+			// after a 2s grace for what is left of it.
+			deadline := time.Now().Add(5 * time.Second)
+			for alive(childPID) && time.Now().Before(deadline) {
+				time.Sleep(20 * time.Millisecond)
 			}
+			same(t, e, "child ("+variant.child+") of the pane's program alive after KillWindowOf", alive(childPID), false)
+			kill(childPID)
+			same(t, e, "KillWindowOf(killed pane) error class", errClass(e.m.KillWindowOf(sp.id)), "error")
 		}
-		waitFor(t, waitLong, "the pane's program to die after KillWindowOf", func() (bool, string) { return !alive(spawnPID), "" })
-		// The child it started, in its process group: the built-in server
-		// signals the group (SIGHUP, then SIGKILL); tmux only hangs up the pane.
-		deadline := time.Now().Add(3 * time.Second)
-		for alive(childPID) && time.Now().Before(deadline) {
-			time.Sleep(20 * time.Millisecond)
+
+		// A pane program that is itself still running after the grace (here:
+		// it ignores SIGHUP) is SIGKILLed only by the built-in backend.
+		if runtime.GOOS != "windows" {
+			before := fixturePIDs(e.pidDir)
+			busy := e.create(t, "busy", fixture("sleep-nohup"))
+			e.waitScreen(t, busy, "SLEEP-READY")
+			var busyPID proc
+			for p, role := range fixturePIDs(e.pidDir) {
+				if _, old := before[p]; !old && role == "sleep-nohup" {
+					busyPID = p
+				}
+			}
+			same(t, e, "KillWindowOf(busy program)", e.m.KillWindowOf(busy.id), error(nil))
+			deadline := time.Now().Add(5 * time.Second)
+			for alive(busyPID) && time.Now().Before(deadline) {
+				time.Sleep(20 * time.Millisecond)
+			}
+			differ(t, e, "kill-busy-program", "SIGHUP-ignoring pane program alive after KillWindowOf", alive(busyPID), true, false)
+			kill(busyPID)
 		}
-		childAlive := alive(childPID)
-		if e.builtin() || runtime.GOOS == "darwin" {
-			differ(t, e, "kill-process-group", "child of the pane's program alive after KillWindowOf", childAlive, true, false)
-		} else if childAlive {
-			t.Logf("tmux on %s: child survived KillWindowOf (kill-process-group not asserted on this OS)", runtime.GOOS)
-		}
-		kill(childPID)
-		same(t, e, "KillWindowOf(killed pane) error class", errClass(e.m.KillWindowOf(sp.id)), "error")
 
 		if runtime.GOOS != "windows" {
 			sl := e.create(t, "ctrlc", fixture("sleep"))
@@ -442,9 +473,11 @@ func TestLiveness(t *testing.T) {
 
 // TestKillServerKillsAll — KillServer with live panes.
 //
-// Contract: KillServer ends every pane's program and the server; afterwards
-// HasSession is false, ListManaged is IsNoServer, and the server's socket
-// (and, built-in, its lock and log) is gone — checked by every endpoint's
+// Contract: KillServer ends every pane's program, with its process group —
+// a member that ignores SIGHUP included (SIGKILL follows the hang-up, as for
+// KillWindowOf) — and the server; afterwards HasSession is false,
+// ListManaged is IsNoServer, and the server's socket (and, built-in, its
+// lock, log and start lock) is gone — checked by every endpoint's
 // cleanup, which also proves no fixture process survived.
 func TestKillServerKillsAll(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *endpoint) {
@@ -455,12 +488,42 @@ func TestKillServerKillsAll(t *testing.T) {
 		for _, p := range ps {
 			e.waitScreen(t, p, "SLEEP-READY")
 		}
+		// Children in a pane's process group that hold no terminal (see
+		// TestLiveness): one that dies of SIGHUP, and on Unix one that ignores
+		// it, which only SIGKILL ends.
+		spawns := [][]string{fixture("spawn")}
+		if runtime.GOOS != "windows" {
+			spawns = append(spawns, fixture("spawn", "nohup"))
+		}
+		for i, argv := range spawns {
+			sp := e.create(t, fmt.Sprintf("s%d", i), argv)
+			e.waitScreen(t, sp, "SPAWN-READY")
+		}
+		roleOf := func(want string) proc {
+			for p, role := range fixturePIDs(e.pidDir) {
+				if role == want {
+					return p
+				}
+			}
+			return proc{}
+		}
+		waitFor(t, waitLong, "the spawned children to record their pids", func() (bool, string) {
+			return roleOf("sleep").pid > 0 && (runtime.GOOS == "windows" || roleOf("sleep-nohup").pid > 0), ""
+		})
 		same(t, e, "KillServer()", e.m.KillServer(), error(nil))
+		if nohup := roleOf("sleep-nohup"); nohup.pid > 0 {
+			deadline := time.Now().Add(5 * time.Second)
+			for alive(nohup) && time.Now().Before(deadline) {
+				time.Sleep(20 * time.Millisecond)
+			}
+			same(t, e, "SIGHUP-ignoring child of a pane's program alive after KillServer", alive(nohup), false)
+			kill(nohup)
+		}
 		waitFor(t, waitLong, "HasSession() false", func() (bool, string) { return !e.m.HasSession(), "" })
 		waitFor(t, waitLong, "server process to exit", func() (bool, string) { return !alive(e.server), "" })
 		sock := e.socketPaths()[0]
 		_, err := os.Lstat(sock)
-		differ(t, e, "tmux-socket-left", "socket file after KillServer", err == nil, true, false)
+		same(t, e, "socket file left after KillServer", err == nil, false)
 		if e.builtin() {
 			// The server removes its own files on a clean exit, its log
 			// included, on every OS; the process has exited, so they are gone.

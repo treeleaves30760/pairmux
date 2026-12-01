@@ -40,42 +40,30 @@ func paneCalls(m mux.Mux, id string) map[string]func() error {
 // "can't find pane" on both backends. (The CLI decides "no such terminal"
 // from ListManaged, never from these errors.)
 func TestErrorsMissingPane(t *testing.T) {
-	// tmux answers `display -t <missing pane>` with success and no output, so
-	// the methods built on display do not fail (known bug
-	// display-missing-pane), and its wording varies by command (deviation
-	// missing-pane-message).
+	// tmux's wording differs for set-option (deviation missing-pane-message).
 	tmuxOutcome := map[string]string{
-		"PaneTTY":       "nil",
-		"PaneAudience":  "nil",
-		"UnfitPane":     "nil",
-		"PaneScreen":    "error: tmux: unexpected pane screen",
-		"FitPane":       "error: tmux: unexpected pane screen",
 		"SetPaneOption": "error: no such pane",
 	}
 	eachBackend(t, func(t *testing.T, e *endpoint) {
 		for name, call := range paneCalls(e.m, "%9999") {
 			got := outcome(call())
-			want, dev := tmuxOutcome[name]
-			switch {
-			case !dev:
-				same(t, e, name+"(missing pane)", got, "error: can't find pane")
-			case want == "nil":
-				differ(t, e, "display-missing-pane", name+"(missing pane)", got, want, "error: can't find pane")
-			default:
+			if want, dev := tmuxOutcome[name]; dev {
 				differ(t, e, "missing-pane-message", name+"(missing pane)", got, want, "error: can't find pane")
+				continue
 			}
+			same(t, e, name+"(missing pane)", got, "error: can't find pane")
 		}
 	})
 }
 
 // outcome summarises an error as its class plus the phrase that identifies
-// it: "can't find pane", "no such pane" or "unexpected pane screen".
+// it: "can't find pane" or "no such pane".
 func outcome(err error) string {
 	c := errClass(err)
 	if err == nil || c != "error" {
 		return c
 	}
-	for _, phrase := range []string{"can't find pane", "no such pane", "tmux: unexpected pane screen"} {
+	for _, phrase := range []string{"can't find pane", "no such pane"} {
 		if strings.Contains(err.Error(), phrase) {
 			return "error: " + phrase
 		}
@@ -146,7 +134,7 @@ func TestErrorsUnsupported(t *testing.T) {
 	})
 }
 
-// fakeTmuxDir writes a stand-in `tmux` whose display answers like a 220x50
+// fakeTmuxDir writes a stand-in `tmux` whose display answers (for pane %0) like a 220x50
 // pane (PaneScreen's query) that a fit recorded at 80x24 (UnfitPane's), and
 // which rejects every other command as unknown.
 func fakeTmuxDir(t *testing.T, e *endpoint) string {
@@ -158,8 +146,8 @@ func fakeTmuxDir(t *testing.T, e *endpoint) string {
 case "$3" in
 display)
 	case "$*" in
-	*window_width*) echo "220 50 0 1 0 0 0" ;;
-	*) echo "0 80x24" ;;
+	*window_width*) echo "%0|220 50 0 1 0 0 0" ;;
+	*) echo "%0|0 80x24" ;;
 	esac ;;
 *) echo "unknown command: $3" >&2; exit 1 ;;
 esac

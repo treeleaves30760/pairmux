@@ -43,7 +43,7 @@ const screenFormat = "#{window_width} #{window_height} #{alternate_on} #{cursor_
 // tmux session holds every terminal, and an attached human can switch to any
 // window at any time.
 func (c *Client) PaneScreen(paneID string) (mux.ScreenInfo, error) {
-	out, err := c.run("display", "-p", "-t", paneID, "-F", screenFormat)
+	out, err := c.displayPane(paneID, screenFormat)
 	if err != nil {
 		return mux.ScreenInfo{}, err
 	}
@@ -110,7 +110,7 @@ func (c *Client) FitPane(paneID string, cols, rows int) error {
 // client is attached, whose size it then simply follows — and window-size is
 // unset so the next attach sizes it to the human's terminal.
 func (c *Client) UnfitPane(paneID string) error {
-	out, err := c.run("display", "-p", "-t", paneID, "-F", "#{session_attached} #{"+optFit+"}")
+	out, err := c.displayPane(paneID, "#{session_attached} #{"+optFit+"}")
 	if err != nil {
 		return err
 	}
@@ -151,7 +151,8 @@ func (c *Client) ReleaseFits(keep func(owner int) bool) error {
 		if keep != nil && pid > 0 && keep(pid) {
 			continue
 		}
-		if err := c.UnfitPane(f[0]); err != nil && firstErr == nil {
+		// A pane killed since it was listed has no fit left to end.
+		if err := c.UnfitPane(f[0]); err != nil && !errors.Is(err, errPaneMissing) && firstErr == nil {
 			firstErr = err
 		}
 	}

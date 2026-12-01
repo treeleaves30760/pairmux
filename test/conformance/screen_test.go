@@ -217,7 +217,7 @@ func TestFit(t *testing.T) {
 		gone := e.create(t, "gone", fixture("print", hexArg("x"), "0"), unnamed)
 		e.waitGone(t, gone.id)
 		same(t, e, "FitPane(exited pane) error class", errClass(e.m.FitPane(gone.id, 80, 24)), "error")
-		differ(t, e, "display-missing-pane", "UnfitPane(exited pane) error class", errClass(e.m.UnfitPane(gone.id)), "nil", "error")
+		same(t, e, "UnfitPane(exited pane) error class", errClass(e.m.UnfitPane(gone.id)), "error")
 	})
 }
 

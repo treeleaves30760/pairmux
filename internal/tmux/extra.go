@@ -29,9 +29,32 @@ func (c *Client) HasSession() bool {
 // doctor's cleanup of throwaway sockets, and the teardown of a nested layer's
 // endpoint, which belongs to exactly one terminal and dies with it. Never the
 // endpoint the caller is itself working on.
+//
+// Like KillWindowOf it also ends the process group of every pane's program,
+// which tmux's hang-up alone does not (see procs.go). And it removes the
+// socket file, which tmux leaves behind, once the server has exited and no
+// other server has taken the path over (see removeDeadSocket).
 func (c *Client) KillServer() error {
-	_, err := c.run("kill-server")
-	return err
+	var (
+		groups    []int
+		serverPID int
+		sock      string
+	)
+	if c.procs != nil {
+		if out, err := c.run("list-panes", "-a", "-F", serverPanesFormat); err == nil {
+			var pids []int
+			serverPID, pids, sock = parseServerPanes(out)
+			groups = c.procs.groups(pids)
+		}
+	}
+	if _, err := c.run("kill-server"); err != nil {
+		return err
+	}
+	c.hangUp(groups)
+	if sock != "" {
+		c.procs.removeSocket(sock, serverPID)
+	}
+	return nil
 }
 
 // PaneTTY returns the terminal device backing a pane. A pane keeps the same
@@ -40,7 +63,7 @@ func (c *Client) KillServer() error {
 // tmux round-trip for it on every poll would scale with the number of agents
 // watching the terminal.
 func (c *Client) PaneTTY(paneID string) (string, error) {
-	out, err := c.run("display", "-p", "-t", paneID, "-F", "#{pane_tty}")
+	out, err := c.displayPane(paneID, "#{pane_tty}")
 	if err != nil {
 		return "", err
 	}
@@ -56,7 +79,7 @@ func (c *Client) PaneTTY(paneID string) (string, error) {
 // keyboard: their keystrokes go straight to the pane, so the most an agent can
 // be told is that it is sharing the input line with someone.
 func (c *Client) PaneAudience(paneID string) (attached int, active bool, err error) {
-	out, err := c.run("display", "-p", "-t", paneID, "-F", "#{session_attached} #{window_active}")
+	out, err := c.displayPane(paneID, "#{session_attached} #{window_active}")
 	if err != nil {
 		return 0, false, err
 	}
