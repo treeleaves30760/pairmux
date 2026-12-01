@@ -471,8 +471,9 @@ func waitCompletionCorrelated(j *journal.Journal, from int64, timeout, poll time
 		// A held D is a completion waiting out its grace, and a completion beats
 		// a prompt (as in waitCompletion's bounded-sentinel case): by the time
 		// the shell has printed D its prompt is on screen, and that prompt is
-		// not a question the command is asking.
-		if stopOnPrompt && heldD == nil {
+		// not a question the command is asking. Nor is anything before the
+		// terminal answered: see waitCompletion.
+		if stopOnPrompt && heldD == nil && off > from {
 			if status, prompt := classifyCommand(j, tty, started); status == core.StatusAwaitingInput {
 				return RunResult{
 					Outcome: OutcomeAwaitingInput, ExitCode: -1, MarkStart: -1,

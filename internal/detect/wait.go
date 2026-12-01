@@ -251,7 +251,15 @@ func waitCompletion(j *journal.Journal, from int64, mode core.Mode, bounded bool
 				return res, nil
 			}
 		}
-		if stopOnPrompt && (bs == nil || bs.held == nil) {
+		// Only a terminal that has answered the command can be waiting on its
+		// behalf. Before the first byte after from, the journal still ends
+		// where the command was typed: usually the shell's own idle prompt,
+		// which a line editor (bash, zsh, fish) holds in raw mode, parked and
+		// long quiet, exactly what the inferred-prompt branch looks for. On a
+		// loaded machine the first poll can precede the echo, and that prompt
+		// was then reported as the command's question, with no output, while
+		// the command went on to run unobserved.
+		if stopOnPrompt && off > from && (bs == nil || bs.held == nil) {
 			if status, prompt := classifyCommand(j, tty, started); status == core.StatusAwaitingInput {
 				return RunResult{
 					Outcome: OutcomeAwaitingInput, ExitCode: -1, MarkStart: -1,

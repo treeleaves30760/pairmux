@@ -232,6 +232,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   --enter`) was the only way out. An earlier command's end is now recorded from its completion mark
   alone, the evidence `peek` uses; a completion seen during its grace period is no longer overridden
   by a prompt; and a command's wait counts silence only from when the command was sent.
+- **`run` no longer mistakes the shell's own idle prompt for its command asking a question.**
+  `run` types the command and starts watching at once. When the shell had not yet picked the
+  command up (a busy machine, a slow terminal), the stream still ended at the prompt it was typed
+  at, and a line editor (bash, zsh, fish) holds that prompt in raw mode, idle and quiet, which is
+  what an inferred raw-mode prompt looks like. `run` then answered `awaiting-input` with no output
+  while the command went on to run unobserved. A prompt is now only reported once the terminal
+  has shown something after the command was typed.
 
 ## [1.7.0] - 2026-11-27
 
