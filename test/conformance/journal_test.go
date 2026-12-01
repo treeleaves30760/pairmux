@@ -144,7 +144,7 @@ func TestJournalInRequest(t *testing.T) {
 		p := e.create(t, "plain", fixture("print", hexArg("NO-PIPE\r\n")), func(o *createOpts) { o.journal = false })
 		e.waitScreen(t, p, "NO-PIPE")
 		j := filepath.Join(e.dir, "req.log")
-		_, err := e.m.NewWindow(mux.NewWindowReq{
+		id, err := e.m.NewWindow(mux.NewWindowReq{
 			Name: "req", Dir: e.dir, Argv: fixture("print", hexArg("IN-REQUEST\r\n")),
 			Env:     map[string]string{pidDirVar: e.pidDir},
 			EnvFile: filepath.Join(e.dir, ".req-env"),
@@ -153,7 +153,10 @@ func TestJournalInRequest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(500 * time.Millisecond)
+		// Settled once the program's output has reached the screen: the
+		// built-in server writes the journal before the screen, and tmux
+		// (with no pipe attached) never writes it at all.
+		e.waitScreen(t, &pane{id: id}, "IN-REQUEST")
 		data, _ := os.ReadFile(j)
 		differ(t, e, "atomic-journal", "req.Journal honoured without PipePaneAppend", strings.Contains(string(data), "IN-REQUEST"), false, true)
 	})
