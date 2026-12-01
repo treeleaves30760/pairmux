@@ -238,6 +238,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a file is open. Both are now closed first, with both standard handles pointed at `NUL`, so
   anything written in the last moments of shutdown is discarded, as it is on Unix where the log
   is unlinked while still open.
+- **Stopping the built-in server now ends programs that ignore the hang-up.** Killing a terminal
+  sends its process group SIGHUP and, 2 seconds later, SIGKILL to whatever is left. When the
+  whole server stopped (`kill --all`, a layer's teardown), it exited as soon as each terminal's own
+  program had, before that SIGKILL was due, so a process in a terminal that ignores SIGHUP (started
+  with `nohup`, or behind `trap '' HUP`) outlived the server. The server now waits until each
+  terminal's process group is empty or has been sent SIGKILL, at most 5 seconds in all, including
+  terminals killed one by one just before. On Windows a terminal's processes are held in a job
+  object that is terminated as a whole, which already ended them.
 
 ## [1.7.0] - 2026-11-27
 

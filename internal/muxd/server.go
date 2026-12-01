@@ -95,6 +95,10 @@ type Server struct {
 	conns      int
 	lastActive time.Time
 	closing    bool
+	// dying holds the Killed channel of each terminal kill-window has killed:
+	// the server must not exit before their escalation has run (see
+	// finishShutdown). Pruned as they close.
+	dying []<-chan struct{}
 
 	done    chan struct{} // closed when shutdown begins
 	stopped chan struct{} // closed when shutdown has finished
@@ -300,9 +304,10 @@ func (s *Server) shutdownIfIdle() bool {
 		return false
 	}
 	s.closing = true
+	dying := s.dying
 	s.mu.Unlock()
 	log.Printf("idle for %s with no terminals; exiting", idleExit)
-	s.finishShutdown(nil)
+	s.finishShutdown(nil, dying)
 	return true
 }
 
@@ -321,20 +326,35 @@ func (s *Server) shutdown() {
 		panes = append(panes, p)
 	}
 	s.panes = map[string]*pane{}
+	dying := s.dying
 	s.mu.Unlock()
-	s.finishShutdown(panes)
+	s.finishShutdown(panes, dying)
 }
 
-func (s *Server) finishShutdown(panes []*pane) {
+// finishShutdown kills every terminal and waits until each is drained and its
+// kill has run its course: a program may exit at the hang-up while a member
+// of its process group that ignores SIGHUP lives on until the SIGKILL that
+// follows killGrace later. That SIGKILL is sent by this process, so it must
+// not exit first. Each wait is bounded by killWait, so a process that cannot
+// be ended does not keep the server (or KillServer's caller) waiting longer.
+func (s *Server) finishShutdown(panes []*pane, dying []<-chan struct{}) {
 	close(s.done)
 	_ = s.ln.Close()
 	for _, p := range panes {
 		_ = p.pty.Kill()
+		dying = append(dying, p.pty.Killed())
 	}
+	deadline := time.After(killWait)
 	for _, p := range panes {
 		select {
 		case <-p.gone:
-		case <-time.After(killWait):
+		case <-deadline:
+		}
+	}
+	for _, k := range dying {
+		select {
+		case <-k:
+		case <-deadline:
 		}
 	}
 	close(s.stopped)
@@ -596,6 +616,15 @@ func (s *Server) kill(p *pane) {
 	s.mu.Lock()
 	delete(s.panes, p.id)
 	s.lastActive = time.Now()
+	live := s.dying[:0]
+	for _, k := range s.dying {
+		select {
+		case <-k:
+		default:
+			live = append(live, k)
+		}
+	}
+	s.dying = append(live, p.pty.Killed())
 	s.mu.Unlock()
 	_ = p.pty.Kill()
 	select {
