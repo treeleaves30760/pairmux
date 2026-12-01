@@ -460,15 +460,12 @@ func TestKillServerKillsAll(t *testing.T) {
 		_, err := os.Lstat(sock)
 		differ(t, e, "tmux-socket-left", "socket file after KillServer", err == nil, true, false)
 		if e.builtin() {
-			// The log is removed on a clean exit on Unix; on Windows it stays
-			// (known bug windows-log-left).
-			logPath := e.socketPaths()[2]
-			waitFor(t, waitLong, "log to settle", func() (bool, string) {
-				_, err := os.Lstat(logPath)
-				return err != nil || runtime.GOOS == "windows", ""
-			})
-			_, err := os.Lstat(logPath)
-			osBug(t, e, "windows-log-left", "server log file after a clean exit", err == nil, runtime.GOOS == "windows")
+			// The server removes its own files on a clean exit, its log
+			// included, on every OS; the process has exited, so they are gone.
+			for _, p := range e.socketPaths() {
+				_, err := os.Lstat(p)
+				same(t, e, "file left after the server exited: "+filepath.Base(p), err == nil, false)
+			}
 		}
 		for pid, role := range fixturePIDs(e.pidDir) {
 			waitFor(t, waitLong, role+" to die with the server", func() (bool, string) { return !alive(pid), "" })

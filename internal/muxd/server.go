@@ -193,7 +193,9 @@ func Serve(socket string) error {
 	// nested layers, doctor probes, tests — do not accumulate files. The lock
 	// file is removed while still held; acquireEndpointLock re-checks that the
 	// path still names the file it locked, so this cannot admit two servers.
-	releaseLog()
+	if stdioIsLog {
+		releaseLog()
+	}
 	_ = os.Remove(filepath.Join(dir, base+".log"))
 	removeHeldLock(lockFile, lockPath)
 	return nil

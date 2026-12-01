@@ -169,6 +169,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now spawns exactly one server process. `kill` takes the same lock, so it waits for a start in
   progress and stops the server that start brought up. Commands from older pairmux versions do not
   take the lock; with them, servers stay limited to one at a time as before.
+- **On Windows, a built-in server that exits now removes its log file.** Every server left
+  `<endpoint>.log` behind in the runtime directory, so throwaway endpoints (doctor probes, nested
+  layers) accumulated log files. The server's log is both its standard output and standard error,
+  two handles to one file, and only one was closed before the delete, which Windows refuses while
+  a file is open. Both are now closed first, with both standard handles pointed at `NUL`, so
+  anything written in the last moments of shutdown is discarded, as it is on Unix where the log
+  is unlinked while still open.
 
 ## [1.7.0] - 2026-11-27
 

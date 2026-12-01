@@ -14,5 +14,6 @@ func removeHeldLock(f *os.File, path string) {
 	_ = f.Close()
 }
 
-// releaseLog is a no-op: Unix can unlink the log while it is open as stderr.
+// releaseLog is a no-op: Unix can unlink the log while it is open as standard
+// output and error; whatever is written to it afterwards goes with the file.
 func releaseLog() {}

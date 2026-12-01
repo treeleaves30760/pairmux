@@ -84,12 +84,6 @@ var deviations = []deviation{
 		Builtin: "the whole process group gets SIGHUP, then SIGKILL after a grace period",
 		Cause:   "internal/tmux/tmux.go:298-300 internal/pty/pty_unix.go:180-189"},
 
-	{ID: "windows-log-left", Bug: true,
-		Summary: "BUG (Windows only, deterministic): the built-in server's log file survives a clean exit. The spawner passes the log as both stdout and stderr; Windows duplicates each into its own handle, releaseLog closes only stderr, and a file with an open handle (opened without FILE_SHARE_DELETE) cannot be removed",
-		Tmux:    "n/a (no tmux on Windows)",
-		Builtin: "Unix: socket, lock and log removed; Windows: <socket>.log left in the runtime directory after every server",
-		Cause:   "internal/muxd/lockfile_windows.go:19 internal/muxd/spawn_windows.go:55-56 internal/muxd/server.go:196-197"},
-
 	// Journal.
 	{ID: "pipe-toggle", Summary: "PipePaneAppend on a pane that is already journalled",
 		Tmux:    "pipe-pane -o toggles: the existing pipe is CLOSED and journalling stops",
