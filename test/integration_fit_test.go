@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/mux"
+	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/tmux"
 )
 
@@ -138,6 +140,7 @@ func TestTUIFitsAFullScreenProgram(t *testing.T) {
 	if env, code := pmx(t, e, "new", "--name", "sh"); code != 0 {
 		t.Fatalf("new sh: %+v", env)
 	}
+	dumpJournalOnFailure(t, e, "sh")
 	waitSize(t, e, "prog", "220x50", nil)
 
 	const w, hgt = 160, 40
@@ -153,8 +156,10 @@ func TestTUIFitsAFullScreenProgram(t *testing.T) {
 	h.keys("j")
 	waitSize(t, e, "prog", "220x50", h)
 	time.Sleep(fitSettleWait)
-	if env, _ := pmx(t, e, "run", "sh", "stty size"); !strings.Contains(env.Output, "50 220") {
-		t.Fatalf("the shell was resized: %q", env.Output)
+	if env, code := pmx(t, e, "run", "sh", "stty size"); !strings.Contains(env.Output, "50 220") {
+		// Not necessarily a resize: the status tells a resized shell (done,
+		// other numbers) from a run that did not complete.
+		t.Fatalf("run sh \"stty size\" did not report 50 220: %q (exit %d, envelope %s)", env.Output, code, envelopeDump(env))
 	}
 	h.keys("k")
 	waitSize(t, e, "prog", fit, h)
@@ -176,6 +181,16 @@ func TestTUIFitsAFullScreenProgram(t *testing.T) {
 	} else {
 		waitSize(t, e, "prog", "220x50", h)
 	}
+}
+
+// envelopeDump renders an envelope's pointer fields by value, so a failure
+// message shows the status, exit code and next hints rather than addresses.
+func envelopeDump(env output.Envelope) string {
+	b, err := json.Marshal(env)
+	if err != nil {
+		return fmt.Sprintf("%+v", env)
+	}
+	return string(b)
 }
 
 // fitSettleWait comfortably exceeds the TUI's settle delay and a refresh.

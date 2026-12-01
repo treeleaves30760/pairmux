@@ -77,24 +77,7 @@ var deviations = []deviation{
 	{ID: "kill-busy-program", Summary: "KillWindowOf/KillServer on a pane whose program is still running 2s after the hang-up (it ignores SIGHUP, or a shell's exit trap is still running)",
 		Tmux:    "left running, with its group, to finish its hang-up handling; the rest of a group is signalled only once its program has exited",
 		Builtin: "SIGKILL to the whole group after 2s, the program included",
-		Cause:   "internal/tmux/procs_unix.go:47 internal/pty/pty_unix.go:185-188"},
-	{ID: "kill-server-sigkill", Bug: true,
-		Summary: "BUG (built-in, Unix): KillServer does not SIGKILL a pane's process group that outlives SIGHUP: the server exits as soon as every pane's program has, before the SIGKILL its pty started 2s earlier is due",
-		Tmux:    "every pane's process group gets SIGHUP, then SIGKILL after 2s (KillServer waits for it)",
-		Builtin: "SIGHUP only; a group member that ignores SIGHUP survives the server",
-		Cause:   "internal/pty/pty_unix.go:185-188 internal/muxd/server.go:321-332"},
-
-	{ID: "late-server-revival", Bug: true,
-		Summary: "BUG (intermittent): after concurrent EnsureSession calls, a server spawned by a losing call can take the endpoint over once KillServer has stopped the winner, so a server answers again after KillServer (it idles out after 30s)",
-		Tmux:    "tmux arbitrates its own server start; nothing revives",
-		Builtin: "every EnsureSession that sees no server spawns `__muxd`; a late starter acquires the endpoint lock after the kill",
-		Cause:   "internal/muxd/client.go:171-179 internal/muxd/server.go:210-236"},
-
-	{ID: "windows-log-left", Bug: true,
-		Summary: "BUG (Windows only, deterministic): the built-in server's log file survives a clean exit. The spawner passes the log as both stdout and stderr; Windows duplicates each into its own handle, releaseLog closes only stderr, and a file with an open handle (opened without FILE_SHARE_DELETE) cannot be removed",
-		Tmux:    "n/a (no tmux on Windows)",
-		Builtin: "Unix: socket, lock and log removed; Windows: <socket>.log left in the runtime directory after every server",
-		Cause:   "internal/muxd/lockfile_windows.go:19 internal/muxd/spawn_windows.go:55-56 internal/muxd/server.go:196-197"},
+		Cause:   "internal/tmux/procs_unix.go:47 internal/pty/pty_unix.go:185-203"},
 
 	// Journal.
 	{ID: "journal-mode", Summary: "permissions of a journal file PipePaneAppend creates (the CLI always pre-creates it 0600)",

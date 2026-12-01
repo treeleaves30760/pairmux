@@ -29,48 +29,62 @@ const (
 // replace a running .exe, so a long-lived server running the installed binary
 // would make `pairmux update`, `uv tool upgrade` and `pip install -U` fail for
 // as long as any terminal is open.
-func spawnServer(socket string) error {
+func spawnServer(socket string) (*spawned, error) {
 	exe, err := serverExecutable()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dir, err := rundir.Ensure()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if copyPath, err := privateCopy(exe, dir); err == nil {
 		exe = copyPath
 	}
 	base, err := rundir.FileBase(socket)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	logf, err := os.OpenFile(filepath.Join(dir, base+".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer logf.Close()
-	start := func(flags uint32) error {
+	start := func(flags uint32) (*spawned, error) {
 		cmd := exec.Command(exe, ServeCommand, "--socket", socket)
 		cmd.Dir = dir
 		cmd.Stdout = logf
 		cmd.Stderr = logf
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
 		if err := cmd.Start(); err != nil {
-			return err
+			return nil, err
 		}
-		return cmd.Process.Release()
+		return &spawned{proc: cmd.Process}, nil
 	}
 	// CREATE_NEW_PROCESS_GROUP keeps the server out of the starter's process
 	// group, so a Ctrl+C or Ctrl+Break aimed at that group never names it. The
 	// "ignore Ctrl+C" flag it implies would be inherited by every terminal; the
 	// server clears it at startup (handleSignals), as it must anyway when a
 	// parent that already ignores Ctrl+C starts it.
-	if err := start(detachedProcess | createNewProcessGroup | createBreakawayFromJob); err != nil {
+	sp, err := start(detachedProcess | createNewProcessGroup | createBreakawayFromJob)
+	if err != nil {
 		// A job that forbids breakaway rejects the flag outright; run inside it.
 		return start(detachedProcess | createNewProcessGroup)
 	}
-	return nil
+	return sp, nil
+}
+
+// spawned is a server process spawnServer started.
+type spawned struct{ proc *os.Process }
+
+// release closes this process's handle to a server that now serves.
+func (s *spawned) release() { _ = s.proc.Release() }
+
+// abandon kills a server that did not come up in time, so it cannot take
+// the endpoint over after the start that wanted it has given up.
+func (s *spawned) abandon() {
+	_ = s.proc.Kill()
+	_ = s.proc.Release()
 }
 
 // privateCopy copies exe into dir under a content-addressed name, reusing an

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -81,26 +82,23 @@ func TestSessionLifecycle(t *testing.T) {
 			}
 		}
 		same(t, e, "HasSession() after EnsureSession", e.m.HasSession(), true)
-		// Known bug late-server-revival: a server spawned by a losing
-		// EnsureSession can still be starting; let it yield before KillServer.
-		settleSpawnedServers(t, e)
-		pid := serverPID(t, e)
-		e.serverPID = pid
+		srv := serverProc(t, e)
+		e.server = srv
 		same(t, e, "EnsureSession() again", e.m.EnsureSession(), error(nil))
-		same(t, e, "server pid after a second EnsureSession", serverPID(t, e), pid)
+		same(t, e, "server pid after a second EnsureSession", serverProc(t, e).pid, srv.pid)
 		panes, err = e.m.ListManaged()
 		same(t, e, "ListManaged() on a fresh server", len(panes), 0)
 		same(t, e, "ListManaged() error on a fresh server", err, error(nil))
 
 		same(t, e, "KillServer()", e.m.KillServer(), error(nil))
 		waitFor(t, waitLong, "HasSession() to turn false", func() (bool, string) { return !e.m.HasSession(), "" })
-		waitFor(t, waitLong, "server process to exit", func() (bool, string) { return !alive(pid), "" })
+		waitFor(t, waitLong, "server process to exit", func() (bool, string) { return !alive(srv), "" })
 		_, err = e.m.ListManaged()
 		same(t, e, "ListManaged() error class after KillServer", errClass(err), "no-server")
 
 		same(t, e, "EnsureSession() after KillServer", e.m.EnsureSession(), error(nil))
 		same(t, e, "HasSession() after restart", e.m.HasSession(), true)
-		e.serverPID = serverPID(t, e)
+		e.server = serverProc(t, e)
 	})
 }
 
@@ -413,20 +411,20 @@ func TestLiveness(t *testing.T) {
 			}
 			sp := e.create(t, "spawn", fixture("spawn", args...))
 			e.waitScreen(t, sp, "SPAWN-READY")
-			var spawnPID, childPID int
+			var spawnPID, childPID proc
 			waitFor(t, waitLong, "spawn and its child to record pids", func() (bool, string) {
-				for pid, role := range fixturePIDs(e.pidDir) {
-					if _, old := before[pid]; old {
+				for p, role := range fixturePIDs(e.pidDir) {
+					if _, old := before[p]; old {
 						continue
 					}
 					switch role {
 					case "spawn":
-						spawnPID = pid
+						spawnPID = p
 					case variant.child:
-						childPID = pid
+						childPID = p
 					}
 				}
-				return spawnPID > 0 && childPID > 0, ""
+				return spawnPID.pid > 0 && childPID.pid > 0, ""
 			})
 			same(t, e, "KillWindowOf()", e.m.KillWindowOf(sp.id), error(nil))
 			_, listed := e.listed(t, sp.id)
@@ -449,10 +447,10 @@ func TestLiveness(t *testing.T) {
 			before := fixturePIDs(e.pidDir)
 			busy := e.create(t, "busy", fixture("sleep-nohup"))
 			e.waitScreen(t, busy, "SLEEP-READY")
-			var busyPID int
-			for pid, role := range fixturePIDs(e.pidDir) {
-				if _, old := before[pid]; !old && role == "sleep-nohup" {
-					busyPID = pid
+			var busyPID proc
+			for p, role := range fixturePIDs(e.pidDir) {
+				if _, old := before[p]; !old && role == "sleep-nohup" {
+					busyPID = p
 				}
 			}
 			same(t, e, "KillWindowOf(busy program)", e.m.KillWindowOf(busy.id), error(nil))
@@ -475,10 +473,11 @@ func TestLiveness(t *testing.T) {
 
 // TestKillServerKillsAll — KillServer with live panes.
 //
-// Contract: KillServer ends every pane's program, with its process group, and
-// the server; afterwards
-// HasSession is false, ListManaged is IsNoServer, and the server's socket
-// (and, built-in, its lock and log) is gone — checked by every endpoint's
+// Contract: KillServer ends every pane's program, with its process group —
+// a member that ignores SIGHUP included (SIGKILL follows the hang-up, as for
+// KillWindowOf) — and the server; afterwards HasSession is false,
+// ListManaged is IsNoServer, and the server's socket (and, built-in, its
+// lock, log and start lock) is gone — checked by every endpoint's
 // cleanup, which also proves no fixture process survived.
 func TestKillServerKillsAll(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *endpoint) {
@@ -491,7 +490,7 @@ func TestKillServerKillsAll(t *testing.T) {
 		}
 		// Children in a pane's process group that hold no terminal (see
 		// TestLiveness): one that dies of SIGHUP, and on Unix one that ignores
-		// it, which only SIGKILL ends (known bug kill-server-sigkill).
+		// it, which only SIGKILL ends.
 		spawns := [][]string{fixture("spawn")}
 		if runtime.GOOS != "windows" {
 			spawns = append(spawns, fixture("spawn", "nohup"))
@@ -500,44 +499,41 @@ func TestKillServerKillsAll(t *testing.T) {
 			sp := e.create(t, fmt.Sprintf("s%d", i), argv)
 			e.waitScreen(t, sp, "SPAWN-READY")
 		}
-		roleOf := func(want string) int {
-			for pid, role := range fixturePIDs(e.pidDir) {
+		roleOf := func(want string) proc {
+			for p, role := range fixturePIDs(e.pidDir) {
 				if role == want {
-					return pid
+					return p
 				}
 			}
-			return 0
+			return proc{}
 		}
 		waitFor(t, waitLong, "the spawned children to record their pids", func() (bool, string) {
-			return roleOf("sleep") > 0 && (runtime.GOOS == "windows" || roleOf("sleep-nohup") > 0), ""
+			return roleOf("sleep").pid > 0 && (runtime.GOOS == "windows" || roleOf("sleep-nohup").pid > 0), ""
 		})
 		same(t, e, "KillServer()", e.m.KillServer(), error(nil))
-		if nohup := roleOf("sleep-nohup"); nohup > 0 {
+		if nohup := roleOf("sleep-nohup"); nohup.pid > 0 {
 			deadline := time.Now().Add(5 * time.Second)
 			for alive(nohup) && time.Now().Before(deadline) {
 				time.Sleep(20 * time.Millisecond)
 			}
-			differ(t, e, "kill-server-sigkill", "SIGHUP-ignoring child of a pane's program alive after KillServer", alive(nohup), false, true)
-			kill(nohup) // the built-in survivor, so the checks below see the rest
+			same(t, e, "SIGHUP-ignoring child of a pane's program alive after KillServer", alive(nohup), false)
+			kill(nohup)
 		}
 		waitFor(t, waitLong, "HasSession() false", func() (bool, string) { return !e.m.HasSession(), "" })
-		waitFor(t, waitLong, "server process to exit", func() (bool, string) { return !alive(e.serverPID), "" })
+		waitFor(t, waitLong, "server process to exit", func() (bool, string) { return !alive(e.server), "" })
 		sock := e.socketPaths()[0]
 		_, err := os.Lstat(sock)
 		same(t, e, "socket file left after KillServer", err == nil, false)
 		if e.builtin() {
-			// The log is removed on a clean exit on Unix; on Windows it stays
-			// (known bug windows-log-left).
-			logPath := e.socketPaths()[2]
-			waitFor(t, waitLong, "log to settle", func() (bool, string) {
-				_, err := os.Lstat(logPath)
-				return err != nil || runtime.GOOS == "windows", ""
-			})
-			_, err := os.Lstat(logPath)
-			osBug(t, e, "windows-log-left", "server log file after a clean exit", err == nil, runtime.GOOS == "windows")
+			// The server removes its own files on a clean exit, its log
+			// included, on every OS; the process has exited, so they are gone.
+			for _, p := range e.socketPaths() {
+				_, err := os.Lstat(p)
+				same(t, e, "file left after the server exited: "+filepath.Base(p), err == nil, false)
+			}
 		}
-		for pid, role := range fixturePIDs(e.pidDir) {
-			waitFor(t, waitLong, role+" to die with the server", func() (bool, string) { return !alive(pid), "" })
+		for p, role := range fixturePIDs(e.pidDir) {
+			waitFor(t, waitLong, role+" to die with the server", func() (bool, string) { return !alive(p), "" })
 		}
 		_, err = e.m.ListManaged()
 		same(t, e, "ListManaged() after KillServer", errClass(err), "no-server")
@@ -566,38 +562,77 @@ func TestPaneTTY(t *testing.T) {
 // TestKillServerAfterConcurrentStart — KillServer right after concurrent
 // EnsureSession calls on a fresh endpoint.
 //
-// Contract: once KillServer has returned and the server has gone, no server
-// answers on the endpoint again unless someone starts one. The built-in
-// backend breaks it intermittently (known bug late-server-revival): every
-// losing EnsureSession spawns a server process, and one still starting when
-// the winner is killed takes the endpoint over. Run with
-// PMXCONF_KNOWN_BUGS=1 to reproduce it.
+// Contract: a burst of concurrent EnsureSession calls all succeed and bring up
+// exactly one server (built-in: exactly one server process is ever started
+// for the burst, so N agents starting at once do not spawn N servers). Once
+// KillServer has returned and that server has gone, no server answers on the
+// endpoint again, and no server process for it is alive or starts, until
+// someone calls EnsureSession again.
 func TestKillServerAfterConcurrentStart(t *testing.T) {
 	eachBackendRaw(t, func(t *testing.T, e *endpoint) {
-		if e.builtin() && os.Getenv("PMXCONF_KNOWN_BUGS") == "" {
-			t.Skip("known bug late-server-revival (deviations_test.go); PMXCONF_KNOWN_BUGS=1 runs it")
-		}
-		rounds := 3
-		if os.Getenv("PMXCONF_KNOWN_BUGS") != "" {
-			rounds = 10 // the revival shows in about half of the rounds
-		}
-		for round := 0; round < rounds; round++ {
-			var wg sync.WaitGroup
-			for i := 0; i < 8; i++ {
-				wg.Add(1)
-				go func() { defer wg.Done(); _ = e.m.EnsureSession() }()
-			}
-			wg.Wait()
-			if err := e.m.KillServer(); err != nil {
-				t.Fatalf("round %d: KillServer: %v", round, err)
-			}
-			waitFor(t, waitLong, "HasSession() false", func() (bool, string) { return !e.m.HasSession(), "" })
-			time.Sleep(1500 * time.Millisecond)
-			if e.m.HasSession() {
-				t.Errorf("round %d (%s): a server answers again 1.5s after KillServer", round, e.kind)
-				_ = e.m.KillServer()
-				waitFor(t, waitLong, "revived server to stop", func() (bool, string) { return !e.m.HasSession(), "" })
-			}
-		}
+		concurrentStartKill(t, e, 3, 1500*time.Millisecond)
 	})
+}
+
+// TestKillServerAfterConcurrentStartStress — the same contract over many
+// rounds (PMXCONF_STRESS_ROUNDS, default 20); run it under -race. Before the
+// fix the built-in backend revived a server in about a third of the rounds.
+func TestKillServerAfterConcurrentStartStress(t *testing.T) {
+	rounds := 20
+	if v := os.Getenv("PMXCONF_STRESS_ROUNDS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			t.Fatalf("PMXCONF_STRESS_ROUNDS=%q: want a positive number", v)
+		}
+		rounds = n
+	}
+	eachBackendRaw(t, func(t *testing.T, e *endpoint) {
+		concurrentStartKill(t, e, rounds, 500*time.Millisecond)
+	})
+}
+
+// concurrentStartKill runs rounds of: 8 concurrent EnsureSession calls, one
+// KillServer, then settle to let any straggler show itself.
+func concurrentStartKill(t *testing.T, e *endpoint, rounds int, settle time.Duration) {
+	t.Helper()
+	const starters = 8
+	for round := 0; round < rounds; round++ {
+		before := len(e.spawnedServers())
+		var wg sync.WaitGroup
+		errs := make([]error, starters)
+		for i := range errs {
+			wg.Add(1)
+			go func() { defer wg.Done(); errs[i] = e.m.EnsureSession() }()
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: concurrent EnsureSession #%d: %v", round, i, err)
+			}
+		}
+		if e.builtin() {
+			same(t, e, fmt.Sprintf("round %d: server processes started by %d concurrent EnsureSession calls", round, starters),
+				len(e.spawnedServers())-before, 1)
+		}
+		if err := e.m.KillServer(); err != nil {
+			t.Fatalf("round %d: KillServer: %v", round, err)
+		}
+		waitFor(t, waitLong, "HasSession() false", func() (bool, string) { return !e.m.HasSession(), "" })
+		waitFor(t, waitLong, "every server process to exit", func() (bool, string) {
+			for _, p := range e.spawnedServers() {
+				if alive(p) {
+					return false, fmt.Sprintf("server %v alive", p)
+				}
+			}
+			return true, ""
+		})
+		spawned := len(e.spawnedServers())
+		time.Sleep(settle)
+		if e.m.HasSession() {
+			t.Errorf("round %d (%s): a server answers again %s after KillServer", round, e.kind, settle)
+			_ = e.m.KillServer()
+			waitFor(t, waitLong, "revived server to stop", func() (bool, string) { return !e.m.HasSession(), "" })
+		}
+		same(t, e, fmt.Sprintf("round %d: server processes started after KillServer", round), len(e.spawnedServers())-spawned, 0)
+	}
 }

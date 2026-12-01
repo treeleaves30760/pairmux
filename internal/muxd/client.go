@@ -168,22 +168,37 @@ func (c *Client) ServerPID() (int, error) {
 }
 
 // EnsureSession starts the endpoint's server unless one is already running.
+//
+// Starting is serialized among clients by the start lock (startlock.go): only
+// the holder spawns, after a ping under the lock still finds no server, and it
+// keeps the lock until its server answers. If that server has not answered
+// by startWait it is killed, so it cannot appear later.
 func (c *Client) EnsureSession() error {
 	if _, err := c.call(request{Op: "ping"}); err == nil {
 		return nil
 	} else if !errors.Is(err, ErrNoServer) {
 		return err
 	}
-	if err := spawnServer(c.Socket); err != nil {
+	release := lockStart(c.Socket, true)
+	defer release()
+	if _, err := c.call(request{Op: "ping"}); err == nil {
+		return nil // another client started it while this one waited
+	} else if !errors.Is(err, ErrNoServer) {
+		return err
+	}
+	sp, err := spawnServer(c.Socket)
+	if err != nil {
 		return fmt.Errorf("built-in multiplexer: start server: %w", err)
 	}
 	deadline := time.Now().Add(startWait)
 	for {
 		_, err := c.call(request{Op: "ping"})
 		if err == nil {
+			sp.release()
 			return nil
 		}
 		if !time.Now().Before(deadline) {
+			sp.abandon()
 			hint := ""
 			if base, berr := rundir.FileBase(c.Socket); berr == nil {
 				if d, derr := rundir.Dir(); derr == nil {
@@ -344,8 +359,13 @@ func (c *Client) HasSession() bool {
 	return err == nil
 }
 
-// KillServer stops the endpoint's server and every terminal on it.
+// KillServer stops the endpoint's server and every terminal on it. It takes
+// the start lock first, so a start in progress finishes and its server is the
+// one stopped: once KillServer returns, no server answers on the endpoint
+// until someone starts one again.
 func (c *Client) KillServer() error {
+	release := lockStart(c.Socket, false)
+	defer release()
 	_, err := c.call(request{Op: "kill-server"})
 	return err
 }

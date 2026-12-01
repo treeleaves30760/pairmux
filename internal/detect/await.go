@@ -448,7 +448,7 @@ func waitCompletionCorrelated(j *journal.Journal, from int64, timeout, poll time
 		if heldD != nil && !now.Before(graceUntil) {
 			return doneResult(*heldD), nil
 		}
-		if stopOnPrompt {
+		if stopOnPrompt && promptCheckDue(off, from, heldD != nil) {
 			if status, prompt := Classify(j, core.StatusRunning, core.ModeHooks, tty); status == core.StatusAwaitingInput {
 				return RunResult{
 					Outcome: OutcomeAwaitingInput, ExitCode: -1, MarkStart: -1,

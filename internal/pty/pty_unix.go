@@ -32,6 +32,9 @@ const drainMax = 2 * time.Second
 // killGrace is how long a SIGHUP'd terminal has to exit before SIGKILL.
 const killGrace = 2 * time.Second
 
+// killPoll is how often Kill checks whether the hung-up group has emptied.
+const killPoll = 20 * time.Millisecond
+
 // unixPty keeps the slave end open in this process as well as in the child.
 // Closing it here would make the master report EOF/EIO as soon as the last
 // child-side descriptor closes, and on darwin that can discard output still
@@ -45,7 +48,8 @@ type unixPty struct {
 	cmd    *exec.Cmd
 
 	exited   chan struct{}
-	exitedAt time.Time // set before exited is closed
+	killed   chan struct{} // closed when Kill's escalation has finished
+	exitedAt time.Time     // set before exited is closed
 	code     int
 	waitErr  error
 	killOnce sync.Once
@@ -94,7 +98,7 @@ func start(o Options) (Pty, error) {
 		slave.Close()
 		return fail(fmt.Errorf("pty: start %s: %w", o.Argv[0], err))
 	}
-	p := &unixPty{master: master, slave: slave, tty: tty, cmd: cmd, exited: make(chan struct{})}
+	p := &unixPty{master: master, slave: slave, tty: tty, cmd: cmd, exited: make(chan struct{}), killed: make(chan struct{})}
 	go p.reap()
 	return p, nil
 }
@@ -177,18 +181,31 @@ func (p *unixPty) Exited() <-chan struct{} { return p.exited }
 // does: SIGHUP (with SIGCONT, so a stopped job can act on it) to the program's
 // process group, then SIGKILL to whatever is left of the group after
 // killGrace — including members that outlived a leader which did exit.
+// Killed is closed as soon as the group is empty, or once SIGKILL is sent.
 func (p *unixPty) Kill() error {
 	p.killOnce.Do(func() {
 		pid := p.cmd.Process.Pid
 		_ = syscall.Kill(-pid, syscall.SIGHUP)
 		_ = syscall.Kill(-pid, syscall.SIGCONT)
 		go func() {
-			time.Sleep(killGrace)
+			defer close(p.killed)
+			deadline := time.Now().Add(killGrace)
+			for time.Now().Before(deadline) {
+				// ESRCH: no process is left in the group. Stopping here also
+				// keeps a later SIGKILL from reaching a group id that has
+				// since been reused.
+				if err := syscall.Kill(-pid, 0); errors.Is(err, syscall.ESRCH) {
+					return
+				}
+				time.Sleep(killPoll)
+			}
 			_ = syscall.Kill(-pid, syscall.SIGKILL)
 		}()
 	})
 	return nil
 }
+
+func (p *unixPty) Killed() <-chan struct{} { return p.killed }
 
 func (p *unixPty) Close() error {
 	p.closeMu.Lock()
