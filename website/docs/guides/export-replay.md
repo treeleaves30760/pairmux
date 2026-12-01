@@ -162,6 +162,18 @@ text a program rewrites in place reads as one run), and once with a carriage ret
 and other controls as spaces (so `s\bsk-…`, the way zsh echoes a keystroke, still starts a word).
 Masks from both are combined.
 
+A line of that text ends where the screen's line does, not only at a newline. Export follows the
+cursor with pairmux's own terminal emulator, and a cursor move to another row, a jump of more than
+three columns along the row, or a cleared screen ends the line just as a newline does. So "the rest
+of the line" after `Password:` is what is on that row next to the prompt: rows a program paints
+afterwards (another tmux pane, a status bar) are not masked because of it. The secret-prompt rule
+also opens an answer field on the prompt's row, from the column after the prompt. Text drawn
+there later is masked wherever its bytes are in the stream, so an answer a program echoes after
+moving the cursor elsewhere and back, or a password field a TUI redraws on every key, stays masked.
+The field ends when its row is left by a line feed, redrawn from before the field, or the screen
+is cleared or switched; text drawn further right on the same row (a pane beside it) is outside
+it.
+
 Each masked character becomes as many fill characters as it was cells wide: `*` for secrets, `#`
 for identity. The layout of the replay is unchanged. The same redacted stream feeds both formats,
 and command lines and notes, which are content too, pass through the same rules.
@@ -175,7 +187,7 @@ kitty keyboard mode changes. Bytes that are not UTF-8 become U+FFFD.
 
 | rule | masks |
 |---|---|
-| `secret-prompt` | the rest of a line after a password-style prompt (`Password:`, `Enter API token:`, `密碼：`…, the wording pairmux uses to detect secret prompts, plus `PAIRMUX_SECRET_PROMPT_RE`): what a human or agent typed into a prompt that echoes |
+| `secret-prompt` | the rest of the prompt's row, and later text drawn in the answer field on that row, after a password-style prompt (`Password:`, `Enter API token:`, `密碼：`…, the wording pairmux uses to detect secret prompts, plus `PAIRMUX_SECRET_PROMPT_RE`): what a human or agent typed into a prompt that echoes |
 | `pem-private-key` | `-----BEGIN … PRIVATE KEY-----` through its END line |
 | `aws-access-key` | `AKIA…`, `ASIA…` key IDs |
 | `github-token` | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_` and what follows, at any length |
@@ -214,8 +226,21 @@ masked as a word: it would match too much. The identity masked is the one of the
 - **Encoded or transformed secrets**: base64 of a token, a token in a QR code or box drawing.
 - **Identity in other forms**: an abbreviated path (`~/…` is fine; `/U/m/…` is not), a full name,
   an email address, another machine's names, an IP address.
+- **An answer drawn on another row** than its prompt (a field below its label), or more than three
+  columns away from the prompt or from what was already typed.
 - **Secrets longer than about 16 KB of text**, or held back by more than 1 MB of escape sequences,
   may be cut where the streaming window commits.
+
+### What redaction masks that it need not
+
+- **Command lines and output that contain prompt or assignment wording** (`printf 'Password: …'`,
+  `token: …` in JSON or YAML): the rest of that row is masked.
+- **Text later drawn right after a prompt on its row**, while the answer field is open: a form
+  whose `Password:` label stays on screen masks whatever the program redraws next to it.
+- **Identity words inside ordinary output**: a user or host name that is also a common word.
+
+The cursor is followed on the size the export starts with; a pane resized during the recording can
+put a field on the wrong row until the screen is redrawn.
 
 ## Formats at a glance
 
