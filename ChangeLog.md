@@ -182,6 +182,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The embedded skill matches the new retry hint.** Its references now say that a timed-out
+  `wait --human` retries with `--notify` added when it was missing, and that `<command> --help` is
+  plain text. The top-level help lists `wait --note` and several terminal names, and mentions
+  `<command> --help`.
+
 - **The embedded skill covers the 1.8 commands.** `skills/pairmux/` is synced from pairmux-skills.
   Its most important addition is a rule for `pending-approval`: nothing ran, so the agent must not
   retry, rephrase or reroute the command (its own shell, a script, `send`), and blocks with the

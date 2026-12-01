@@ -319,7 +319,7 @@ agent commands:
   new   [--name N] [--cwd D] [--cmd "..."]         create a terminal            e.g. pairmux new --name build
   run   <name> "<cmd>" [--timeout 60s] [--head N] [--tail N]  run and wait      e.g. pairmux run build "make -j4"
   peek  <name> [--screen | --diff | --tail N]      recent output + status       e.g. pairmux peek build
-  wait  <name> [--idle MS] [--stable MS] [--pattern RE] [--done] [--human] [--notify] [--timeout D]  e.g. pairmux wait build --done
+  wait  <name>[,<name>] [--idle MS] [--stable MS] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout D]  e.g. pairmux wait build --done
   send  <name> [--text S] [--key K] [--enter]      send input to a program      e.g. pairmux send build --text y --enter
   log   <name> [--cmd N|--grep RE|--range A:B|A:end] bounded tail or selection  e.g. pairmux log build --cmd 2
   ls    [--tree] [--plain]                         list terminals + status      e.g. pairmux ls --tree
@@ -353,7 +353,7 @@ name one by path from where you stand — worker/tests is terminal tests in the
 layer worker drives. inside a terminal you may drive its layer and below only;
 upward, report is the one channel. the top belongs to the human.
 add --json anywhere for machine-readable envelopes from ordinary CLI commands
-(attach/watch are interactive, help is plain text, and mcp serve uses JSON-RPC).
+(attach/watch are interactive, help and <command> --help are plain text, mcp serve uses JSON-RPC).
 put -- before a command that itself contains --json or --socket.
 `
 

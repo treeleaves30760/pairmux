@@ -238,7 +238,8 @@ A prompt does **not** end a `--pattern`- or `--done`-only wait, and never ends a
 `--note`, `--human`, and an explicit `--idle` to race requested conditions; the first one satisfied wins. A
 pane that dies while any wait is in flight ends it as `dead`. **A `timeout` is not a failure**: the
 `next` repeats that exact wait — same condition flags — with double the deadline, and never under
-`300s` for a handoff. For ordinary startup, that longer hint is not automatic escalation: inspect
+`300s` for a handoff; a handoff's retry also adds `--notify` if the first wait lacked it (the human has
+not come). For ordinary startup, that longer hint is not automatic escalation: inspect
 returned output/status or a safe `peek`, and choose the next bounded observation based on the expected
 first meaningful signal. Verify healthy startup before unrelated work or a long wait; silence and
 `running` alone are insufficient. Long subscriptions (for example 600s) remain appropriate after
@@ -255,8 +256,8 @@ of journal secrecy: echoed secrets can persist. Never put credentials in notes; 
 
 For human handoffs, keep the default 300s or a single valid duration of at least 300s; they are excluded
 from the 30s startup rule. If the shell/tool client interrupts, immediately repeat the same handoff wait.
-On timeout, repeat the same conditions with the longer deadline in `next`, not an action that types the
-secret or reads its span.
+On timeout, repeat the same conditions with the longer deadline in `next` (it adds `--notify` if that
+was missing), not an action that types the secret or reads its span.
 
 Read-only: records nothing, takes no writer lock; concurrent observers can wait on the same terminal.
 ```json
