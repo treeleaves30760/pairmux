@@ -2,12 +2,12 @@
 
 **English** · [繁體中文](README.zh-TW.md)
 
-<p align="center">
-  <img src="assets/promo/banner-1280x640.png" alt="pairmux: your agent drives the terminal, you take over when it matters. An agent tree in the pairmux TUI and an ssh password prompt handed to a human" width="100%">
-</p>
-
 **When your AI agent gets stuck at an `ssh` password, a `sudo` prompt, a REPL or a full-screen
 program, you attach to the same terminal, type, and hand it back. The agent carries on.**
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/treeleaves30760/pairmux/main/assets/demo/handoff.gif" alt="A recorded terminal split in two. Left, the agent: pairmux run deploy stops at a password prompt with status awaiting-input and the advice not to type secrets, so the agent runs pairmux wait deploy --human --notify and blocks. Right, you: pairmux attach deploy shows the same terminal at its password prompt; you type the password, nothing is echoed, and the deploy finishes. The agent's wait returns done, and it runs its next command in the same terminal." width="100%">
+</p>
 
 pairmux gives coding agents real terminals that keep their state between commands, and commands
 that wait until something actually happened: the command finished, a prompt appeared, or time ran

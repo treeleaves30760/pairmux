@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The README opens with a recording of the handoff.** An agent's `pairmux run` stops at a
+  password prompt (`awaiting-input`), it hands off with `wait --human --notify`, a human runs
+  `pairmux attach` on the same terminal and types the password, and the agent's wait returns and it
+  carries on. It replaces the static banner at the top of both READMEs (the banner images stay in
+  `assets/promo/`). The commands and output are real; only the deploy script is a stand-in, because
+  there is no staging host. `assets/demo/record.sh` records it again: pairmux records a two-pane
+  tmux screen in a built-in terminal, `pairmux export --cast` writes `assets/demo/handoff.cast`, and
+  agg renders `assets/demo/handoff.gif`. It needs Go, tmux and agg, and runs with a throwaway home
+  directory, its own pairmux servers and a neutral prompt.
 - **`wait --stable MS` waits for a full-screen program's screen to stop changing.** An agent
   driving another agent's terminal UI could not tell when it had settled: the program repaints
   identical frames, moves the cursor and refreshes its status line, so `wait --idle` (byte-stream
