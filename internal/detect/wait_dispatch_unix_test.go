@@ -15,7 +15,13 @@ import (
 
 // rawParkedTTY starts a program that does what an idle bash or zsh does at its
 // prompt — line editor on (ICANON and ECHO off), blocked waiting for a key —
-// and returns its terminal once detection sees it that way.
+// and returns its terminal once detection has seen it that way.
+//
+// Seen once, not settled: for the first milliseconds after `exec sleep 60` the
+// new program is still loading, off the CPU one moment and on it the next, so
+// the terminal can read parked here and working on the caller's next look. A
+// caller that needs the parked reading at a given moment must ask until it
+// gets it.
 func rawParkedTTY(t *testing.T) string {
 	t.Helper()
 	p, err := pty.Start(pty.Options{
@@ -88,9 +94,20 @@ func TestRunIgnoresThePromptItTypedAt(t *testing.T) {
 	idlePrompt(t, j)
 
 	// The setup does reach the branch in question: an idle line editor alone
-	// classifies as an inferred raw-mode prompt.
-	if st, p := Classify(j, core.StatusRunning, core.ModeHooks, tty); st != core.StatusAwaitingInput || !p.Raw {
-		t.Fatalf("precondition: Classify = %v %+v, want an inferred raw prompt", st, p)
+	// classifies as an inferred raw-mode prompt. Asked until it does rather
+	// than once: a single look can land on the program's start-up (see
+	// rawParkedTTY), which on a loaded machine failed this check, not the
+	// behaviour below. The waits after it never ask Classify while the guard
+	// holds, so what they prove does not depend on when this one succeeded.
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		st, p := Classify(j, core.StatusRunning, core.ModeHooks, tty)
+		if st == core.StatusAwaitingInput && p.Raw {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("precondition: Classify = %v %+v, want an inferred raw prompt", st, p)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	from := j.Size() // the command was typed here; nothing has come back yet
