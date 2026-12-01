@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -117,6 +118,29 @@ type Event struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// ExportInfo describes a file written by `pairmux export`.
+type ExportInfo struct {
+	Path   string `json:"path"` // "-" for stdout
+	Format string `json:"format"`
+	Bytes  int64  `json:"bytes"`
+	// Timing says where the replay's times come from: recorded (the built-in
+	// backend's raw.timing), reconstructed (estimated between journal events)
+	// or mixed.
+	Timing     string `json:"timing"`
+	DurationMS int64  `json:"duration_ms"`
+	Events     int    `json:"events,omitempty"` // cast events
+	Frames     int    `json:"frames,omitempty"` // HTML screen frames
+	Markers    int    `json:"markers,omitempty"`
+	FromOffset int64  `json:"from_offset"`
+	ToOffset   int64  `json:"to_offset"`
+	// Redacted is false only for --no-redact. Masked counts matches per rule;
+	// DroppedSequences counts escape sequences and strings removed (OSC, DCS,
+	// device queries), which happens even without redaction.
+	Redacted         bool           `json:"redacted"`
+	Masked           map[string]int `json:"masked,omitempty"`
+	DroppedSequences int            `json:"dropped_sequences,omitempty"`
+}
+
 // Delivery is one outcome of summoning the human (wait --notify, notify
 // test): the desktop notification, or one off-desk target. Target never
 // carries a credential — an off-desk target is its kind plus scheme and host
@@ -154,6 +178,7 @@ type Envelope struct {
 	Events     []Event       `json:"events,omitempty"`   // fleet changes (events --wait)
 	Approval   *Approval     `json:"approval,omitempty"` // approval request or policy match
 	Notified   []Delivery    `json:"notified,omitempty"` // how the human was summoned (wait --notify)
+	Export     *ExportInfo   `json:"export,omitempty"`   // export: the file written
 	Next       []string      `json:"next,omitempty"`
 	Error      *ErrInfo      `json:"error,omitempty"`
 }
@@ -269,6 +294,10 @@ func human(e Envelope) string {
 		b.WriteByte('\n')
 	}
 
+	if x := e.Export; x != nil {
+		writeExport(&b, x)
+	}
+
 	// Output block.
 	if e.Output != "" {
 		b.WriteString(e.Output)
@@ -356,6 +385,42 @@ func human(e Envelope) string {
 	}
 
 	return b.String()
+}
+
+// writeExport renders an export's summary.
+func writeExport(b *strings.Builder, x *ExportInfo) {
+	fmt.Fprintf(b, "  file      %s (%s, %d bytes)\n", x.Path, x.Format, x.Bytes)
+	fmt.Fprintf(b, "  replay    %s, timing %s\n", (time.Duration(x.DurationMS) * time.Millisecond).Round(time.Millisecond), x.Timing)
+	if x.Events > 0 {
+		fmt.Fprintf(b, "  events    %d\n", x.Events)
+	}
+	if x.Frames > 0 {
+		fmt.Fprintf(b, "  frames    %d\n", x.Frames)
+	}
+	fmt.Fprintf(b, "  journal   bytes %d-%d, %d marker(s)\n", x.FromOffset, x.ToOffset, x.Markers)
+	if !x.Redacted {
+		b.WriteString("  redaction OFF (--no-redact)\n")
+	} else {
+		keys := make([]string, 0, len(x.Masked))
+		total := 0
+		for k, n := range x.Masked {
+			keys = append(keys, k)
+			total += n
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			parts = append(parts, fmt.Sprintf("%s %d", k, x.Masked[k]))
+		}
+		fmt.Fprintf(b, "  masked    %d", total)
+		if len(parts) > 0 {
+			b.WriteString(" (" + strings.Join(parts, ", ") + ")")
+		}
+		b.WriteByte('\n')
+	}
+	if x.DroppedSequences > 0 {
+		fmt.Fprintf(b, "  dropped   %d escape sequence(s)/string(s)\n", x.DroppedSequences)
+	}
 }
 
 // truncEllipsis matches the marker shape.Truncate uses.
