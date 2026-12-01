@@ -225,7 +225,7 @@ func TestFit(t *testing.T) {
 			t.Skip("built-in server stopped during TestFit on Windows: see the log above")
 		}
 		same(t, e, "FitPane(exited pane) error class", errClass(e.m.FitPane(gone.id, 80, 24)), "error")
-		differ(t, e, "display-missing-pane", "UnfitPane(exited pane) error class", errClass(e.m.UnfitPane(gone.id)), "nil", "error")
+		same(t, e, "UnfitPane(exited pane) error class", errClass(e.m.UnfitPane(gone.id)), "error")
 	})
 }
 

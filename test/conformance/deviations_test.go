@@ -110,13 +110,9 @@ var deviations = []deviation{
 		Cause: "internal/tmux/extra.go:59 internal/muxd/server.go:449-453"},
 
 	// Errors.
-	{ID: "missing-pane-message", Summary: "the text of a missing-pane error (class is the same: a plain error)",
-		Tmux: "\"no such pane\" (set-option) or \"tmux: unexpected pane screen\" (PaneScreen/FitPane)", Builtin: "\"can't find pane\"",
-		Cause: "internal/tmux/tmux.go:249 internal/tmux/fit.go:56"},
-	{ID: "display-missing-pane", Bug: true,
-		Summary: "BUG: tmux `display -t <missing pane>` succeeds with empty output, so PaneTTY returns \"\", PaneAudience (0,false) and UnfitPane nil for a pane that does not exist",
-		Tmux:    "no error", Builtin: "error \"can't find pane\"",
-		Cause: "internal/tmux/extra.go:43 internal/tmux/extra.go:59 internal/tmux/fit.go:113-117"},
+	{ID: "missing-pane-message", Summary: "the text of a missing-pane error from SetPaneOption (class is the same: a plain error)",
+		Tmux: "\"no such pane\" (tmux's set-option wording)", Builtin: "\"can't find pane\"",
+		Cause: "internal/tmux/tmux.go:275"},
 	{ID: "screen-unsupported", Summary: "PaneScreen on a multiplexer too old for fitting",
 		Tmux: "succeeds (display needs no new feature)", Builtin: "ErrFitUnsupported from an older server",
 		Cause: "internal/muxd/client.go:376-381"},

@@ -40,7 +40,7 @@ func (c *Client) KillServer() error {
 // tmux round-trip for it on every poll would scale with the number of agents
 // watching the terminal.
 func (c *Client) PaneTTY(paneID string) (string, error) {
-	out, err := c.run("display", "-p", "-t", paneID, "-F", "#{pane_tty}")
+	out, err := c.displayPane(paneID, "#{pane_tty}")
 	if err != nil {
 		return "", err
 	}
@@ -56,7 +56,7 @@ func (c *Client) PaneTTY(paneID string) (string, error) {
 // keyboard: their keystrokes go straight to the pane, so the most an agent can
 // be told is that it is sharing the input line with someone.
 func (c *Client) PaneAudience(paneID string) (attached int, active bool, err error) {
-	out, err := c.run("display", "-p", "-t", paneID, "-F", "#{session_attached} #{window_active}")
+	out, err := c.displayPane(paneID, "#{session_attached} #{window_active}")
 	if err != nil {
 		return 0, false, err
 	}

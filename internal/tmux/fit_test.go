@@ -28,7 +28,7 @@ func TestParseScreen(t *testing.T) {
 // fit; nothing is resized while a client is attached.
 func TestFitArgv(t *testing.T) {
 	pid := strconv.Itoa(os.Getpid())
-	r := &recRunner{outs: []string{"220 50 0 0 0 0 0 \n", ""}}
+	r := &recRunner{outs: []string{"%3|220 50 0 0 0 0 0 \n", ""}}
 	if err := newClient(r).FitPane("%3", 97, 34); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestFitArgv(t *testing.T) {
 		t.Fatalf("first fit argv\n got %q\nwant %q", r.calls[1], want)
 	}
 
-	r = &recRunner{outs: []string{"97 34 0 0 0 0 0 220x50\n", ""}}
+	r = &recRunner{outs: []string{"%3|97 34 0 0 0 0 0 220x50\n", ""}}
 	if err := newClient(r).FitPane("%3", 97, 34); err != nil {
 		t.Fatal(err)
 	}
@@ -47,12 +47,12 @@ func TestFitArgv(t *testing.T) {
 		t.Fatalf("renewal argv %q", r.calls[1])
 	}
 
-	r = &recRunner{outs: []string{"150 40 0 0 0 1 0 \n"}}
+	r = &recRunner{outs: []string{"%3|150 40 0 0 0 1 0 \n"}}
 	if err := newClient(r).FitPane("%3", 97, 34); !errors.Is(err, mux.ErrPaneWatched) || len(r.calls) != 1 {
 		t.Fatalf("attached: %v after %d calls", err, len(r.calls))
 	}
 
-	r = &recRunner{outs: []string{"220 50 0 0 0 0 0 \n"}, errs: []error{nil, errors.New("tmux: unknown command: resize-window")}}
+	r = &recRunner{outs: []string{"%3|220 50 0 0 0 0 0 \n"}, errs: []error{nil, errors.New("tmux: unknown command: resize-window")}}
 	if err := newClient(r).FitPane("%3", 97, 34); !errors.Is(err, mux.ErrFitUnsupported) {
 		t.Fatalf("old tmux: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestUnfitArgv(t *testing.T) {
 	unset := []string{"set-option", "-w", "-u", "-t", "%3", "window-size", ";",
 		"set-option", "-w", "-u", "-t", "%3", "@pairmux_fit", ";",
 		"set-option", "-w", "-u", "-t", "%3", "@pairmux_fit_pid"}
-	r := &recRunner{outs: []string{"0 220x50\n", ""}}
+	r := &recRunner{outs: []string{"%3|0 220x50\n", ""}}
 	if err := newClient(r).UnfitPane("%3"); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestUnfitArgv(t *testing.T) {
 		t.Fatalf("unfit argv\n got %q\nwant %q", r.calls[1], want)
 	}
 	// Attached meanwhile: only hand the size back to the client.
-	r = &recRunner{outs: []string{"1 220x50\n", ""}}
+	r = &recRunner{outs: []string{"%3|1 220x50\n", ""}}
 	if err := newClient(r).UnfitPane("%3"); err != nil {
 		t.Fatal(err)
 	}
@@ -79,19 +79,19 @@ func TestUnfitArgv(t *testing.T) {
 		t.Fatalf("attached unfit argv %q", r.calls[1])
 	}
 	// Not fitted: nothing to do.
-	r = &recRunner{outs: []string{"0 \n"}}
+	r = &recRunner{outs: []string{"%3|0 \n"}}
 	if err := newClient(r).UnfitPane("%3"); err != nil || len(r.calls) != 1 {
 		t.Fatalf("unfitted: %v, %d calls", err, len(r.calls))
 	}
 }
 
 func TestReleaseFitsKeepsLiveOwners(t *testing.T) {
-	r := &recRunner{outs: []string{"%1 100 220x50\n%2  \n%3 200 220x50\n", "0 220x50\n", ""}}
+	r := &recRunner{outs: []string{"%1 100 220x50\n%2  \n%3 200 220x50\n", "%3|0 220x50\n", ""}}
 	err := newClient(r).ReleaseFits(func(pid int) bool { return pid == 100 })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.calls) != 3 || r.calls[1][len(r.calls[1])-1] != "#{session_attached} #{@pairmux_fit}" || r.calls[1][6] != "%3" {
+	if len(r.calls) != 3 || r.calls[1][len(r.calls[1])-1] != "#{pane_id}|#{session_attached} #{@pairmux_fit}" || r.calls[1][6] != "%3" {
 		t.Fatalf("calls %q", r.calls)
 	}
 }
