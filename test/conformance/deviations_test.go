@@ -123,10 +123,4 @@ var deviations = []deviation{
 	{ID: "unfit-unsupported", Summary: "UnfitPane on a multiplexer too old for fitting",
 		Tmux: "the raw tmux error (not mapped to ErrFitUnsupported)", Builtin: "ErrFitUnsupported",
 		Cause: "internal/tmux/fit.go:131"},
-
-	// Teardown.
-	{ID: "tmux-socket-left", Bug: true,
-		Summary: "BUG: KillServer leaves the tmux socket file behind, so throwaway endpoints (doctor probes, nested layers) accumulate stale sockets",
-		Tmux:    "socket file remains after the server exits", Builtin: "socket, lock and log removed",
-		Cause: "internal/tmux/extra.go:32"},
 }

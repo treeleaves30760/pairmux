@@ -522,7 +522,7 @@ func TestKillServerKillsAll(t *testing.T) {
 		waitFor(t, waitLong, "server process to exit", func() (bool, string) { return !alive(e.serverPID), "" })
 		sock := e.socketPaths()[0]
 		_, err := os.Lstat(sock)
-		differ(t, e, "tmux-socket-left", "socket file after KillServer", err == nil, true, false)
+		same(t, e, "socket file left after KillServer", err == nil, false)
 		if e.builtin() {
 			// The log is removed on a clean exit on Unix; on Windows it stays
 			// (known bug windows-log-left).

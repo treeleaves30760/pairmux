@@ -59,6 +59,8 @@ type paneProcs interface {
 	// hangUp signals each group as the built-in backend does and returns once
 	// they are all gone or have been sent SIGKILL.
 	hangUp(groups []int)
+	// removeSocket removes a killed server's socket file (removeDeadSocket).
+	removeSocket(path string, serverPID int)
 }
 
 // procQuery is what selectGroups needs from the OS.
@@ -105,6 +107,33 @@ func parsePIDs(out string) []int {
 		}
 	}
 	return pids
+}
+
+// serverPanesFormat is what KillServer reads before it kills: the server's
+// pid and socket path (on every line) and each pane's pid.
+const serverPanesFormat = "#{pid} #{pane_pid} #{socket_path}"
+
+// parseServerPanes parses a list-panes -a -F serverPanesFormat answer. The
+// socket path is the rest of the line, so it may contain spaces.
+func parseServerPanes(out string) (serverPID int, panePIDs []int, socket string) {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.SplitN(line, " ", 3)
+		if len(f) != 3 {
+			continue
+		}
+		spid, err1 := strconv.Atoi(f[0])
+		ppid, err2 := strconv.Atoi(f[1])
+		if err1 != nil || err2 != nil || f[2] == "" {
+			continue
+		}
+		if serverPID == 0 {
+			serverPID, socket = spid, f[2]
+		}
+		if ppid > 0 {
+			panePIDs = append(panePIDs, ppid)
+		}
+	}
+	return serverPID, panePIDs, socket
 }
 
 // paneGroups lists the process groups of the panes list-panes args selects,

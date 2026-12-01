@@ -31,13 +31,29 @@ func (c *Client) HasSession() bool {
 // endpoint the caller is itself working on.
 //
 // Like KillWindowOf it also ends the process group of every pane's program,
-// which tmux's hang-up alone does not (see procs.go).
+// which tmux's hang-up alone does not (see procs.go). And it removes the
+// socket file, which tmux leaves behind, once the server has exited and no
+// other server has taken the path over (see removeDeadSocket).
 func (c *Client) KillServer() error {
-	groups := c.paneGroups("-a")
+	var (
+		groups    []int
+		serverPID int
+		sock      string
+	)
+	if c.procs != nil {
+		if out, err := c.run("list-panes", "-a", "-F", serverPanesFormat); err == nil {
+			var pids []int
+			serverPID, pids, sock = parseServerPanes(out)
+			groups = c.procs.groups(pids)
+		}
+	}
 	if _, err := c.run("kill-server"); err != nil {
 		return err
 	}
 	c.hangUp(groups)
+	if sock != "" {
+		c.procs.removeSocket(sock, serverPID)
+	}
 	return nil
 }
 

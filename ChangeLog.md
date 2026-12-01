@@ -176,6 +176,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SIGHUP) is left to finish, with its group, and is not signalled a second time. `kill` can take up
   to those seconds to return. Processes the program moved to another process group (a shell's
   jobs) are left to the program, on both backends.
+- **Killing a tmux server no longer leaves its socket file behind.** tmux's `kill-server` stops the
+  server but keeps the socket, so `doctor`'s probes and every torn-down nested layer left a stale
+  socket in the tmux socket directory. pairmux now removes it once the server process has exited,
+  holding tmux's own server-start lock and only if nothing answers on it, so a server another
+  client started on the same socket in the meantime keeps its socket.
 
 ## [1.7.0] - 2026-11-27
 

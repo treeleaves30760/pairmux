@@ -206,12 +206,6 @@ func (e *endpoint) shutdown(t *testing.T) {
 			}
 		}
 		for _, p := range e.socketPaths() {
-			if !e.builtin() {
-				// tmux leaves its socket file behind: known bug tmux-socket-left,
-				// asserted by TestKillServerKillsAll. Remove it to stay hermetic.
-				_ = os.Remove(p)
-				continue
-			}
 			if e.windowsLogLeft(p) {
 				continue
 			}
