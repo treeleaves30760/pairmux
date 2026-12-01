@@ -278,8 +278,13 @@ ci/audit/typecheck/build and mandoc lint. `skills/pairmux/` is byte-identical to
 GitHub Release, as for v0.6.0 and v0.7.0), tagged the same day after the PyPI
 upload. Its golden scenario self-test passed against the published 1.8.0 wheel on
 Windows in PR #13's [CI 46667689627](https://github.com/treeleaves30760/pairmux-skills/actions/runs/46667689627) and again on its merged main in
-[CI 46668795288](https://github.com/treeleaves30760/pairmux-skills/actions/runs/46668795288), where one Windows model-free harness test (M05) failed;
-that run has not been rerun.
+[CI 46668795288](https://github.com/treeleaves30760/pairmux-skills/actions/runs/46668795288). On that merged-main run one Windows model-free harness
+test (`test_m05_golden_and_in_place_sigint`) failed on the first attempt and
+passed on a rerun (attempt 2). The same test had failed once and passed on rerun
+on `pairmux-skills` PR #12 earlier that day
+([CI 46586595174](https://github.com/treeleaves30760/pairmux-skills/actions/runs/46586595174)). The v0.8.0 tag was created six seconds after the
+merge (14:33:43Z), before that run's first attempt had finished (14:38:24Z), so
+the tag was not gated on merged-main CI this time.
 [Release run 46665167403](https://github.com/treeleaves30760/pairmux/actions/runs/46665167403) passed `validate`, `windows-smoke` and `publish` on its
 first attempt: nine GitHub assets, six PyPI wheels and the Homebrew cask
 (`version "1.8.0"`, tap commit `c38e8fe`); the GitHub release was published at
