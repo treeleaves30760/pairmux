@@ -158,6 +158,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `wait --pattern`, `wait --done` output, the TUI preview and prompt detection all missed those
   lines. A run of `\r` immediately before `\n` is now read as the line ending. Views of the
   rendered screen were not affected.
+- **`run` in PowerShell no longer returns a history suggestion as output.** PSReadLine 2.1 and
+  later (the one pwsh 7 ships, and the one Windows PowerShell loads when started with pwsh 7's
+  `PSModulePath`) draws a dimmed suggestion from the history after each typed character. It
+  reached the journal between the typed command and its output, so `run ps "echo iter-2"` could
+  return `echo iter-29` followed by `iter-2`; repeated on the GitHub Windows runners, the test
+  failed 29 times in 100 on x64 and 17 in 100 on ARM64. pairmux's PowerShell integration now
+  turns inline prediction off (`Set-PSReadLineOption -PredictionSource None`) in the terminals it
+  starts; the user's profile and other shells are unchanged, and history is still saved.
+- **A Windows `cmd` notification target no longer misses its 5 s deadline on its first cmdlet.**
+  The first ordinary cmdlet in the command line (`Set-Content`, `Invoke-RestMethod`, ...) made
+  Windows PowerShell analyse the modules on `PSModulePath` to find it. On the GitHub Windows
+  runners, with the Az, AWS and Graph modules installed and the machine's `PSModulePath`, that
+  took 17 to 31 s on x64 while the module analysis cache was cold, and 22 to 29 s on ARM64 on
+  every call. The hook now imports the
+  two modules that hold those cmdlets from `$PSHOME` before the command line, and the same hook
+  took 0.2 to 0.4 s. A cmdlet from another module is still found the slow way; import that module
+  explicitly in the command line. The first PowerShell started on a freshly booted machine can
+  still take several seconds (2 to 4 s on the x64 runner, 9 to 23 s on ARM64).
 
 ## [1.7.0] - 2026-11-27
 
