@@ -301,6 +301,69 @@ userspace in Docker, and the Windows ARM64 binary is not run on real hardware.
 No tag or artifact was rebuilt or overwritten after PyPI publication. The tagged
 `ChangeLog.md` dates the release 2026-12-01, the day it was published.
 
+**v1.9.0 published and accepted (2026-12-02).** A release for programs that
+embed pairmux. `new -- <program> [args...]` starts a program terminal with an
+exact argv, and `--size`, `--env-stdin`, `--bare` and `--no-log` give it a size,
+an environment and a logging choice of its own; `new`, `peek` and `ls` report its
+`pid`, `cols` and `rows` while it runs and its `exit` once it has ended (PR #58).
+`attach --ignore-size` watches a terminal without resizing it, `attach --quiet`
+prints nothing when the attach ends and `send --hex` delivers exact bytes
+(PR #60); `kill --all --server` also stops the endpoint's server (PR #62). Fixed:
+a busy built-in server is no longer taken for an absent one (PR #61), and on tmux
+a program terminal whose program exits at once is reported dead instead of
+failing `new` (PR #58). PR #61 also writes the exit record before a terminal is
+listed dead and accepts Windows' per-drive variables (`=C:=C:\...`) in
+`--env-stdin`. PR #59 pins fixed versions for nine npm advisories in the docs
+site's tooling; one pin, websocket-driver 0.8.3, is outside sockjs's declared
+range (`^0.7.4`). PR #63 adds only the changelog and the docs' `v1.9.0+` marks.
+The annotated tag is fixed to merged-main commit `d3fece4` (PR #63), whose
+[CI 46848282307](https://github.com/treeleaves30760/pairmux/actions/runs/46848282307) and [Docs deployment 46848282451](https://github.com/treeleaves30760/pairmux/actions/runs/46848282451) passed before
+tagging. The tap credential check was not run before tagging this time; the cask
+update below succeeded.
+Three things went wrong on the way. The first program to embed the unreleased
+features found that a terminal could be listed dead before its exit record
+existed; main's own CI hit the same race at `255898c` (PR #62's merge), where
+`TestExitRecord/builtin` in the macOS built-in integration job saw no exit code
+([CI 46843084008](https://github.com/treeleaves30760/pairmux/actions/runs/46843084008)), and passed at `c6bb88b` after PR #61
+([CI 46843818898](https://github.com/treeleaves30760/pairmux/actions/runs/46843818898)). PR #61's first CI
+([46841286341](https://github.com/treeleaves30760/pairmux/actions/runs/46841286341)) failed one new test, `TestRefusedWithoutLockIsAbsent`,
+on ubuntu only: the test built a stale socket in a way that only looks stale on
+macOS. The test was fixed (`f2b4240`), not the code. PR #63's first CI attempt
+([46845075034](https://github.com/treeleaves30760/pairmux/actions/runs/46845075034)) failed Windows `TestPowerShellRunsAcrossScreenScroll` in
+the built-in integration job once and passed on a rerun (attempt 2). Separately,
+during development a manual test run without the isolation variables was
+reported to have created two short-lived windows in the maintainer's live default
+tmux session and two state directories; they were removed, and nothing else was
+affected.
+Local preparation at the PR #63 head `5947b98` on macOS ARM64 was reported to pass
+on the first run: `gofmt -l`, `go vet` (darwin, linux and windows),
+`go test -race ./...`, `test-update-uv.sh`, `go test -race -tags integration
+./test/...` (including conformance), 82 packaging tests, ShellCheck,
+`test-install.sh`, the commit-subject self-test, GoReleaser check and snapshot
+(nine native assets, no `.deb`; six wheels checked with `build_wheels.py --check`
+on the snapshot binaries), the website ci/audit/typecheck/build and mandoc lint.
+`skills/pairmux/` is byte-identical to `pairmux-skills` main `b08d411`
+(`v0.8.0-6-gb08d411`, same tree). No `pairmux-skills` release was cut for 1.9.0,
+and the skill text does not yet mention the new options.
+[Release run 46849522015](https://github.com/treeleaves30760/pairmux/actions/runs/46849522015) passed `validate`, `windows-smoke` and `publish` on its
+first attempt: nine GitHub assets, six PyPI wheels and the Homebrew cask
+(`version "1.9.0"`, tap commit `f713bdf`); the GitHub release was published at
+2026-12-02T09:26:23Z. The cask's four sha256 values equal `checksums.txt`.
+[Published-release acceptance 46851221010](https://github.com/treeleaves30760/pairmux/actions/runs/46851221010) passed all seven jobs
+(`published`, `public-uv` on ubuntu-24.04 and macos-15, `homebrew`, `rpm`, `wsl`,
+`windows-native`) on its second attempt. In the first, dispatched about a minute
+and a half after the PyPI upload, `public-uv (ubuntu-24.04)` found the six 1.9.0
+wheels in its inventory check but could not resolve `pairmux==1.9.0` ("there is
+no version of pairmux==1.9.0"; the PyPI JSON it read still named 1.8.0 as
+latest), while `public-uv (macos-15)` already saw 1.9.0; rerunning only that job
+passed. As before, its WSL job is WSL1, its RPM job is Fedora 44 x86-64
+userspace in Docker, and the Windows ARM64 binary is not run on real hardware.
+The manual clean-machine smoke tests of checklist step 7 were not run beyond what
+that workflow covers. The root installers are unchanged since v1.8.0 (`install.sh`
+and `install.ps1`), so the website was not rebuilt. No tag or artifact was
+rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
+the release 2026-12-02, the day it was published.
+
 **v1.5.1 published and accepted (2026-11-22).** A security-only patch release:
 the terminal-escape hardening from PR #22 (control characters in human-readable
 output, `watch` and the TUI shown as visible escapes; MCP tools refuse a
