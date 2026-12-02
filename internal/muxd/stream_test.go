@@ -206,6 +206,16 @@ func TestStreamSynchronisationFrame(t *testing.T) {
 	}
 }
 
+// endAtCleanup kills the pane when the test ends, and returns only once its
+// journal is closed (KillWindowOf waits for that). Register it after the
+// t.TempDir holding the journal: cleanups run last-registered first, and
+// Windows cannot remove a file the server still has open. startServer's
+// KillServer would come too late, since it is registered before the TempDir.
+func endAtCleanup(t *testing.T, c *Client, id string) {
+	t.Helper()
+	t.Cleanup(func() { _ = c.KillWindowOf(id) })
+}
+
 // seqOutput is what `seq 1 n` prints. The terminal is in raw mode (no
 // output processing): darwin's ONLCR writes the CR of a CR LF twice when the
 // terminal's buffer fills between the two, which a stall makes likely.
@@ -242,6 +252,7 @@ func stalledPane(t *testing.T, n int) (c *Client, id, jpath string, s *Stream, w
 	if err != nil {
 		t.Fatal(err)
 	}
+	endAtCleanup(t, c, id)
 	s = attachStreamClient(t, c, id, 80, 24)
 	// Echo is off once R arrives: the input that starts seq is not echoed.
 	if b := make([]byte, 1); func() bool { n, err := s.Read(b); return n != 1 || err != nil || b[0] != 'R' }() {
@@ -373,6 +384,7 @@ func TestHoldOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endAtCleanup(t, c, id)
 	time.Sleep(300 * time.Millisecond)
 	viewer := attachClient(t, c, opAttachIgnoreSize, id, 40, 10)
 	time.Sleep(300 * time.Millisecond)
@@ -401,6 +413,7 @@ func TestHoldOutputReleasedByPlainAttach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endAtCleanup(t, c, id)
 	time.Sleep(300 * time.Millisecond)
 	if n := journalSize(jpath); n != 0 {
 		t.Fatalf("held pane read %d bytes", n)
@@ -420,6 +433,7 @@ func TestHoldOutputReleasedByExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endAtCleanup(t, c, id)
 	if err := c.SendLiteral(id, "abc\r"); err != nil {
 		t.Fatal(err)
 	}

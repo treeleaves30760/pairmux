@@ -884,28 +884,32 @@ func (p *pane) output(b []byte) {
 // output before watchExit has recorded the program's end, so it waits for that
 // first: until then the pane stays listed (alive, until exited is set), never
 // absent, which a client would report as dead with no exit record.
+//
+// Its files are closed before anything reports it gone — its clients' exit
+// frame, its absence from the list — so whoever sees it gone may remove its
+// directory at once (Windows refuses to delete a file that is still open).
 func (p *pane) finish(code int) {
 	<-p.recorded
-	s := p.srv
-	s.mu.Lock()
-	delete(s.panes, p.id)
-	s.lastActive = time.Now()
-	s.mu.Unlock()
-
 	p.mu.Lock()
 	p.dead = true
-	msg := fmt.Sprintf("terminal %s exited with status %d", p.displayName(), code)
-	for c := range p.clients {
-		c.finish(encodeFrame(frameExit, []byte(msg)))
-	}
-	p.clients = map[*client]struct{}{}
 	if p.journal != nil {
 		_ = p.journal.Close()
 		p.journal = nil
 	}
 	p.timing.Close()
 	p.timing = nil
+	msg := fmt.Sprintf("terminal %s exited with status %d", p.displayName(), code)
+	for c := range p.clients {
+		c.finish(encodeFrame(frameExit, []byte(msg)))
+	}
+	p.clients = map[*client]struct{}{}
 	p.mu.Unlock()
+
+	s := p.srv
+	s.mu.Lock()
+	delete(s.panes, p.id)
+	s.lastActive = time.Now()
+	s.mu.Unlock()
 
 	_ = p.pty.Close()
 	// gone is closed under inMu so the input writer, which checks it under the
