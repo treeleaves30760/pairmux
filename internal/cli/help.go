@@ -23,7 +23,7 @@ const (
 	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter] | --hex HEX..."
 	logUsage     = "pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]"
 	lsUsage      = "pairmux ls [--tree] [--plain]"
-	killUsage    = "pairmux kill <name> | --all"
+	killUsage    = "pairmux kill <name> | --all [--server]"
 	pruneUsage   = `pairmux prune [name] [--older-than 7d] [--dry-run]`
 	attachUsage  = "pairmux attach [name] [--ignore-size] [--quiet]"
 	watchUsage   = "pairmux watch [--interval 2s]"
@@ -145,7 +145,10 @@ var commandHelp = map[string]*cmdHelp{
 		}},
 	"kill": {usage: killUsage,
 		about: "Kill a terminal, or every managed terminal. Journals are kept; prune reclaims them.",
-		flags: []helpFlag{hf("all", "", "kill every terminal on this endpoint")}},
+		flags: []helpFlag{
+			hf("all", "", "kill every terminal on this endpoint"),
+			hf("server", "", "with --all only: also stop this endpoint's multiplexer server, and return\nonce it is gone (built-in: no process, socket, lock or log left). On tmux a\nserver holding windows pairmux does not manage is refused, nothing killed"),
+		}},
 	"prune": {usage: pruneUsage,
 		about: "Delete the retained journals of dead terminals and the .prev archives of reused names.\nA live terminal loses only its .prev archive. Pruned history cannot be recovered.",
 		flags: []helpFlag{

@@ -74,6 +74,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used for long `--text` above that; the built-in backend has a new protocol operation, which an
   older running server answers with `E_TMUX`. The MCP `pairmux_send` tool takes the bytes as a `hex`
   string.
+- **`pairmux kill --all --server` also stops the endpoint's server.** It kills every terminal as
+  `kill --all` does (journals kept), then stops the endpoint's multiplexer server and returns once it
+  is gone, so a program that gives each session a private `--socket` can tear it down
+  deterministically: on the built-in backend the server process has exited and its socket, lock and
+  log files are removed when the command returns, instead of about 30 seconds later when an idle
+  server exits. The envelope adds `server`: `stopped`, or `not_running` when there was none, which
+  is a success, so a second call is harmless. `--server` is valid only with `--all`. On tmux a
+  server that holds windows pairmux does not manage (a window a human opened, another session) is
+  not stopped: the command fails with `E_BUSY`, naming them, and kills nothing. Nested layers are
+  torn down as by `kill --all`. The built-in backend's server stop (also used by `kill` for nested
+  layers and by `doctor`) now waits for the server to exit, at most a few seconds, and removes the
+  files of a server that died. The MCP `pairmux_kill` tool takes `server` alongside `all`.
 
 ### Changed
 

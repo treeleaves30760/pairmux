@@ -48,8 +48,10 @@ func TestIdentity(t *testing.T) {
 // reports zero terminals), and KillServer fails with such an error.
 // EnsureSession starts the server, is idempotent and safe to call
 // concurrently (one server results); HasSession is then true. KillServer
-// stops it: HasSession turns false and ListManaged is IsNoServer again.
-// EnsureSession afterwards starts a fresh server. NewWindow without a
+// stops it and returns only once it is gone: at that moment HasSession is
+// false, the server process has exited, and ListManaged is IsNoServer again
+// — no waiting afterwards (kill --all --server relies on it). EnsureSession
+// afterwards starts a fresh server. NewWindow without a
 // server differs (deviation new-window-autostart).
 func TestSessionLifecycle(t *testing.T) {
 	eachBackendRaw(t, func(t *testing.T, e *endpoint) {
@@ -91,8 +93,8 @@ func TestSessionLifecycle(t *testing.T) {
 		same(t, e, "ListManaged() error on a fresh server", err, error(nil))
 
 		same(t, e, "KillServer()", e.m.KillServer(), error(nil))
-		waitFor(t, waitLong, "HasSession() to turn false", func() (bool, string) { return !e.m.HasSession(), "" })
-		waitFor(t, waitLong, "server process to exit", func() (bool, string) { return !alive(srv), "" })
+		same(t, e, "HasSession() as KillServer returns", e.m.HasSession(), false)
+		same(t, e, "server process alive as KillServer returns", alive(srv), false)
 		_, err = e.m.ListManaged()
 		same(t, e, "ListManaged() error class after KillServer", errClass(err), "no-server")
 

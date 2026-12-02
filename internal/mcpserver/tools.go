@@ -194,6 +194,7 @@ func tools() []tool {
 				InputSchema: objectSchema(map[string]any{
 					"terminal": stringProperty("Terminal to kill; mutually exclusive with all."),
 					"all":      booleanProperty("Kill every managed terminal on the socket; mutually exclusive with terminal."),
+					"server":   booleanProperty("With all=true only: also stop the socket's multiplexer server and return once it is gone (refused on a tmux server holding windows pairmux does not manage)."),
 				}),
 				Annotations: annotations{DestructiveHint: true},
 			},
@@ -493,7 +494,7 @@ func buildLog(a arguments) ([]string, error) {
 }
 
 func buildKill(a arguments) ([]string, error) {
-	if err := a.allow("terminal", "all"); err != nil {
+	if err := a.allow("terminal", "all", "server"); err != nil {
 		return nil, err
 	}
 	terminal, terminalPresent, err := a.optionalString("terminal")
@@ -511,6 +512,16 @@ func buildKill(a arguments) ([]string, error) {
 	}
 	if all == terminalPresent {
 		return nil, fmt.Errorf("provide exactly one of terminal or all=true")
+	}
+	server, _, err := a.optionalBool("server")
+	if err != nil {
+		return nil, err
+	}
+	if server && !all {
+		return nil, fmt.Errorf("server=true requires all=true")
+	}
+	if all && server {
+		return []string{"kill", "--all", "--server"}, nil
 	}
 	if all {
 		return []string{"kill", "--all"}, nil

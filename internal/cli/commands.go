@@ -1155,17 +1155,20 @@ func lockHolderPID(dir string) int {
 // cmdKill kills a terminal's window, or with --all every managed window.
 // Journals are retained on disk either way.
 func (c *Ctx) cmdKill(args []string) int {
-	var all bool
-	pos, err := parseFlags(args, flagSpec{bools: map[string]*bool{"all": &all}})
+	var all, server bool
+	pos, err := parseFlags(args, flagSpec{bools: map[string]*bool{"all": &all, "server": &server}})
 	if err != nil {
 		return c.usage(killUsage, err.Error())
+	}
+	if msg := killFlagsError(all, server, len(pos)); msg != "" {
+		return c.usage(killUsage, msg)
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
 	}
 	if all {
-		if len(pos) > 0 {
-			return c.usage("pairmux kill --all", "either --all or a name, not both")
+		if server {
+			return c.killAllServer()
 		}
 		return c.killAll()
 	}
@@ -1209,15 +1212,38 @@ func (c *Ctx) cmdKill(args []string) int {
 
 // killAll kills every managed window on the socket and lists the names killed.
 func (c *Ctx) killAll() int {
+	names, layers, rc, failed := c.killAllTerminals()
+	if failed {
+		return rc
+	}
+	return c.emit(output.Envelope{Status: "killed", Output: strings.Join(names, "\n"), Next: c.killAllNext(layers)})
+}
+
+// killAllNext is kill --all's next steps.
+func (c *Ctx) killAllNext(layers []string) []string {
+	next := []string{
+		"journals retained under " + c.namespaceDir(),
+		"pairmux prune reclaims dead-terminal disk when the history is no longer needed",
+		"pairmux ls",
+	}
+	if line := layersNext(layers); line != "" {
+		next = append([]string{line}, next...)
+	}
+	return next
+}
+
+// killAllTerminals is kill --all's work: it kills every managed window on the
+// socket (and tears down the nested layers they drive), and returns the names
+// killed, sorted, and the nested layers torn down. failed reports a
+// multiplexer error already emitted, with its exit code rc.
+func (c *Ctx) killAllTerminals() (names, layers []string, rc int, failed bool) {
 	panes, err := c.Mux.ListManaged()
 	if err != nil {
 		if !state.IsNoServer(err) {
-			return c.muxErr(err)
+			return nil, nil, c.muxErr(err), true
 		}
 		panes = nil
 	}
-	var names []string
-	var layers []string
 	for _, p := range panes {
 		if state.ValidName(p.Name) {
 			layers = append(layers, c.killLayers(c.Mux.SocketName(), p.Name, 0)...)
@@ -1237,15 +1263,7 @@ func (c *Ctx) killAll() int {
 		names = append(names, p.Name)
 	}
 	sort.Strings(names)
-	next := []string{
-		"journals retained under " + c.namespaceDir(),
-		"pairmux prune reclaims dead-terminal disk when the history is no longer needed",
-		"pairmux ls",
-	}
-	if line := layersNext(layers); line != "" {
-		next = append([]string{line}, next...)
-	}
-	return c.emit(output.Envelope{Status: "killed", Output: strings.Join(names, "\n"), Next: next})
+	return names, layers, 0, false
 }
 
 // sentParts names which halves of a send were delivered, for the EvSent event.

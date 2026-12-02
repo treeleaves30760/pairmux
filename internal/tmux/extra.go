@@ -25,10 +25,12 @@ func (c *Client) HasSession() bool {
 	return err == nil
 }
 
-// KillServer kills the tmux server on this client's socket. Two callers only:
-// doctor's cleanup of throwaway sockets, and the teardown of a nested layer's
-// endpoint, which belongs to exactly one terminal and dies with it. Never the
-// endpoint the caller is itself working on.
+// KillServer kills the tmux server on this client's socket. Three callers
+// only: doctor's cleanup of throwaway sockets; the teardown of a nested
+// layer's endpoint, which belongs to exactly one terminal and dies with it;
+// and `kill --all --server`, which first refuses a server holding windows
+// pairmux does not manage (UnmanagedWindows). Never the endpoint the caller
+// is itself working on.
 //
 // Like KillWindowOf it also ends the process group of every pane's program,
 // which tmux's hang-up alone does not (see procs.go). And it removes the
