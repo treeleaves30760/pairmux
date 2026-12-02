@@ -1,7 +1,6 @@
 package muxd
 
 import (
-	"errors"
 	"fmt"
 	"sync"
 )
@@ -43,6 +42,11 @@ type terminal interface {
 // or the pane's program exits. The pane takes the terminal's size while
 // attached.
 func Attach(socket, paneID string) (AttachResult, error) {
+	return AttachWith(socket, paneID, AttachOptions{})
+}
+
+// AttachWith is Attach with options (see AttachOptions).
+func AttachWith(socket, paneID string, opt AttachOptions) (AttachResult, error) {
 	conn, err := New(socket).dial()
 	if err != nil {
 		return AttachResult{}, err
@@ -80,7 +84,11 @@ func Attach(socket, paneID string) (AttachResult, error) {
 	defer restore()
 
 	cols, rows := t.size()
-	if err := writeMsg(conn, request{Op: "attach", Proto: protoVersion, Pane: paneID, Cols: cols, Rows: rows}); err != nil {
+	op := "attach"
+	if opt.IgnoreSize {
+		op = opAttachIgnoreSize
+	}
+	if err := writeMsg(conn, request{Op: op, Proto: protoVersion, Pane: paneID, Cols: cols, Rows: rows}); err != nil {
 		return AttachResult{}, fmt.Errorf("attach: %w", err)
 	}
 	var resp response
@@ -88,7 +96,7 @@ func Attach(socket, paneID string) (AttachResult, error) {
 		return AttachResult{}, fmt.Errorf("attach: no reply: %w", err)
 	}
 	if !resp.OK {
-		return AttachResult{}, errors.New("attach: " + resp.Error)
+		return AttachResult{}, attachRefusal(op, resp.Error)
 	}
 	outMu.Lock()
 	entered = true

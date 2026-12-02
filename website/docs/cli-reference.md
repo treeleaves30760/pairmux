@@ -522,6 +522,7 @@ Deliver raw input to the program in a terminal: text, then keys, then Enter (in 
 
 ```text
 pairmux send <name> [--text S] [--key K ...] [--enter]
+pairmux send <name> --hex HEX...
 ```
 
 - `--text S` — text delivered literally (via `send-keys -l` on the tmux backend); pairmux does no
@@ -529,8 +530,19 @@ pairmux send <name> [--text S] [--key K ...] [--enter]
   quote them when necessary (for example, `--text '$HOME'` sends the six literal characters).
 - `--key K` — a named key; repeatable. Allowed: `Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`.
 - `--enter` — append a final Enter.
+- `--hex HEX...` — deliver exact bytes instead. Every argument after `--hex`, up to the next flag, is
+  an even-length hex string (upper or lower case), and their bytes are sent concatenated in order:
+  no key names, no LF-to-CR translation (also on Windows), no UTF-8 requirement, so a lone `ff`, half
+  of a multi-byte character, `02` (the attach prefix key) or `1b` arrive exactly as given. It cannot
+  be combined with `--text`, `--key` or `--enter` (`E_BAD_ARGS`, exit 2); an argument that is not
+  even-length hex is an `E_BAD_ARGS` error naming it, and nothing is sent. Like `--key`, it is
+  keystrokes, not a command line, so the approval policy does not see it. The tmux backend uses
+  `send-keys -H` for up to 512 bytes and a raw paste buffer (as for long `--text`) above that; the
+  built-in one queues the bytes as one piece. A built-in server started by an older pairmux cannot do
+  it and the send fails with `E_TMUX`. Large payloads: Linux limits one argument to 128 KiB, so split
+  hex longer than that across several arguments (`--hex <first half> <second half>`).
 
-At least one of `--text` / `--key` / `--enter` is required.
+At least one of `--text` / `--key` / `--enter` / `--hex` is required.
 
 ```bash
 pairmux --json send deploy --text y --enter
@@ -538,6 +550,14 @@ pairmux --json send deploy --text y --enter
 
 ```json
 {"schema":"pairmux.v1","ok":true,"status":"sent","terminal":"deploy","mode":"hooks","next":["a command is running; sent input goes to it","pairmux peek deploy"]}
+```
+
+```bash
+pairmux --json send editor --hex 02 3a   # Ctrl-b then ':'
+```
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"sent","terminal":"editor","mode":"sentinel","next":["a command is running; sent input goes to it","pairmux peek editor"]}
 ```
 
 ### log
@@ -716,7 +736,7 @@ also ends on its own once what the human was summoned for resolves (the command 
 prompt clears). On either backend, `send` warns the agent while a human is attached.
 
 ```text
-pairmux attach [name]
+pairmux attach [name] [--ignore-size] [--quiet]
 ```
 
 **tmux backend.** Hands the human a live tmux client on the pairmux session, focusing the named
@@ -737,11 +757,42 @@ status bar — on the alternate screen, so the human's own scrollback is preserv
 - With no name, opens the only live terminal; with several, fails with `E_BAD_ARGS` listing them.
 - Works inside tmux (there is no nesting refusal), but refuses to attach a pane to itself.
 - While attached, the pane takes the human's terminal size; with several humans attached, the most
-  recent attach or resize sets it. It returns to 220x50 when the last human detaches. On tmux,
+  recent attach or resize sets it. It returns to its own size (`new --size`, 220x50 by default) when
+  the last human detaches. On tmux,
   attach first releases any size the TUI set for its preview, so every window you switch to follows
   your terminal.
 - On detach it prints `[detached from NAME] tell the agent what you did: pairmux note NAME "..."`;
   if the program exits while attached, it prints the exit message instead.
+
+**`--ignore-size`** attaches without a say in the terminal's size: attaching, resizing this window
+and detaching never resize it, so you can watch a terminal from a second, smaller (or larger) window
+without changing its size for whoever is working in it, or for the agent. The window shows the
+terminal's screen anchored at the top-left: clipped to its top-left corner when the window is
+smaller (a wide character cut by the right edge shows as a blank), padded with blank space when it
+is larger, and the same as an ordinary attach when the sizes match. Typing, `Ctrl-b d` and the other
+keys work as above, and the modes the program switched on (cursor and keypad keys, bracketed paste,
+mouse and focus reporting) are set in this window too; mouse positions are the terminal's own, since
+the corner is shared.
+
+- Built-in backend: the screen is rendered for this window by the server rather than relayed as the
+  program's output, which is drawn for another size. Updates are coalesced (at most about 60 a
+  second, only the rows that changed), inside synchronized-update brackets; the cursor is hidden
+  while it is outside the window. Only screen state is shown: the bell, OSC 52 clipboard writes,
+  hyperlink targets and images are not passed on. The terminal keeps the size it has with nobody
+  sizing it — its own size (`new --size`, 220x50 by default), or the size of a TUI preview fit that
+  was already in effect — and an
+  ignore-size client still counts as attached for `send`'s warning, `PaneAudience` and the TUI (which
+  does not fit a terminal anyone is attached to). A built-in server started by an older pairmux
+  cannot do this: the attach fails with `E_TMUX` rather than resizing the terminal.
+- tmux backend: `tmux attach-session -f ignore-size`. tmux ignores the client's size only while a
+  client without the flag is attached; when every attached client has it, tmux sizes the window from
+  them.
+
+**`--quiet`** prints nothing of pairmux's own once the attach ends (no `[detached from …]` line, no
+exit message), for a program that wraps `attach` and reports the outcome itself. The terminal is
+still restored. On tmux, tmux's own `[detached (from session pairmux)]` line is discarded too: tmux
+runs as a child process with its standard output (where that line goes) discarded, instead of
+replacing the pairmux process.
 
 ### tui
 

@@ -25,10 +25,18 @@ than attach/detach itself, is the explicit hand-back signal.
     `Ctrl-b Ctrl-b` sends a literal `Ctrl-b`, and other keys after `Ctrl-b` are dropped. With no
     name it opens the only live terminal (several → `E_BAD_ARGS` listing them). It works inside tmux
     but refuses to attach a pane to itself. While you are attached the pane takes your terminal's
-    size (with several humans, the latest attach or resize wins) and returns to 220x50 when the last
-    one detaches. Detaching prints
+    size (with several humans, the latest attach or resize wins) and returns to its own size
+    (`new --size`, 220x50 by default) when the last one detaches. Detaching prints
     `[detached from NAME] tell the agent what you did: pairmux note NAME "..."`; if the program exits
     while you are attached, you see its exit message instead.
+  - **`--ignore-size`** watches without resizing: your window never changes the terminal's size, so
+    you can keep an eye on a terminal from a second, smaller window while someone else works in it
+    at full size (or while the agent keeps its wide screen). You see the terminal's top-left corner
+    at your window's size — clipped when it is smaller, padded when it is larger — and can still type
+    and detach as usual. On tmux this is `attach-session -f ignore-size`, which only ignores your size
+    while someone attached without it. See [attach](../cli-reference.md#attach).
+  - **`--quiet`** prints nothing when the attach ends, for a script that wraps `attach` and says
+    its own thing.
 - **`pairmux note <name> <text>`** — append a non-secret message. `run` and `peek` expose unseen notes
   in `notes`; `wait --human` returns one as `status: human-done` with the note text in `output`.
 - **Subscribe** — `wait --done` blocks until the terminal's command finishes and reports its

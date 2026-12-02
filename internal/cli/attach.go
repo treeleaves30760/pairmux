@@ -34,7 +34,7 @@ var insideBuiltinPane = func() string {
 }
 
 // builtinAttach runs the built-in attach client. Package var for test override.
-var builtinAttach = muxd.Attach
+var builtinAttach = muxd.AttachWith
 
 // cmdAttach hands the human a live view of a terminal they can type into. On
 // tmux it replaces the pairmux process with a tmux client on the pairmux
@@ -42,7 +42,8 @@ var builtinAttach = muxd.Attach
 // directly (detach with Ctrl-b d, as in tmux). It refuses when the current
 // process is a poor place to take over the screen.
 func (c *Ctx) cmdAttach(args []string) int {
-	pos, err := parseFlags(args, flagSpec{})
+	var opt attachOpts
+	pos, err := parseFlags(args, flagSpec{bools: map[string]*bool{"ignore-size": &opt.ignoreSize, "quiet": &opt.quiet}})
 	if err != nil {
 		return c.usage(attachUsage, err.Error())
 	}
@@ -118,16 +119,23 @@ func (c *Ctx) cmdAttach(args []string) int {
 		if fs, ok := c.Mux.(mux.FitSweeper); ok {
 			_ = fs.ReleaseFits(nil)
 		}
-		return c.execTmuxAttach()
+		return c.execTmuxAttach(opt)
 	}
 	if insideBuiltinPane() == c.Mux.SocketName()+"/"+paneID {
 		return c.fail(output.CodeBadArgs,
 			fmt.Sprintf("this shell is running inside terminal %q; attaching it to itself would loop", name),
 			"run pairmux attach from another terminal")
 	}
-	res, err := builtinAttach(c.Mux.SocketName(), paneID)
+	res, err := builtinAttach(c.Mux.SocketName(), paneID, muxd.AttachOptions{IgnoreSize: opt.ignoreSize})
+	if errors.Is(err, muxd.ErrIgnoreSizeUnsupported) {
+		return c.fail(output.CodeTmux, err.Error(),
+			"restart the built-in multiplexer once its terminals are no longer needed (pairmux kill --all), or attach without --ignore-size")
+	}
 	if err != nil {
 		return c.muxErr(err)
+	}
+	if opt.quiet {
+		return 0 // the caller wrapping attach reports how it ended
 	}
 	if res.Detached {
 		// Printed straight to the human, past emit: name it as they did.

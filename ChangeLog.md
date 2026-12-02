@@ -47,6 +47,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without its exit, and the record outlives the server. A terminal ended by `pairmux kill` records
   none. On tmux, `exit` is not reported: tmux removes a pane whose program exits, and its status with
   it (deviation `exit-record`).
+- **`pairmux attach --ignore-size` watches a terminal without resizing it.** An attached human's
+  terminal decides the pane's size (the most recent attach or resize wins), so watching from a
+  second, smaller window shrank the terminal for whoever was working in it, or for the agent. With
+  `--ignore-size`, attaching, resizing that window and detaching never resize the terminal; the
+  window shows its screen anchored at the top-left, clipped to the corner when the window is
+  smaller and padded when it is larger, and typing and `Ctrl-b d` work as before. On the built-in
+  backend the server renders the screen for each such window instead of relaying the program's
+  output, which is drawn for another size: only the rows that changed, at most about 60 updates a
+  second, in synchronized-update brackets, with the cursor hidden while it is outside the window and
+  the program's key, paste, mouse and focus modes set in it. The bell, OSC 52 clipboard writes,
+  hyperlink targets and images are not passed to it. A sizing client's stream is unchanged. It is a
+  new protocol operation, so a built-in server started by an older pairmux refuses it (`E_TMUX`)
+  instead of attaching with the size. On tmux it is `attach-session -f ignore-size`, where tmux
+  still sizes the window from such clients when no other client is attached.
+- **`pairmux attach --quiet` prints nothing when the attach ends.** No `[detached from …]` line and
+  no exit message, for a program that wraps `attach` and reports the outcome itself; the terminal is
+  restored as before. On tmux, tmux's own `[detached …]` line is discarded too (tmux then runs as a
+  child process with its standard output discarded, instead of replacing pairmux).
+- **`pairmux send --hex` delivers exact bytes.** Every argument after `--hex` up to the next flag is
+  an even-length hex string, and the bytes are sent concatenated, with no key names, no newline
+  translation (also on Windows) and no UTF-8 requirement: `--hex 02 3a` types the attach prefix key
+  and a colon, `--hex ff` a lone `0xff`. It cannot be combined with `--text`, `--key` or `--enter`,
+  and an argument that is not hex is an `E_BAD_ARGS` error naming it. Like `--key`, it is not matched
+  against the approval policy. The tmux backend uses `send-keys -H` up to 512 bytes and the raw paste
+  used for long `--text` above that; the built-in backend has a new protocol operation, which an
+  older running server answers with `E_TMUX`. The MCP `pairmux_send` tool takes the bytes as a `hex`
+  string.
 
 ### Changed
 

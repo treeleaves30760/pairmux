@@ -119,7 +119,7 @@ func tools() []tool {
 			definition: toolDefinition{
 				Name:        "pairmux_send",
 				Title:       "Send terminal input",
-				Description: "Send literal text, named tmux keys, and/or Enter to a live program. Input can confirm destructive actions or expose secrets; never guess or send credentials. Text matching the user's pairmux approval policy is held back (status pending-approval) until a human decides; wait with pairmux_wait (human=true, notify=true, timeout 600s), which returns approved (the input was sent), denied, or withdrawn.",
+				Description: "Send literal text, named tmux keys, and/or Enter to a live program, or instead exact bytes given as hex. Input can confirm destructive actions or expose secrets; never guess or send credentials. Text matching the user's pairmux approval policy is held back (status pending-approval) until a human decides; wait with pairmux_wait (human=true, notify=true, timeout 600s), which returns approved (the input was sent), denied, or withdrawn.",
 				InputSchema: objectSchema(map[string]any{
 					"terminal": stringProperty(terminalRef),
 					"text":     stringProperty("Literal text to send without shell expansion."),
@@ -130,6 +130,11 @@ func tools() []tool {
 						"description": "Named tmux keys, sent in order.",
 					},
 					"enter": booleanProperty("Append an Enter key."),
+					"hex": map[string]any{
+						"type":        "string",
+						"pattern":     `^(?:[0-9A-Fa-f]{2})+$`,
+						"description": "Exact bytes as hex (e.g. 023a for Ctrl-B then ':'): no key names, no newline translation, no UTF-8 requirement. Not combined with text, keys or enter.",
+					},
 				}, "terminal"),
 				Annotations: annotations{DestructiveHint: true, OpenWorldHint: true},
 			},
@@ -392,7 +397,7 @@ func buildWait(a arguments) ([]string, error) {
 }
 
 func buildSend(a arguments) ([]string, error) {
-	if err := a.allow("terminal", "text", "keys", "enter"); err != nil {
+	if err := a.allow("terminal", "text", "keys", "enter", "hex"); err != nil {
 		return nil, err
 	}
 	terminal, err := a.terminalRef()
@@ -400,6 +405,19 @@ func buildSend(a arguments) ([]string, error) {
 		return nil, err
 	}
 	argv := []string{"send", terminal}
+	if hexText, present, err := a.optionalString("hex"); err != nil {
+		return nil, err
+	} else if present {
+		for _, other := range []string{"text", "keys", "enter"} {
+			if _, ok := a[other]; ok {
+				return nil, fmt.Errorf("hex cannot be combined with text, keys or enter")
+			}
+		}
+		if err := positional("hex", hexText); err != nil {
+			return nil, err
+		}
+		return append(argv, hexArgv(hexText)...), nil
+	}
 	actions := 0
 	if text, present, err := a.optionalString("text"); err != nil {
 		return nil, err
@@ -428,6 +446,20 @@ func buildSend(a arguments) ([]string, error) {
 		return nil, fmt.Errorf("send needs text, keys, or enter=true")
 	}
 	return argv, nil
+}
+
+// hexArgv is send's --hex followed by the hex text in pieces of at most 32 KiB
+// (cut at even offsets, so each piece is whole bytes): Linux limits one
+// argument to 128 KiB. An odd-length or non-hex text is passed on as it is
+// for the CLI to reject.
+func hexArgv(h string) []string {
+	argv := []string{"--hex"}
+	const piece = 32 << 10
+	for len(h) > piece {
+		argv = append(argv, h[:piece])
+		h = h[piece:]
+	}
+	return append(argv, h)
 }
 
 func buildLog(a arguments) ([]string, error) {

@@ -44,7 +44,7 @@ func withBuiltinAttach(t *testing.T, self string, res muxd.AttachResult) *[]stri
 	var calls []string
 	oldAttach, oldSelf := builtinAttach, insideBuiltinPane
 	t.Cleanup(func() { builtinAttach, insideBuiltinPane = oldAttach, oldSelf })
-	builtinAttach = func(socket, pane string) (muxd.AttachResult, error) {
+	builtinAttach = func(socket, pane string, _ muxd.AttachOptions) (muxd.AttachResult, error) {
 		calls = append(calls, socket+"/"+pane)
 		return res, nil
 	}

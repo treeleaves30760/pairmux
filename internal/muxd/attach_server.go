@@ -19,6 +19,10 @@ type client struct {
 	redraw  bool // backlog discarded (or size changed): send a fresh screen
 	ending  bool // write what is pending, then close
 	closed  bool
+
+	// view is set for an ignore-size client (viewport.go): it is sent
+	// renderings of the screen, never the forwarded stream.
+	view *viewState
 }
 
 func newClient(conn net.Conn) *client {
@@ -31,6 +35,9 @@ func newClient(conn net.Conn) *client {
 func (c *client) push(frame []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.view != nil {
+		return // it is sent renderings instead (markViewsDirty)
+	}
 	if c.closed || c.ending || c.redraw {
 		return // a pending redraw will show this output anyway
 	}
@@ -47,7 +54,10 @@ func (c *client) push(frame []byte) {
 // pane's mu held.
 func (c *client) requestRedraw() {
 	c.mu.Lock()
-	if !c.closed && !c.ending {
+	if c.view != nil {
+		c.view.dirty = true // a diff against what it shows is a redraw
+		c.cond.Signal()
+	} else if !c.closed && !c.ending {
 		c.pending, c.bytes, c.redraw = nil, 0, true
 		c.cond.Signal()
 	}
@@ -141,6 +151,10 @@ func (s *Server) attach(conn net.Conn, req request) {
 		return
 	}
 	c := newClient(conn)
+	ignoreSize := req.Op == opAttachIgnoreSize
+	if ignoreSize {
+		c.view = newViewState(req.Cols, req.Rows)
+	}
 
 	// Register under the pane's lock, against the dead flag finish sets under
 	// the same lock: a client added here is always told when the pane exits.
@@ -151,8 +165,10 @@ func (s *Server) attach(conn net.Conn, req request) {
 		return
 	}
 	p.clients[c] = struct{}{}
-	p.endFitLocked() // an attached human owns the size from now on
-	p.resizeLocked(req.Cols, req.Rows)
+	if !ignoreSize {
+		p.endFitLocked() // an attached human owns the size from now on
+		p.resizeLocked(req.Cols, req.Rows)
+	}
 	c.requestRedraw() // the first thing a new client sees is the whole screen
 	p.mu.Unlock()
 
@@ -160,7 +176,11 @@ func (s *Server) attach(conn net.Conn, req request) {
 		p.detach(c)
 		return
 	}
-	go c.writeLoop(p)
+	if ignoreSize {
+		go c.viewLoop(p)
+	} else {
+		go c.writeLoop(p)
+	}
 
 loop:
 	for {
@@ -174,7 +194,9 @@ loop:
 				log.Printf("pane %s: attach input: %v", p.id, err)
 			}
 		case frameResize:
-			if cols, rows, ok := parseResize(payload); ok {
+			if cols, rows, ok := parseResize(payload); ok && ignoreSize {
+				c.resizeView(cols, rows)
+			} else if ok {
 				p.mu.Lock()
 				p.resizeLocked(cols, rows)
 				p.mu.Unlock()
@@ -187,11 +209,12 @@ loop:
 }
 
 // detach removes a client and returns the pane to its home size — the size it
-// was created with, by default the agents' wide one — once nobody is watching.
+// was created with, by default the agents' wide one — once nobody who sizes
+// it is watching it.
 func (p *pane) detach(c *client) {
 	p.mu.Lock()
 	delete(p.clients, c)
-	if len(p.clients) == 0 {
+	if c.view == nil && p.sizingClients() == 0 {
 		p.resizeLocked(p.homeCols, p.homeRows)
 	}
 	p.mu.Unlock()
