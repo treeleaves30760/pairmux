@@ -142,9 +142,15 @@ type pane struct {
 	// The pane is listed as dead from then on, and its exit record, when it
 	// keeps one, is already written: a reader never sees a dead pane whose
 	// end is not yet recorded. killing: the pane is being killed by request
-	// (kill-window, kill-server), which is not an end worth recording.
+	// (kill-window, kill-server) while its program still runs, which is not
+	// an end worth recording.
 	exited  bool
 	killing bool
+	// recorded is closed once watchExit has written the exit record (or
+	// decided not to) and set exited. A pane leaves the server's list only
+	// after it (see finish, kill), so no reply says a terminal is gone
+	// before its end is on disk.
+	recorded chan struct{}
 
 	// A fit (see fit.go): the TUI's preview size, held while nobody is
 	// attached and only for as long as its lease is renewed.
@@ -611,6 +617,7 @@ func (s *Server) newWindow(req request) response {
 		homeCols: cols,
 		homeRows: rows,
 		gone:     make(chan struct{}),
+		recorded: make(chan struct{}),
 	}
 	p.inCond = sync.NewCond(&p.inMu)
 
@@ -629,6 +636,7 @@ func (s *Server) newWindow(req request) response {
 	go p.writeLoop()
 	go p.readLoop()
 	if closing {
+		p.markKilling()
 		_ = t.Kill()
 		return fail(errShuttingDown)
 	}
@@ -659,6 +667,15 @@ func (s *Server) list() response {
 // draining into the journal, so a create that reuses the name never races the
 // old pane's files.
 func (s *Server) kill(p *pane) {
+	if !p.markKilling() {
+		// The program had already ended on its own: its end is recorded
+		// before the pane may leave the list, as it would be without the
+		// kill.
+		select {
+		case <-p.recorded:
+		case <-time.After(killWait):
+		}
+	}
 	s.mu.Lock()
 	delete(s.panes, p.id)
 	s.lastActive = time.Now()
@@ -672,7 +689,6 @@ func (s *Server) kill(p *pane) {
 	}
 	s.dying = append(live, p.pty.Killed())
 	s.mu.Unlock()
-	p.markKilling()
 	_ = p.pty.Kill()
 	select {
 	case <-p.gone:
@@ -681,12 +697,26 @@ func (s *Server) kill(p *pane) {
 }
 
 // markKilling records that the pane is being killed by request, so its end is
-// not recorded as the program's own (see watchExit).
-func (p *pane) markKilling() {
+// not recorded as the program's own (see watchExit), and reports whether it
+// did. A program that has already ended ended on its own, whatever happens to
+// its pane now: its end is still recorded. It must be called before the kill
+// is sent, so that an end it lets through cannot have been caused by it.
+func (p *pane) markKilling() bool {
 	p.mu.Lock()
-	p.killing = true
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	select {
+	case <-p.pty.Exited():
+		return false
+	default:
+		p.killing = true
+		return true
+	}
 }
+
+// exitRecordDelay, when set (by tests only), runs in watchExit between the
+// program's end and the handling of its exit record, to hold open the window
+// a loaded machine opens by chance.
+var exitRecordDelay func()
 
 // watchExit waits for the program to end and, unless the pane was killed by
 // request, records how it ended in exitFile — before the pane is listed as
@@ -695,6 +725,9 @@ func (p *pane) markKilling() {
 // asking before the server, its last terminal gone, idles out.
 func (p *pane) watchExit(exitFile string) {
 	<-p.pty.Exited()
+	if exitRecordDelay != nil {
+		exitRecordDelay()
+	}
 	st := p.pty.Status()
 	p.mu.Lock()
 	record := exitFile != "" && !p.killing
@@ -711,6 +744,7 @@ func (p *pane) watchExit(exitFile string) {
 	p.mu.Lock()
 	p.exited = true
 	p.mu.Unlock()
+	close(p.recorded)
 }
 
 func (p *pane) readLoop() {
@@ -776,8 +810,12 @@ func (p *pane) output(b []byte) {
 }
 
 // finish is the pane's death: it leaves the server, its humans are told and
-// disconnected, and its files are closed.
+// disconnected, and its files are closed. Its reader can reach the end of the
+// output before watchExit has recorded the program's end, so it waits for that
+// first: until then the pane stays listed (alive, until exited is set), never
+// absent, which a client would report as dead with no exit record.
 func (p *pane) finish(code int) {
+	<-p.recorded
 	s := p.srv
 	s.mu.Lock()
 	delete(s.panes, p.id)
