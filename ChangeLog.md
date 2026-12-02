@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-02
+
+pairmux 1.9.0 is for programs that embed pairmux. `new -- <program> [args...]` starts a program
+terminal with an exact argv and no shell in between, and `--size`, `--env-stdin`, `--bare` and
+`--no-log` give it a size, an environment and a logging choice of its own; `new`, `peek` and `ls`
+report its pid and size while it runs and its exit status once it has ended. `attach --ignore-size`
+watches a terminal from a second window without resizing it, and `attach --quiet` leaves the
+outcome to the program that wraps `attach`. `send --hex` delivers exact bytes, and
+`kill --all --server` stops an endpoint's server and returns once it is gone.
+
 ### Added
 
 - **`pairmux new -- <program> [args...]` starts a program terminal with an exact argv.** Everything
@@ -53,16 +63,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   terminal decides the pane's size (the most recent attach or resize wins), so watching from a
   second, smaller window shrank the terminal for whoever was working in it, or for the agent. With
   `--ignore-size`, attaching, resizing that window and detaching never resize the terminal; the
-  window shows its screen anchored at the top-left, clipped to the corner when the window is
-  smaller and padded when it is larger, and typing and `Ctrl-b d` work as before. On the built-in
-  backend the server renders the screen for each such window instead of relaying the program's
-  output, which is drawn for another size: only the rows that changed, at most about 60 updates a
-  second, in synchronized-update brackets, with the cursor hidden while it is outside the window and
-  the program's key, paste, mouse and focus modes set in it. The bell, OSC 52 clipboard writes,
-  hyperlink targets and images are not passed to it. A sizing client's stream is unchanged. It is a
-  new protocol operation, so a built-in server started by an older pairmux refuses it (`E_TMUX`)
-  instead of attaching with the size. On tmux it is `attach-session -f ignore-size`, where tmux
-  still sizes the window from such clients when no other client is attached.
+  window shows its screen anchored at the top-left, clipped to the corner when the window is smaller
+  and padded when it is larger, and typing and `Ctrl-b d` work as before. The terminal keeps the
+  size it has with nobody sizing it: when the last sizing client detaches while such a window stays,
+  it returns to its own size (`new --size`, 220x50 by default) and the window is redrawn. On the
+  built-in backend the server renders the screen for each such window instead of relaying the
+  program's output, which is drawn for another size: only the rows that changed, at most about 60
+  updates a second, in synchronized-update brackets, with the cursor hidden while it is outside the
+  window and the program's key, paste, mouse and focus modes set in it. The bell, OSC 52 clipboard
+  writes, hyperlink targets and images are not passed to it. A sizing client's stream is unchanged.
+  It is a new protocol operation, so a built-in server started by an older pairmux refuses it
+  (`E_TMUX`) instead of attaching with the size. On tmux it is `attach-session -f ignore-size`,
+  where tmux still sizes the window from such clients when no other client is attached.
 - **`pairmux attach --quiet` prints nothing when the attach ends.** No `[detached from …]` line and
   no exit message, for a program that wraps `attach` and reports the outcome itself; the terminal is
   restored as before. On tmux, tmux's own `[detached …]` line is discarded too (tmux then runs as a
@@ -95,9 +107,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now waits up to a second for requests it has accepted to be answered ("shutting down", which
   clients read as no server) instead of exiting mid-reply, so a client polling across its exit sees
   an answer it understands rather than a broken connection.
-- **On tmux, a program terminal is named before its program starts.** `new` now sets the pane's name
-  while the start gate still holds the program, so a program that exits at once no longer makes `new`
-  fail with "no such pane"; the terminal is reported dead instead.
 
 ### Fixed
 
@@ -107,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could be reported dead; on Linux it is `EAGAIN`, and the command failed with a connection error.
   While the endpoint's lock shows a server is alive, a refused connection is now retried for up to
   two seconds; a socket left by a server that died is still reported absent at once.
+- **On tmux, a program terminal whose program exits at once is reported dead.** `new --cmd` named
+  the pane after releasing the program, so a program that exited at once made `new` fail with "no
+  such pane". `new` now names the pane while the start gate still holds the program, and the
+  terminal is reported dead instead.
 
 ## [1.8.0] - 2026-12-01
 
@@ -1420,7 +1433,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/treeleaves30760/pairmux/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/treeleaves30760/pairmux/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/treeleaves30760/pairmux/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/treeleaves30760/pairmux/compare/v1.6.0...v1.6.1

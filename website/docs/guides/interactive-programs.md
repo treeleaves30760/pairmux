@@ -238,7 +238,7 @@ outside pairmux terminals must pass different `--as` values, or each will see on
 
 ## Running a program for another program
 
-Unreleased. A program that embeds pairmux — a launcher that runs a coding agent so that a person's
+*v1.9.0+.* A program that embeds pairmux — a launcher that runs a coding agent so that a person's
 terminal and another viewer can both attach to it — usually wants the program started exactly as it
 specifies, at a known size, with an environment it supplies, and wants to learn how the program
 ended. `pairmux new` does each of these, and they combine:
