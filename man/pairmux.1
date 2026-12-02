@@ -49,16 +49,85 @@ The tmux backend requires
 3.2 or newer; the built\-in backend needs no external multiplexer.
 .SH COMMANDS
 .TP
-.BR new " [\fB\-\-name\fR \fIN\fR] [\fB\-\-cwd\fR \fID\fR] [\fB\-\-cmd\fR \fICMD\fR]"
+.BR new " [\fB\-\-name\fR \fIN\fR] [\fB\-\-cwd\fR \fID\fR] [\fB\-\-size\fR \fICOLS\fBx\fIROWS\fR] [\fB\-\-env\-stdin\fR] [\fB\-\-bare\fR] [\fB\-\-no\-log\fR] [\fB\-\-cmd\fR \fICMD\fR | \fB\-\-\fR \fIPROGRAM\fR [\fIARG\fR.\|.\|.]]"
 Create a managed terminal (a pane with journaling and, for supported
 shells, completion integration) and print its name. An interactive shell reports
 .IR created ;
-a program launched with
-.B \-\-cmd
+a program terminal \(em a shell command line given with
+.BR \-\-cmd ,
+or a program and its arguments after
+.BR \-\- ,
+started with no shell in between and with its arguments exactly as given \(em
 reports its derived live state and is driven with
 .BR send " and " peek ,
 not
 .BR run .
+A program that cannot be found in the
+.B PATH
+of its own environment, or is not executable, fails with
+.B E_BAD_ARGS
+and leaves no terminal behind.
+.RS
+.TP
+.BI \-\-size " COLS" x ROWS
+The terminal starts at this size and returns to it when nobody attached sizes
+it (built\-in backend only; tmux refuses it with
+.BR E_BAD_ARGS ).
+.TP
+.B \-\-env\-stdin
+The program's environment is read from standard input as NUL\-separated
+.I KEY=VALUE
+records instead of inherited. Malformed records and a terminal on standard input
+are refused; nothing read is logged or written to the terminal's state.
+.TP
+.B \-\-bare
+Add none of pairmux's own variables
+.RB ( PAIRMUX_* ,
+.BR PAIRMUX_BUILTIN_PANE ,
+.BR TERM ,
+.BR TMUX ,
+.BR TMUX_PANE )
+and remove nothing: the program is not told it runs in a pairmux terminal.
+With
+.BR \-\-env\-stdin ,
+its environment is exactly the records read. Program terminals only.
+.TP
+.B \-\-no\-log
+Write nothing the program prints to disk. The screen,
+.BR send ,
+.BR attach ,
+.B kill
+and the exit status keep working;
+.BR peek 's
+tail and
+.B log
+have nothing to show and say so, and
+.BR "wait \-\-pattern" / \-\-idle
+and
+.B export
+refuse. Program terminals only.
+.RE
+.IP
+With
+.BR \-\-json ,
+.BR new ,
+.B peek
+and each
+.B ls
+row carry the program's
+.I pid
+and the terminal's
+.IR cols " and " rows
+while it runs, and once it has ended (built\-in backend; not after
+.BR kill )
+an
+.I exit
+object:
+.I {"code":N}
+or
+.IR {"signal":"HUP"} .
+The built\-in server records it in the terminal's state directory before the
+terminal is listed dead, so it survives the server.
 .TP
 .BR run " \fINAME\fR \fICMD\fR [\fB\-\-timeout\fR \fIDUR\fR] [\fB\-\-head\fR \fIN\fR] [\fB\-\-tail\fR \fIN\fR]"
 Send a command, given as one quoted argument, and block until it finishes, a

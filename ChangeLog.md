@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`pairmux new -- <program> [args...]` starts a program terminal with an exact argv.** Everything
+  after `--` is the program's argv, started with no shell in between, so arguments arrive byte for
+  byte — spaces, quotes, empty strings, non-ASCII, and words such as `--json` that pairmux would
+  otherwise take as its own (`--cmd "..."` still runs a command line through `/bin/sh -lc`, or the
+  terminal's shell on Windows). It is a program terminal like `--cmd`: `run` refuses it, and an
+  approval policy matches the argv as one shell-quoted command line. A program that cannot be found
+  in the `PATH` of its own environment, or is not executable, fails `new` with `E_BAD_ARGS` instead of
+  leaving a dead terminal behind; a relative path such as `./tool` is resolved against `--cwd`.
+- **`new --size COLSxROWS` gives a terminal a size of its own.** The program's first look at its
+  terminal sees that size, and the terminal returns to it, instead of 220x50, when the last human
+  detaches or a TUI preview's fit ends. Built-in backend only: tmux sizes every window of its session
+  from the client that attached last, so on tmux `--size` fails with `E_BAD_ARGS` and creates
+  nothing.
+- **`new --env-stdin` hands a program its environment on stdin.** The program's base environment is
+  read as NUL-separated `KEY=VALUE` records instead of inherited from the command, so a program that
+  embeds pairmux can pass secrets without putting them in argv, in a file of its own, or in
+  pairmux's environment. Malformed records and a terminal on stdin are refused, and errors name a
+  record's position, never its content; nothing from stdin is logged or written to the terminal's
+  metadata or events.
+- **`new --bare` keeps pairmux's own variables out of a program's environment.** No `PAIRMUX_*`,
+  `PAIRMUX_BUILTIN_PANE`, `TERM`, `TMUX` or `TMUX_PANE` is added, and nothing in the base
+  environment is removed: the program is not told it runs in a pairmux terminal, so a pairmux it
+  starts behaves as its environment says rather than opening a layer below the terminal. With
+  `--env-stdin`, the environment is exactly the records on stdin.
+- **`new --no-log` keeps no output history.** Nothing the program prints is written to disk (`raw.log`
+  stays empty, no `raw.timing`), for privacy and for long-lived full-screen programs whose redraws
+  would otherwise grow the journal without bound. `attach`, `send`, `peek --screen`, `wait --stable`,
+  `kill` and `ls` work as before; `peek` and `log` return no output with a `next` that says why, and
+  `wait --pattern`/`--idle` and `export` refuse with `E_BAD_ARGS`. `meta.json` records `no_log`.
+- **Terminals report their program's pid and size, and how it ended.** `new`, `peek --json` and
+  `ls --json` rows carry `pid` (the program started from the argv, which a host can signal) with
+  `cols` and `rows` while it runs, and `exit` — `{"code":N}`, or `{"signal":"HUP"}` when a signal
+  killed it — once it has ended; the text forms show `pid=… size=…` and `exit=N` or `signal=NAME`.
+  The built-in server writes the record into the terminal's state directory (`exit.json`) the moment
+  the program ends and before listing it dead, so a client polling `peek` never sees a dead terminal
+  without its exit, and the record outlives the server. A terminal ended by `pairmux kill` records
+  none. On tmux, `exit` is not reported: tmux removes a pane whose program exits, and its status with
+  it (deviation `exit-record`).
+
+### Changed
+
+- **The built-in server answers requests already accepted before it exits.** A server shutting down
+  now waits up to a second for requests it has accepted to be answered ("shutting down", which
+  clients read as no server) instead of exiting mid-reply, so a client polling across its exit sees
+  an answer it understands rather than a broken connection.
+- **On tmux, a program terminal is named before its program starts.** `new` now sets the pane's name
+  while the start gate still holds the program, so a program that exits at once no longer makes `new`
+  fail with "no such pane"; the terminal is reported dead instead.
+
 ## [1.8.0] - 2026-12-01
 
 pairmux 1.8.0 adds `pairmux setup`, which connects the coding agents on a machine in one step, and
