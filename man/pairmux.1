@@ -161,8 +161,20 @@ The envelope that ends the wait lists each delivery in
 with the target redacted to its kind, scheme and host. A failed push never fails
 the wait.
 .TP
-.BR send " \fINAME\fR [\fB\-\-text\fR \fIS\fR] [\fB\-\-key\fR \fIK\fR] [\fB\-\-enter\fR]"
+.BR send " \fINAME\fR [\fB\-\-text\fR \fIS\fR] [\fB\-\-key\fR \fIK\fR] [\fB\-\-enter\fR] | \fB\-\-hex\fR \fIHEX\fR..."
 Send raw input to an interactive program (REPL, TUI, or confirmation prompt).
+With
+.BR \-\-hex ,
+send exact bytes instead: every argument after it, up to the next flag, is an
+even\-length hex string, and their bytes are sent concatenated in order, with
+no key names, no newline translation and no UTF\-8 requirement.
+.B \-\-hex
+cannot be combined with the other flags; an argument that is not even\-length
+hex is an
+.B E_BAD_ARGS
+error naming it. Like
+.BR \-\-key ,
+it is not matched against the approval policy.
 .TP
 .BR log " \fINAME\fR [\fB\-\-cmd\fR \fIN\fR | \fB\-\-grep\fR \fIRE\fR | \fB\-\-range\fR \fIA:B|A:end\fR]"
 Without a selector, show a bounded recent journal view. Explicit
@@ -248,7 +260,7 @@ skips its first line;
 stops once the process that started it has exited. New output alone is never
 a change.
 .TP
-.BR attach " [\fINAME\fR]"
+.BR attach " [\fINAME\fR] [\fB\-\-ignore\-size\fR] [\fB\-\-quiet\fR]"
 Hand control to a human. Standard input and output must be an interactive
 terminal. Attaching records no journal event and cannot itself satisfy
 .BR "wait \-\-human" ;
@@ -279,6 +291,26 @@ humans the most recent attach or resize wins, and the pane returns to 220x50
 when the last one detaches. On detach pairmux prints
 .RI "[detached from " NAME "] tell the agent what you did: pairmux note " NAME " \(dq...\(dq" ;
 if the program exits instead, it prints the exit message.
+.IP
+.B \-\-ignore\-size
+attaches without a say in the terminal's size: attaching, resizing the window
+and detaching never resize it, so a terminal can be watched from a second,
+smaller or larger window without changing its size for whoever is working in
+it. The screen is shown anchored at the top\-left, clipped when the window is
+smaller and padded when it is larger; keys, mouse positions and the detach key
+work as in an ordinary attach. On the built\-in backend the server renders the
+screen for the window (coalesced, only changed rows), shows no bell, clipboard
+writes or images, and the terminal keeps the size it has with nobody sizing it;
+a server from an older pairmux refuses with
+.BR E_TMUX .
+On tmux it is
+.BR "attach\-session \-f ignore\-size" ,
+and tmux sizes the window from such clients when no other client is attached.
+.IP
+.B \-\-quiet
+prints nothing of pairmux's own when the attach ends (on tmux, tmux's own
+detach line is discarded too), for a program that wraps attach and reports the
+outcome itself.
 .TP
 .BR watch " [\fB\-\-interval\fR \fIDUR\fR]"
 Show a live dashboard of all terminals; Ctrl\-C quits.
