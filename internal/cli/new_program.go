@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/pty"
 )
 
@@ -120,10 +121,11 @@ func parseEnvRecords(data []byte) ([]string, error) {
 	}
 	data = bytes.TrimSuffix(data, []byte{0})
 	for i, rec := range bytes.Split(data, []byte{0}) {
-		k, _, ok := bytes.Cut(rec, []byte("="))
-		if !ok || len(k) == 0 {
+		// A name may start with '=' (Windows' hidden per-drive variables,
+		// "=C:=C:\..."): core.CutEnv reads it as Go's Windows support does.
+		if _, _, ok := core.CutEnv(string(rec)); !ok {
 			what := "has no '='"
-			if ok {
+			if bytes.IndexByte(rec, '=') >= 0 {
 				what = "has an empty name"
 			}
 			return nil, fmt.Errorf("--env-stdin: record %d %s (want NUL-separated KEY=VALUE records)", i+1, what)
@@ -149,7 +151,7 @@ func quotedArgv(argv []string) string {
 func envLookup(env []string, key string) (string, bool) {
 	val, found := "", false
 	for _, kv := range env {
-		k, v, ok := strings.Cut(kv, "=")
+		k, v, ok := core.CutEnv(kv)
 		if ok && (k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key))) {
 			val, found = v, true
 		}

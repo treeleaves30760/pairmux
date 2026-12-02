@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/pty"
 )
@@ -238,7 +239,7 @@ func envDump(t *testing.T, e tenv, name string, stdin []byte, flags ...string) m
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	out := map[string]string{}
 	for _, kv := range strings.Split(strings.TrimSuffix(text, "\x00"), "\x00") {
-		if k, v, ok := strings.Cut(kv, "="); ok {
+		if k, v, ok := core.CutEnv(kv); ok {
 			out[k] = v
 		}
 	}
@@ -253,9 +254,11 @@ func TestProgramEnvStdinAndBare(t *testing.T) {
 	unixPrograms(t)
 	e := newEnv(t, "")
 	const secret = "pmx-secret-7f3a9c"
-	records := []string{"PATH=/usr/bin:/bin", "PMX_ODD=a b\nc=d ü", "PMX_EMPTY=", "PMX_SECRET=" + secret}
+	// "=C:=..." is the form of Windows' hidden per-drive variables, which a
+	// host passing its whole environment sends; harmless elsewhere.
+	records := []string{"PATH=/usr/bin:/bin", "PMX_ODD=a b\nc=d ü", "PMX_EMPTY=", "PMX_SECRET=" + secret, `=C:=C:\pmx`}
 	stdin := []byte(strings.Join(records, "\x00") + "\x00")
-	want := map[string]string{"PATH": "/usr/bin:/bin", "PMX_ODD": "a b\nc=d ü", "PMX_EMPTY": "", "PMX_SECRET": secret}
+	want := map[string]string{"PATH": "/usr/bin:/bin", "PMX_ODD": "a b\nc=d ü", "PMX_EMPTY": "", "PMX_SECRET": secret, "=C:": `C:\pmx`}
 
 	exact := envDump(t, e, "exact", stdin, "--env-stdin", "--bare")
 	if len(exact) != len(want) {

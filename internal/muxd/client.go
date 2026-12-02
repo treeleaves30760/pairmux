@@ -235,7 +235,7 @@ func paneEnv(base []string, extra map[string]string, bare bool) []string {
 		merged[key] = k + "=" + v
 	}
 	for _, kv := range base {
-		k, v, ok := strings.Cut(kv, "=")
+		k, v, ok := core.CutEnv(kv) // "=C:=C:\..." is a name, not an empty one
 		if !ok || (!bare && drop[k]) {
 			continue
 		}

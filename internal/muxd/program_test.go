@@ -233,6 +233,21 @@ func TestPaneEnvBaseAndBare(t *testing.T) {
 	}
 }
 
+// Windows' hidden per-drive variables ("=C:=C:\\x") reach the pane intact
+// and distinct: each is its own name, not one empty name.
+func TestPaneEnvKeepsDriveVariables(t *testing.T) {
+	base := []string{`=C:=C:\Users\x`, "A=1", `=D:=D:\`}
+	for _, bare := range []bool{false, true} {
+		env := paneEnv(base, map[string]string{"B": "2"}, bare)
+		joined := "\n" + strings.Join(env, "\n") + "\n"
+		for _, want := range []string{`=C:=C:\Users\x`, `=D:=D:\`, "A=1", "B=2"} {
+			if !strings.Contains(joined, "\n"+want+"\n") {
+				t.Errorf("bare=%v: %q missing from %q", bare, want, env)
+			}
+		}
+	}
+}
+
 // slowExitRecords holds every pane's exit handling for d once its program has
 // ended, for the rest of the test: the window, before the exit record is
 // written, that a loaded machine opens by chance.

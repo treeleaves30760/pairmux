@@ -36,6 +36,8 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+
+	"github.com/treeleaves30760/pairmux/internal/core"
 )
 
 // Command is the hidden subcommand that runs the helper. It is dispatched
@@ -108,8 +110,8 @@ func Env(environ []string, extra map[string]string) []string {
 		merged[k] = v
 	}
 	for _, kv := range environ {
-		k, v, ok := strings.Cut(kv, "=")
-		if !ok || k == "" || paneProvided(k) || k == builtinPaneEnv {
+		k, v, ok := core.CutEnv(kv) // "=C:=C:\..." is a name, not an empty one
+		if !ok || paneProvided(k) || k == builtinPaneEnv {
 			continue
 		}
 		add(k, v)
@@ -142,7 +144,7 @@ func EnvBare(environ []string, extra map[string]string) []string {
 		merged[k] = v
 	}
 	for _, kv := range environ {
-		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+		if k, v, ok := core.CutEnv(kv); ok {
 			add(k, v)
 		}
 	}
@@ -168,12 +170,12 @@ func EnvBare(environ []string, extra map[string]string) []string {
 func Final(fileEnv, own []string) []string {
 	out := make([]string, 0, len(fileEnv)+len(PaneProvided))
 	for _, kv := range fileEnv {
-		if k, _, _ := strings.Cut(kv, "="); !paneProvided(k) {
+		if k, _, _ := core.CutEnv(kv); !paneProvided(k) {
 			out = append(out, kv)
 		}
 	}
 	for _, kv := range own {
-		if k, _, ok := strings.Cut(kv, "="); ok && paneProvided(k) {
+		if k, _, ok := core.CutEnv(kv); ok && paneProvided(k) {
 			out = append(out, kv)
 		}
 	}
@@ -201,7 +203,7 @@ func Decode(data []byte) ([]string, error) {
 	}
 	parts := strings.Split(string(data[:len(data)-1]), "\x00")
 	for _, kv := range parts {
-		if k, _, ok := strings.Cut(kv, "="); !ok || k == "" {
+		if _, _, ok := core.CutEnv(kv); !ok {
 			// Never echo the entry: it may hold part of a secret.
 			return nil, errors.New("malformed environment entry")
 		}

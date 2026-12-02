@@ -25,9 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`new --env-stdin` hands a program its environment on stdin.** The program's base environment is
   read as NUL-separated `KEY=VALUE` records instead of inherited from the command, so a program that
   embeds pairmux can pass secrets without putting them in argv, in a file of its own, or in
-  pairmux's environment. Malformed records and a terminal on stdin are refused, and errors name a
-  record's position, never its content; nothing from stdin is logged or written to the terminal's
-  metadata or events.
+  pairmux's environment. A name may begin with `=`, as Windows' hidden per-drive variables
+  (`=C:=C:\...`) do, so a host can pass its whole environment; it runs to the next `=`, as in Go's
+  own handling. Malformed records and a terminal on stdin are refused, and errors name a record's
+  position, never its content; nothing from stdin is logged or written to the terminal's metadata or
+  events.
 - **`new --bare` keeps pairmux's own variables out of a program's environment.** No `PAIRMUX_*`,
   `PAIRMUX_BUILTIN_PANE`, `TERM`, `TMUX` or `TMUX_PANE` is added, and nothing in the base
   environment is removed: the program is not told it runs in a pairmux terminal, so a pairmux it
