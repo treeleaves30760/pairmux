@@ -16,11 +16,8 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/rundir"
 )
 
-// busyEndpoint listens on socket's path without accepting and fills the
-// listener's accept backlog, the way a live server's backlog fills when its
-// accept loop falls behind. It returns the listener, or skips when this
-// system's backlog is too deep to fill.
-func busyEndpoint(t *testing.T, socket string) net.Listener {
+// endpointSocketPath is socket's path in a runtime directory made for it.
+func endpointSocketPath(t *testing.T, socket string) string {
 	t.Helper()
 	if _, err := rundir.Ensure(); err != nil {
 		t.Fatal(err)
@@ -29,22 +26,40 @@ func busyEndpoint(t *testing.T, socket string) net.Listener {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return path
+}
+
+// busyEndpoint listens on socket's path without accepting and fills the
+// listener's accept backlog, the way a live server's backlog fills when its
+// accept loop falls behind. The backlog is the system's somaxconn, which
+// Go's net.Listen uses: 128 by default on macOS, where a dial past it is
+// refused (ECONNREFUSED); 4096 on current Linux, where a non-blocking
+// connect past it fails with EAGAIN. Each queued connection costs this
+// process one descriptor, so the test skips — rather than mistaking that
+// error for a full backlog — if it runs out of descriptors or the backlog
+// does not fill.
+func busyEndpoint(t *testing.T, socket string) net.Listener {
+	t.Helper()
+	path := endpointSocketPath(t, socket)
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
 	for i := 0; ; i++ {
-		if i == 8192 {
+		if i == 1<<16 {
 			t.Skip("the accept backlog did not fill")
 		}
 		conn, err := net.DialTimeout("unix", path, time.Second)
-		if err != nil {
-			break // full: macOS refuses (ECONNREFUSED), Linux says EAGAIN
+		if err == nil {
+			t.Cleanup(func() { conn.Close() })
+			continue
 		}
-		t.Cleanup(func() { conn.Close() })
+		if !refused(err) {
+			t.Skipf("could not fill the accept backlog after %d connections: %v", i, err)
+		}
+		return ln
 	}
-	return ln
 }
 
 // holdEndpointLock locks socket's endpoint lock as its live server would.
@@ -102,14 +117,33 @@ func TestBusyServerIsNotAbsent(t *testing.T) {
 	}
 }
 
-// Without a live server holding the endpoint's lock, a refused connection
-// means no server, at once: a socket file left by one that died.
+// A socket file with nobody holding the endpoint's lock is one left by a
+// server that died: no listener, so the dial is refused (ECONNREFUSED on
+// macOS and Linux alike), and that means no server, at once.
+//
+// A live listener with a full backlog and no lock held — what busyEndpoint
+// builds — does not occur with a real server: Serve takes the lock before it
+// listens, and closing its listener (which unlinks the socket) comes before
+// it releases the lock, while a server that crashes loses its listener and
+// its lock together. So the stale socket is built here the way a dead server
+// leaves it, not as a busy one without a lock.
 func TestRefusedWithoutLockIsAbsent(t *testing.T) {
 	t.Setenv("PAIRMUX_TMPDIR", shortRoot(t))
 	socket := fmt.Sprintf("busy%d-%d", os.Getpid(), atomic.AddInt32(&testSeq, 1))
-	busyEndpoint(t, socket)
+	path := endpointSocketPath(t, socket)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.SetUnlinkOnClose(false)
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("the stale socket file is not there: %v", err)
+	}
 	start := time.Now()
-	_, err := New(socket).call(request{Op: "ping"})
+	_, err = New(socket).call(request{Op: "ping"})
 	if !errors.Is(err, ErrNoServer) {
 		t.Fatalf("ping = %v, want ErrNoServer", err)
 	}
