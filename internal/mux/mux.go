@@ -29,6 +29,11 @@ type PaneInfo struct {
 	Name       string
 	CurrentCmd string
 	Dead       bool
+	// Pid is the process id of the pane's program (the process started from
+	// its argv), and Cols x Rows its current size; 0 when the multiplexer
+	// does not say (a built-in server started by an older pairmux).
+	Pid        int `json:",omitempty"`
+	Cols, Rows int `json:",omitempty"`
 }
 
 // NewWindowReq describes a window (one terminal) to create.
@@ -60,6 +65,24 @@ type NewWindowReq struct {
 	// first byte. Only backends that report AtomicJournal honour it; others
 	// need PipePaneAppend after the window exists.
 	Journal string
+
+	// Cols x Rows, when set, is the size the pane starts at — its program's
+	// first look at its terminal sees it — and returns to whenever nobody
+	// attached is sizing it. 0 picks the backend's default. A backend that
+	// cannot do this returns ErrSizeUnsupported (tmux).
+	Cols, Rows int
+	// BaseEnv, when non-nil, replaces the calling process's environment as the
+	// one Env is added to; an empty non-nil slice is an empty environment.
+	BaseEnv []string
+	// Bare adds nothing that describes the terminal to the environment and
+	// removes nothing from it: no TERM, no TMUX/TMUX_PANE, no
+	// PAIRMUX_BUILTIN_PANE. The program gets BaseEnv (or this process's
+	// environment) plus Env, exactly.
+	Bare bool
+	// ExitFile, when set, is where a backend that watches its programs writes
+	// how the pane's program ended (journal.WriteExit) the moment it does,
+	// unless it ended because the pane was killed. tmux ignores it.
+	ExitFile string
 }
 
 // Mux is everything pairmux asks of a terminal multiplexer. Every method names
@@ -134,6 +157,9 @@ var (
 	ErrFitUnsupported = errors.New("pane fitting is not supported by this multiplexer")
 	// ErrPaneWatched reports a pane a human is attached to: its size is theirs.
 	ErrPaneWatched = errors.New("a human is attached to this pane")
+	// ErrSizeUnsupported reports a multiplexer that cannot give a new pane a
+	// size of its own (NewWindowReq.Cols/Rows).
+	ErrSizeUnsupported = errors.New("a terminal size of its own is not supported by this multiplexer")
 )
 
 var socketNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)

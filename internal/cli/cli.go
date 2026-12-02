@@ -316,7 +316,7 @@ const helpText = `pairmux — reliable terminal primitives for AI agents
 usage: pairmux [--json] [--socket S] <command> [args]
 
 agent commands:
-  new   [--name N] [--cwd D] [--cmd "..."]         create a terminal            e.g. pairmux new --name build
+  new   [--name N] [--cwd D] [--cmd "..." | -- PROG ARGS]  create a terminal   e.g. pairmux new --name build
   run   <name> "<cmd>" [--timeout 60s] [--head N] [--tail N]  run and wait      e.g. pairmux run build "make -j4"
   peek  <name> [--screen | --diff | --tail N]      recent output + status       e.g. pairmux peek build
   wait  <name>[,<name>] [--idle MS] [--stable MS] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout D]  e.g. pairmux wait build --done

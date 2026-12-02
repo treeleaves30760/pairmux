@@ -71,6 +71,10 @@ const (
 	// into its journal and its files to close.
 	killWait = 5 * time.Second
 
+	// drainConnsWait bounds how long an exiting server waits for requests
+	// already accepted to be answered.
+	drainConnsWait = time.Second
+
 	// lockWait bounds how long a starting server waits for a previous one,
 	// still draining its terminals, to release the endpoint.
 	lockWait = 15 * time.Second
@@ -114,6 +118,7 @@ type pane struct {
 	order int
 	argv0 string
 	pty   pty.Pty
+	pid   int
 
 	mu      sync.Mutex
 	scr     *vt.Screen
@@ -128,6 +133,18 @@ type pane struct {
 	clients     map[*client]struct{}
 	cols        int
 	rows        int
+	// homeCols x homeRows is the size the pane returns to when its last
+	// human detaches: the size it was created with (new --size), else the
+	// default.
+	homeCols int
+	homeRows int
+	// exited: the program has ended (its output may still be draining).
+	// The pane is listed as dead from then on, and its exit record, when it
+	// keeps one, is already written: a reader never sees a dead pane whose
+	// end is not yet recorded. killing: the pane is being killed by request
+	// (kill-window, kill-server), which is not an end worth recording.
+	exited  bool
+	killing bool
 
 	// A fit (see fit.go): the TUI's preview size, held while nobody is
 	// attached and only for as long as its lease is renewed.
@@ -197,6 +214,7 @@ func Serve(socket string) error {
 	// However the loop ended, every terminal is killed and drained before the
 	// process may exit; shutdown is idempotent and waits for a concurrent one.
 	s.shutdown()
+	s.drainConns()
 	_ = os.Remove(path)
 	// A clean exit leaves nothing behind, so endpoints that come and go —
 	// nested layers, doctor probes, tests — do not accumulate files. The lock
@@ -278,6 +296,23 @@ func (s *Server) acceptLoop() {
 	}
 }
 
+// drainConns gives requests accepted before the listener closed a moment to
+// be answered (a draining server answers "shutting down", which clients read
+// as no server), so a client polling across the server's exit sees an answer
+// it understands rather than a connection cut mid-reply.
+func (s *Server) drainConns() {
+	deadline := time.Now().Add(drainConnsWait)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		n := s.conns
+		s.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func (s *Server) idleLoop() {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
@@ -341,6 +376,7 @@ func (s *Server) finishShutdown(panes []*pane, dying []<-chan struct{}) {
 	close(s.done)
 	_ = s.ln.Close()
 	for _, p := range panes {
+		p.markKilling()
 		_ = p.pty.Kill()
 		dying = append(dying, p.pty.Killed())
 	}
@@ -544,7 +580,10 @@ func (s *Server) newWindow(req request) response {
 	s.nextID++
 	s.mu.Unlock()
 
-	env := append(append([]string(nil), req.Env...), BuiltinPaneEnv+"="+s.socket+"/"+id)
+	env := append([]string(nil), req.Env...)
+	if !req.Bare {
+		env = append(env, BuiltinPaneEnv+"="+s.socket+"/"+id)
+	}
 	t, err := pty.Start(pty.Options{Argv: req.Argv, Dir: req.Dir, Env: env, Cols: cols, Rows: rows})
 	if err != nil {
 		if journal != nil {
@@ -553,20 +592,23 @@ func (s *Server) newWindow(req request) response {
 		return fail("%v", err)
 	}
 	p := &pane{
-		srv:     s,
-		id:      id,
-		name:    req.Name,
-		order:   order,
-		argv0:   strings.TrimSuffix(filepath.Base(req.Argv[0]), ".exe"),
-		pty:     t,
-		scr:     vt.New(cols, rows, historyLimit),
-		journal: journal,
-		timing:  openTiming(journal, cols, rows),
-		opts:    map[string]string{},
-		clients: map[*client]struct{}{},
-		cols:    cols,
-		rows:    rows,
-		gone:    make(chan struct{}),
+		srv:      s,
+		id:       id,
+		name:     req.Name,
+		order:    order,
+		argv0:    strings.TrimSuffix(filepath.Base(req.Argv[0]), ".exe"),
+		pty:      t,
+		pid:      t.Pid(),
+		scr:      vt.New(cols, rows, historyLimit),
+		journal:  journal,
+		timing:   openTiming(journal, cols, rows),
+		opts:     map[string]string{},
+		clients:  map[*client]struct{}{},
+		cols:     cols,
+		rows:     rows,
+		homeCols: cols,
+		homeRows: rows,
+		gone:     make(chan struct{}),
 	}
 	p.inCond = sync.NewCond(&p.inMu)
 
@@ -581,6 +623,7 @@ func (s *Server) newWindow(req request) response {
 		s.lastActive = time.Now()
 	}
 	s.mu.Unlock()
+	go p.watchExit(req.ExitFile)
 	go p.writeLoop()
 	go p.readLoop()
 	if closing {
@@ -601,9 +644,10 @@ func (s *Server) list() response {
 	infos := make([]mux.PaneInfo, 0, len(panes))
 	for _, p := range panes {
 		p.mu.Lock()
-		name := p.opts[core.PaneOptName]
+		info := mux.PaneInfo{PaneID: p.id, Window: p.name, Name: p.opts[core.PaneOptName], CurrentCmd: p.argv0,
+			Dead: p.exited, Pid: p.pid, Cols: p.cols, Rows: p.rows}
 		p.mu.Unlock()
-		infos = append(infos, mux.PaneInfo{PaneID: p.id, Window: p.name, Name: name, CurrentCmd: p.argv0})
+		infos = append(infos, info)
 	}
 	return response{OK: true, Panes: infos}
 }
@@ -626,11 +670,45 @@ func (s *Server) kill(p *pane) {
 	}
 	s.dying = append(live, p.pty.Killed())
 	s.mu.Unlock()
+	p.markKilling()
 	_ = p.pty.Kill()
 	select {
 	case <-p.gone:
 	case <-time.After(killWait):
 	}
+}
+
+// markKilling records that the pane is being killed by request, so its end is
+// not recorded as the program's own (see watchExit).
+func (p *pane) markKilling() {
+	p.mu.Lock()
+	p.killing = true
+	p.mu.Unlock()
+}
+
+// watchExit waits for the program to end and, unless the pane was killed by
+// request, records how it ended in exitFile — before the pane is listed as
+// dead, so whoever sees it dead finds the record. The record is the server's
+// to write: it learns of the end first, and must not depend on a client
+// asking before the server, its last terminal gone, idles out.
+func (p *pane) watchExit(exitFile string) {
+	<-p.pty.Exited()
+	st := p.pty.Status()
+	p.mu.Lock()
+	record := exitFile != "" && !p.killing
+	p.mu.Unlock()
+	if record {
+		e := core.ExitCode(st.Code)
+		if st.Signal != 0 {
+			e = core.Exit{Signal: pty.SignalName(st.Signal)}
+		}
+		if err := journal.WriteExit(exitFile, e); err != nil {
+			log.Printf("pane %s: record exit: %v", p.id, err)
+		}
+	}
+	p.mu.Lock()
+	p.exited = true
+	p.mu.Unlock()
 }
 
 func (p *pane) readLoop() {

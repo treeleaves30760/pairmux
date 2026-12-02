@@ -174,6 +174,11 @@ func (c *Ctx) cmdWait(args []string) int {
 		if failed {
 			return rc
 		}
+		if t.term.Meta.NoLog && (seen["pattern"] || waitIdle) {
+			return c.fail(output.CodeBadArgs,
+				fmt.Sprintf("terminal %q keeps no output history (created with --no-log): --pattern and --idle have no output to watch", name),
+				fmt.Sprintf("pairmux wait %s --stable 1500   # its screen, which is kept", name))
+		}
 		if stable != nil {
 			t.stable = &stableState{}
 		}

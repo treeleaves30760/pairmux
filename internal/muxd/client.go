@@ -211,11 +211,16 @@ func (c *Client) EnsureSession() error {
 	}
 }
 
-// paneEnv is the environment a new terminal starts with: this command's own
-// (so a terminal sees the PATH, virtualenv and credentials helpers of the agent
-// that created it, not those of whichever command first started the server),
-// minus variables that would misdescribe where it runs, plus the request's.
-func paneEnv(extra map[string]string) []string {
+// paneEnv is the environment a new terminal starts with: base — this
+// command's own environment when nil (so a terminal sees the PATH, virtualenv
+// and credentials helpers of the agent that created it, not those of whichever
+// command first started the server) — minus variables that would misdescribe
+// where it runs, plus the request's. bare keeps base exactly as it is and
+// adds only extra: no TERM, nothing dropped.
+func paneEnv(base []string, extra map[string]string, bare bool) []string {
+	if base == nil {
+		base = os.Environ()
+	}
 	drop := map[string]bool{"TMUX": true, "TMUX_PANE": true, BuiltinPaneEnv: true}
 	merged := map[string]string{}
 	var order []string
@@ -229,14 +234,14 @@ func paneEnv(extra map[string]string) []string {
 		}
 		merged[key] = k + "=" + v
 	}
-	for _, kv := range os.Environ() {
+	for _, kv := range base {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || drop[k] {
+		if !ok || (!bare && drop[k]) {
 			continue
 		}
 		add(k, v)
 	}
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && !bare {
 		// The screen emulator speaks xterm; programs should not assume the
 		// capabilities of whatever terminal the creating command ran in.
 		add("TERM", "xterm-256color")
@@ -262,7 +267,8 @@ func (c *Client) NewWindow(r mux.NewWindowReq) (string, error) {
 	if len(argv) == 0 {
 		argv = []string{defaultShell()}
 	}
-	req := request{Op: "new-window", Name: r.Name, Dir: r.Dir, Env: paneEnv(r.Env), Argv: argv, Journal: r.Journal}
+	req := request{Op: "new-window", Name: r.Name, Dir: r.Dir, Env: paneEnv(r.BaseEnv, r.Env, r.Bare), Argv: argv,
+		Journal: r.Journal, Cols: r.Cols, Rows: r.Rows, Bare: r.Bare, ExitFile: r.ExitFile}
 	resp, err := c.call(req)
 	if errors.Is(err, ErrNoServer) {
 		if err := c.EnsureSession(); err != nil {

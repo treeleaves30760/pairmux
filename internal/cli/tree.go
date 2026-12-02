@@ -27,6 +27,8 @@ type treeNode struct {
 	// Approval is the request waiting for a human on this terminal, or nil.
 	Approval *output.Approval
 	Last     bool // last sibling in its layer (for tree drawing)
+	// Exit is how a dead terminal's program ended, when that was recorded.
+	Exit *core.Exit
 }
 
 // walkTree lists the terminals of this invocation's endpoint and, when
@@ -60,6 +62,11 @@ func (c *Ctx) walkLayer(m mux.Mux, prefix string, depth int, recurse bool, out *
 		if mt, ok := j.LastModified(); ok {
 			n.LastMod = mt
 		}
+		if !t.Alive {
+			if ex, ok := journal.ReadExit(t.Dir); ok {
+				n.Exit = &ex
+			}
+		}
 		n.Child = c.liveChildLayerOf(m.SocketName(), t.Name)
 		*out = append(*out, n)
 		if recurse && n.Child != "" && depth+1 < maxLayerDepth {
@@ -76,7 +83,10 @@ func (n treeNode) row(withPath bool) output.TerminalRow {
 	r := output.TerminalRow{
 		Name: n.Term.Name, Status: string(n.Status), Mode: string(n.Term.Mode),
 		CurrentCmd: n.Pending, LockHolder: n.Lock, Notes: n.Notes, ChildSocket: n.Child,
-		Approval: n.Approval,
+		Approval: n.Approval, Exit: n.Exit,
+	}
+	if n.Term.Alive {
+		r.Pid, r.Cols, r.Rows = n.Term.Pid, n.Term.Cols, n.Term.Rows
 	}
 	if !n.LastMod.IsZero() {
 		r.LastActivity = n.LastMod.UTC().Format(time.RFC3339)
