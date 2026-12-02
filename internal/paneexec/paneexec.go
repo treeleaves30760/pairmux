@@ -129,6 +129,38 @@ func Env(environ []string, extra map[string]string) []string {
 	return out
 }
 
+// EnvBare is Env for a bare pane (mux.NewWindowReq.Bare): environ exactly as
+// given — nothing dropped, the caller's TMUX or TERM included — overlaid with
+// extra. The helper then adds none of the variables tmux set (see Options).
+func EnvBare(environ []string, extra map[string]string) []string {
+	merged := map[string]string{}
+	var order []string
+	add := func(k, v string) {
+		if _, seen := merged[k]; !seen {
+			order = append(order, k)
+		}
+		merged[k] = v
+	}
+	for _, kv := range environ {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+			add(k, v)
+		}
+	}
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		add(k, extra[k])
+	}
+	out := make([]string, 0, len(order))
+	for _, k := range order {
+		out = append(out, k+"="+merged[k])
+	}
+	return out
+}
+
 // Final is the environment the program is executed with: fileEnv (Env's
 // result, carried through the env file) plus each PaneProvided variable the
 // helper's own environment holds — the values tmux set for this pane.
@@ -211,10 +243,14 @@ func readEnvFile(path string) ([]string, error) {
 
 // Options are the helper's arguments.
 type Options struct {
-	EnvFile string   // required: the environment hand-off
-	Gate    string   // optional start-gate FIFO to wait on before exec
-	Login   bool     // run Argv[0] as a login shell (argv0 "-name"), as tmux does for its default shell
-	Argv    []string // the program; required
+	EnvFile string // required: the environment hand-off
+	Gate    string // optional start-gate FIFO to wait on before exec
+	Login   bool   // run Argv[0] as a login shell (argv0 "-name"), as tmux does for its default shell
+	// Bare runs the program with the env file's environment exactly: none of
+	// the variables tmux set for the pane (TMUX, TMUX_PANE, TERM, ...) is
+	// added, so the program is not told it runs in tmux.
+	Bare bool
+	Argv []string // the program; required
 }
 
 // Argv is the command line that runs the helper from exe with o.
@@ -225,6 +261,9 @@ func Argv(exe string, o Options) []string {
 	}
 	if o.Login {
 		args = append(args, "--login")
+	}
+	if o.Bare {
+		args = append(args, "--bare")
 	}
 	args = append(args, "--")
 	return append(args, o.Argv...)
@@ -247,6 +286,8 @@ func Parse(args []string) (Options, error) {
 			}
 		case "--login":
 			o.Login = true
+		case "--bare":
+			o.Bare = true
 		case "--":
 			o.Argv = append([]string(nil), args[i+1:]...)
 			i = len(args)
@@ -323,6 +364,9 @@ func Main(args []string) int {
 		waitGate(o.Gate)
 	}
 	env := Final(fileEnv, os.Environ())
+	if o.Bare {
+		env = fileEnv
+	}
 	path, err := lookPath(o.Argv[0], env)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pairmux %s: %v\n", Command, err)

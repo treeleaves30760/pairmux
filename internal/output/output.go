@@ -85,6 +85,13 @@ type TerminalRow struct {
 	Path string `json:"path,omitempty"`
 	// Approval is the request waiting for a human on this terminal, if any.
 	Approval *Approval `json:"approval,omitempty"`
+	// Pid is the terminal's program while it runs, and Cols x Rows its size
+	// (omitted when the backend does not say). Exit is how the program ended,
+	// once it has (omitted when that was not recorded).
+	Pid  int        `json:"pid,omitempty"`
+	Cols int        `json:"cols,omitempty"`
+	Rows int        `json:"rows,omitempty"`
+	Exit *core.Exit `json:"exit,omitempty"`
 }
 
 // EventsSchemaID names the line format of `pairmux events`. It is versioned
@@ -181,6 +188,12 @@ type Envelope struct {
 	Export     *ExportInfo   `json:"export,omitempty"`   // export: the file written
 	Next       []string      `json:"next,omitempty"`
 	Error      *ErrInfo      `json:"error,omitempty"`
+	// Pid, Cols and Rows describe a live terminal's program and size (new,
+	// peek); Exit how its program ended, once it has (new, peek of a dead one).
+	Pid  int        `json:"pid,omitempty"`
+	Cols int        `json:"cols,omitempty"`
+	Rows int        `json:"rows,omitempty"`
+	Exit *core.Exit `json:"exit,omitempty"`
 }
 
 // Emit writes e to w. In JSON mode it writes one line of compact JSON followed by
@@ -261,6 +274,15 @@ func human(e Envelope) string {
 		if e.Mode != "" {
 			b.WriteString("  mode=")
 			b.WriteString(e.Mode)
+		}
+		if e.Pid != 0 {
+			fmt.Fprintf(&b, "  pid=%d", e.Pid)
+		}
+		if e.Cols != 0 && e.Rows != 0 {
+			fmt.Fprintf(&b, "  size=%dx%d", e.Cols, e.Rows)
+		}
+		if e.Exit != nil {
+			b.WriteString("  " + e.Exit.String())
 		}
 		if e.ExitCode != nil {
 			fmt.Fprintf(&b, "  exit=%d", *e.ExitCode)
@@ -460,6 +482,9 @@ func writeTerminals(b *strings.Builder, rows []TerminalRow) {
 		}
 		if r.ChildSocket != "" {
 			cmd += "  [layer:" + r.ChildSocket + "]"
+		}
+		if r.Exit != nil {
+			cmd += "  [" + r.Exit.String() + "]"
 		}
 		if r.Approval != nil {
 			cmd += "  [approval: " + r.Approval.Command

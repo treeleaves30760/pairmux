@@ -141,8 +141,8 @@ func (c *client) writeLoop(p *pane) {
 
 // attach turns conn into a live view of one pane. The pane takes the human's
 // terminal size while they are attached (the most recent attach or resize
-// wins) and returns to the default size once nobody is watching, so agents
-// keep their wide screen.
+// wins) and returns to its home size once nobody is watching, so agents keep
+// their wide screen (or the size the terminal was created with).
 func (s *Server) attach(conn net.Conn, req request) {
 	p, resp, ok := s.lookup(req.Pane)
 	if !ok {
@@ -208,13 +208,14 @@ loop:
 	p.detach(c)
 }
 
-// detach removes a client and returns the pane to the agents' default size
-// once nobody who sizes it is watching it.
+// detach removes a client and returns the pane to its home size — the size it
+// was created with, by default the agents' wide one — once nobody who sizes
+// it is watching it.
 func (p *pane) detach(c *client) {
 	p.mu.Lock()
 	delete(p.clients, c)
 	if c.view == nil && p.sizingClients() == 0 {
-		p.resizeLocked(DefaultCols, DefaultRows)
+		p.resizeLocked(p.homeCols, p.homeRows)
 	}
 	p.mu.Unlock()
 	c.close()

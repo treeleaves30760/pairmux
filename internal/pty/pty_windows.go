@@ -291,6 +291,12 @@ func (p *conPty) Wait() (int, error) {
 
 func (p *conPty) Exited() <-chan struct{} { return p.exited }
 
+// Status reports the exit code: Windows programs do not die of signals.
+func (p *conPty) Status() Status {
+	<-p.exited
+	return Status{Code: p.code}
+}
+
 // Kill terminates the program's whole job (or just the program when it could
 // not be placed in one); reap then closes the pseudo console, which ends any
 // other client still attached to it.

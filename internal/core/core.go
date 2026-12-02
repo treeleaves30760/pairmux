@@ -94,4 +94,8 @@ type Meta struct {
 	// the creating process's). Off-desk notifications name its basename as the
 	// project. Empty for terminals created before it was recorded.
 	Cwd string `json:"cwd,omitempty"`
+	// NoLog marks a terminal created with new --no-log: its output is never
+	// written to disk, so commands that read the output history (peek's
+	// tail, log, wait --pattern/--idle) have nothing to read and say so.
+	NoLog bool `json:"no_log,omitempty"`
 }

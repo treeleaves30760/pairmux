@@ -169,6 +169,10 @@ func (c *Ctx) cmdExport(args []string) int {
 	}
 	// Not journal.Open: that creates the directory, and export only reads.
 	j := &journal.Journal{Dir: dir}
+	if meta, err := j.ReadMeta(); err == nil && meta.NoLog {
+		return c.fail(output.CodeBadArgs, fmt.Sprintf("terminal %q keeps no output history (created with --no-log): there is nothing to export", name),
+			"pairmux peek "+ref+" --screen")
+	}
 	in, err := export.LoadInput(j)
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")

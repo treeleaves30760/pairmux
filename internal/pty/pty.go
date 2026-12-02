@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -52,7 +53,11 @@ type Pty interface {
 	TTY() string
 	// Wait blocks until the program exits and returns its exit status; a
 	// program killed by a signal reports 128+signal like a shell would.
+	// Status tells the two apart.
 	Wait() (int, error)
+	// Status reports how the program ended: its exit code, or the signal
+	// that killed it. Valid once Exited is closed.
+	Status() Status
 	// Exited is closed when the program has exited.
 	Exited() <-chan struct{}
 	// Kill terminates the program and anything else it started on this
@@ -69,6 +74,30 @@ type Pty interface {
 	// Close releases the terminal. Call it after Read has returned EOF.
 	Close() error
 }
+
+// Status is how a program ended. Signal is 0 when it exited normally, with
+// Code its exit status; otherwise Signal is the signal that killed it (Unix
+// only: a Windows program always reports a code) and Code is -1.
+type Status struct {
+	Code   int
+	Signal int
+}
+
+// SignalName returns the conventional name of signal n without the SIG prefix
+// ("HUP", "TERM"), or n as a decimal string when it has none here.
+func SignalName(n int) string {
+	if s, ok := signalNames[n]; ok {
+		return s
+	}
+	return strconv.Itoa(n)
+}
+
+// LookPath resolves a program the way Start will: a path containing a
+// separator is used as given (it must be an executable file), a bare name is
+// searched in env's PATH (else this process's), and on Windows PATHEXT's
+// extensions are tried. It lets a caller refuse a program that cannot be
+// started before anything is created for it.
+func LookPath(file string, env []string) (string, error) { return lookPath(file, env) }
 
 // ErrNoProgram is returned by Start when Argv is empty.
 var ErrNoProgram = errors.New("pty: no program to start")

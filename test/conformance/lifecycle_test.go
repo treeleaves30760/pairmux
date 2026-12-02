@@ -133,6 +133,12 @@ func TestNewWindowCommand(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Pid and size are asserted by TestListedPidAndSize; here, only that
+		// each pane has them.
+		for i := range panes {
+			same(t, e, "listed pid and size of "+panes[i].PaneID, panes[i].Pid > 0 && panes[i].Cols > 0 && panes[i].Rows > 0, true)
+			panes[i].Pid, panes[i].Cols, panes[i].Rows = 0, 0, 0
+		}
 		want := []mux.PaneInfo{
 			{PaneID: a.id, Window: "alpha", Name: "alpha", CurrentCmd: "pmxconf"},
 			{PaneID: b.id, Window: "beta", Name: "beta", CurrentCmd: "pmxconf"},

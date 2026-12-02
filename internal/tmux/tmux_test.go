@@ -306,12 +306,13 @@ func TestNewWindow(t *testing.T) {
 
 func TestListManaged(t *testing.T) {
 	out := strings.Join([]string{
-		"%0|main||zsh|0",     // unmanaged: empty @pairmux_name
-		"%1|work|t1|vim|0",   // managed, alive
-		"%2|build|t2|bash|1", // managed, dead
-		"",                   // blank line ignored
-		"%3|x|t3|git|push|0", // separator inside current_command
-		"malformed-line",     // too few fields, skipped
+		"%0|main||zsh|0|10|80|24",      // unmanaged: empty @pairmux_name
+		"%1|work|t1|vim|0|11|220|50",   // managed, alive
+		"%2|build|t2|bash|1|12|80|24",  // managed, dead
+		"",                             // blank line ignored
+		"%3|x|t3|git|push|0|13|120|40", // separator inside current_command
+		"malformed-line",               // too few fields, skipped
+		"%4|old|t4|vim|0",              // the fields before pane_pid only: skipped
 	}, "\n")
 	r := &recRunner{outs: []string{out}}
 	got, err := newClient(r).ListManaged()
@@ -319,9 +320,9 @@ func TestListManaged(t *testing.T) {
 		t.Fatalf("ListManaged: %v", err)
 	}
 	want := []PaneInfo{
-		{PaneID: "%1", Window: "work", Name: "t1", CurrentCmd: "vim", Dead: false},
-		{PaneID: "%2", Window: "build", Name: "t2", CurrentCmd: "bash", Dead: true},
-		{PaneID: "%3", Window: "x", Name: "t3", CurrentCmd: "git|push", Dead: false},
+		{PaneID: "%1", Window: "work", Name: "t1", CurrentCmd: "vim", Dead: false, Pid: 11, Cols: 220, Rows: 50},
+		{PaneID: "%2", Window: "build", Name: "t2", CurrentCmd: "bash", Dead: true, Pid: 12, Cols: 80, Rows: 24},
+		{PaneID: "%3", Window: "x", Name: "t3", CurrentCmd: "git|push", Dead: false, Pid: 13, Cols: 120, Rows: 40},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ListManaged() =\n %#v\nwant\n %#v", got, want)

@@ -17,7 +17,7 @@ import (
 // --help prints it; the constants that predate this file (peekUsage,
 // eventsUsage, exportUsage, notifyUsage, setupUsage) live with their commands.
 const (
-	newUsage     = `pairmux new [--name N] [--cwd D] [--cmd "..."]`
+	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--cmd "..." | -- <program> [args...]]`
 	runUsage     = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
 	waitUsage    = `pairmux wait <name>[,<name>...] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
 	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter] | --hex HEX..."
@@ -83,11 +83,15 @@ var intervalFlag = func(def string) helpFlag {
 // commandHelp is the table. Aliases (list, ui) share their command's entry.
 var commandHelp = map[string]*cmdHelp{
 	"new": {usage: newUsage, word: true,
-		about: "Create a terminal: an interactive shell with completion tracking, or with --cmd a program\n(driven with send/peek/wait, not run).",
+		about: "Create a terminal: an interactive shell with completion tracking, or a program terminal\n(--cmd, or an argv after --; driven with send/peek/wait, not run). A program terminal's\nJSON reports the program's pid and size while it runs, and exit {code|signal} once it ends.",
 		flags: []helpFlag{
 			hf("name", "N", "terminal name ([a-z0-9][a-z0-9_-]*, max 32 chars; default auto), or a\npath such as worker/lint to create it in that layer"),
 			hf("cwd", "D", "working directory (default: the current one)"),
-			hf("cmd", `"..."`, "run this program instead of an interactive shell"),
+			hf("cmd", `"..."`, "run this shell command line instead of an interactive shell"),
+			hf("size", "COLSxROWS", "start at this size, and return to it when nobody attached sizes it\n(built-in backend only; e.g. 120x40)"),
+			hf("env-stdin", "", "the program's environment is read from stdin as NUL-separated\nKEY=VALUE records, instead of inheriting this command's"),
+			hf("bare", "", "add none of pairmux's own variables (PAIRMUX_*, TERM, TMUX) to the\nprogram's environment: it is not told it runs in a pairmux terminal"),
+			hf("no-log", "", "keep no output history on disk (peek --screen, send, attach still work)"),
 		}},
 	"run": {usage: runUsage, command: true,
 		about: "Type one command into a shell terminal and block until it finishes, a prompt appears, or\nthe timeout passes (status running: not an error). The command is ONE quoted argument.",

@@ -92,6 +92,8 @@ func TestParse(t *testing.T) {
 			want: Options{EnvFile: "F", Gate: "G", Login: true, Argv: []string{"/bin/zsh"}}},
 		{name: "argv keeps flag-like words", args: []string{"--env-file", "F", "--", "sh", "--gate", "--", "x"},
 			want: Options{EnvFile: "F", Argv: []string{"sh", "--gate", "--", "x"}}},
+		{name: "bare", args: []string{"--env-file", "F", "--bare", "--", "prog", "a b"},
+			want: Options{EnvFile: "F", Bare: true, Argv: []string{"prog", "a b"}}},
 		{name: "missing env file", args: []string{"--", "sh"}, wantErr: true},
 		{name: "env file without value", args: []string{"--env-file"}, wantErr: true},
 		{name: "empty gate", args: []string{"--env-file", "F", "--gate", "", "--", "sh"}, wantErr: true},
@@ -118,8 +120,16 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestEnvBareKeepsEverything(t *testing.T) {
+	got := EnvBare([]string{"TMUX=/x", "TERM=dumb", "A=1", "A=2", "BAD"}, map[string]string{"B": "3", "A": "4"})
+	want := []string{"TMUX=/x", "TERM=dumb", "A=4", "B=3"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("EnvBare = %q, want %q", got, want)
+	}
+}
+
 func TestArgvParsesBack(t *testing.T) {
-	o := Options{EnvFile: "/d/.pane-env", Gate: "/d/.start-gate", Login: true, Argv: []string{"/bin/zsh", "-x"}}
+	o := Options{EnvFile: "/d/.pane-env", Gate: "/d/.start-gate", Login: true, Bare: true, Argv: []string{"/bin/zsh", "-x"}}
 	argv := Argv("/usr/bin/pairmux", o)
 	if argv[0] != "/usr/bin/pairmux" || argv[1] != Command {
 		t.Fatalf("argv = %q", argv)

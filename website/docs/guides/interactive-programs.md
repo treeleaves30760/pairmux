@@ -235,3 +235,33 @@ is `--as ID` if given, else `PAIRMUX_PEEK_AS` (the MCP server sets one per serve
 pairmux terminal the caller itself runs in, else `default`. Two agents that share a terminal from
 outside pairmux terminals must pass different `--as` values, or each will see only the changes since
 *either* of them last looked.
+
+## Running a program for another program
+
+Unreleased. A program that embeds pairmux — a launcher that runs a coding agent so that a person's
+terminal and another viewer can both attach to it — usually wants the program started exactly as it
+specifies, at a known size, with an environment it supplies, and wants to learn how the program
+ended. `pairmux new` does each of these, and they combine:
+
+```bash
+printf 'PATH=/usr/bin:/bin\0HOME=/home/me\0TERM=xterm-256color\0API_KEY=%s\0' "$KEY" |
+  pairmux --json new --name agent --size 120x40 --env-stdin --bare --no-log -- my-agent --model x
+```
+
+- `-- my-agent --model x` starts the program with exactly that argv, without a shell; arguments with
+  spaces, quotes or a leading `--` arrive unchanged.
+- `--size 120x40` is the size it starts at and returns to when the last person detaches (built-in
+  backend).
+- `--env-stdin` makes the NUL-separated records on stdin its environment, so the key never appears
+  in argv or in a file; `--bare` keeps pairmux's own variables out, so the program behaves as it
+  would outside pairmux. Together, the environment is exactly the records.
+- `--no-log` keeps nothing it prints on disk; watch it with `peek --screen`, `wait --stable` or
+  `attach`.
+
+The reply carries the program's `pid` and size. Poll `pairmux --json peek agent` (it is cheap: one
+round trip to the multiplexer and a few small file reads): it says `running` with the `pid` while
+the program runs, and `dead` with `exit` — `{"code":0}`, or `{"signal":"HUP"}` after
+`kill -HUP <pid>` — once it has ended; on the built-in backend never `dead` without `exit`. The
+record stays in the terminal's state directory after the built-in server exits. tmux reports no
+`exit` and refuses `--size`; set `PAIRMUX_BACKEND=builtin` (and a `--socket` of the host's own) for
+the full set. See [Program terminals](../cli-reference.md#program-terminals) for every detail.
