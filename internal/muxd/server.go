@@ -226,11 +226,22 @@ func Serve(socket string) error {
 	// nested layers, doctor probes, tests — do not accumulate files. The lock
 	// file is removed while still held; acquireEndpointLock re-checks that the
 	// path still names the file it locked, so this cannot admit two servers.
+	//
+	// Except on Windows, where a delete fails while another process has the
+	// file open: the lock when a client is probing it (endpointLocked) or a
+	// successor is opening it, the log when a successor's spawn has opened it,
+	// possibly the socket while a client connects. The deletes are not retried
+	// here (a successor may keep the file open for its whole life); the file
+	// stays, unlocked or unused. That is harmless: the next server takes the
+	// lock file over, removes a stale socket before it listens and truncates
+	// the log, and clients read a socket nobody listens on as no server. A
+	// KillServer that stopped this server removes what is left (waitGone);
+	// after an idle exit it stays until the endpoint's next server exits.
 	if stdioIsLog {
 		releaseLog()
 	}
 	_ = os.Remove(filepath.Join(dir, base+".log"))
-	removeHeldLock(lockFile, lockPath)
+	_ = removeHeldLock(lockFile, lockPath) // see above: may fail on Windows
 	return nil
 }
 

@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/mux"
+	"github.com/treeleaves30760/pairmux/internal/muxd"
 	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/state"
 )
@@ -53,7 +55,18 @@ func (c *Ctx) killAllServer() int {
 		return rc
 	}
 	server := serverNotRunning
-	if err := c.Mux.KillServer(); err == nil {
+	err := c.Mux.KillServer()
+	var leftover error
+	if errors.Is(err, muxd.ErrEndpointFilesLeft) {
+		// The server is gone; only files another process kept open are
+		// left. That is not a failure of the kill — the next server starts
+		// over them — so it is reported, not failed (see muxd.waitGone).
+		leftover = err
+		if !state.IsNoServer(err) {
+			err = nil
+		}
+	}
+	if err == nil {
 		server = serverStopped
 	} else if !state.IsNoServer(err) {
 		return c.muxErr(fmt.Errorf("terminals killed (%s), but stopping the server failed: %w",
@@ -63,8 +76,23 @@ func (c *Ctx) killAllServer() int {
 		// was killed (a tmux server whose pairmux session closed).
 		server = serverStopped
 	}
+	next := c.killAllServerNext(server, layers)
+	if leftover != nil {
+		next[0] = c.leftoverNext(server, leftover)
+	}
 	return c.emit(output.Envelope{Status: "killed", Server: server,
-		Output: strings.Join(names, "\n"), Next: c.killAllServerNext(server, layers)})
+		Output: strings.Join(names, "\n"), Next: next})
+}
+
+// leftoverNext replaces the first next step when the server is gone but some
+// of its runtime files could not be deleted.
+func (c *Ctx) leftoverNext(server string, err error) string {
+	what := fmt.Sprintf("server of endpoint %q stopped", c.Mux.SocketName())
+	if server == serverNotRunning {
+		what = fmt.Sprintf("no server was running on endpoint %q", c.Mux.SocketName())
+	}
+	return what + ", but runtime files another process kept open could not be removed (" + err.Error() +
+		"); harmless: the next pairmux new starts a fresh server over them, and a later kill --all --server removes them"
 }
 
 // killAllServerNext is kill --all --server's next steps: kill --all's, with

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -187,5 +188,33 @@ func TestKillServerHumanText(t *testing.T) {
 	out := buf.String()
 	if !strings.HasPrefix(out, "killed  server=stopped\n") || !strings.Contains(out, `server of endpoint "pmx-fake" stopped`) {
 		t.Fatalf("human output = %q", out)
+	}
+}
+
+// TestKillAllServerFilesLeft: a server that is gone but left a file another
+// process kept open (Windows) is a success, with the leftover reported.
+func TestKillAllServerFilesLeft(t *testing.T) {
+	left := fmt.Errorf(`built-in multiplexer: "x": %w after 10s: remove C:\run\x.lock: in use`, muxd.ErrEndpointFilesLeft)
+	for _, tc := range []struct {
+		name    string
+		running bool
+		err     error
+		server  string
+	}{
+		{"stopped", true, left, "stopped"},
+		{"no server", false, fmt.Errorf("%w; %w", muxd.ErrNoServer, left), "not_running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			f := &killFake{backend: mux.BackendBuiltin, running: tc.running, killServer: tc.err}
+			if rc := killCtx(t, &buf, f).cmdKill([]string{"--all", "--server"}); rc != 0 {
+				t.Fatalf("rc = %d: %s", rc, buf.String())
+			}
+			e := decode(t, &buf)
+			if !e.OK || e.Server != tc.server || !strings.Contains(e.Next[0], "could not be removed") ||
+				!strings.Contains(e.Next[0], `x.lock`) || strings.Contains(e.Next[0], "no process, socket, lock or log left") {
+				t.Fatalf("envelope = %+v", e)
+			}
+		})
 	}
 }

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **On Windows, `kill --all --server` could return with the server's lock file still there.** The
+  built-in server's stop (also used for nested layers and by `doctor`) deleted the endpoint's
+  socket, lock and log files and ignored a failed delete, which on Windows happens whenever another
+  process has the file open at that instant — a client checking whether a server runs, a second
+  `kill`. The command then reported the server stopped with `no process, socket, lock or log left`
+  while the `.lock` (or, less likely, the `.sock` or `.log`) stayed in the runtime directory. The
+  server itself was gone, and a leftover file was harmless: the next `new` on the endpoint starts a
+  server that takes the lock file over and replaces a stale socket, and no command reads a leftover
+  file as a running server. A failed delete is now retried until the stop's deadline (about 10
+  seconds); a file that is still held open then is reported in `next` — the command still succeeds,
+  since the server is stopped — instead of being claimed removed. macOS and Linux were not affected.
+  A server that exits on its own (idle for 30 seconds) can still leave such a file on Windows; the
+  next `kill --all --server` on the endpoint removes it.
+
 ## [1.9.0] - 2026-12-02
 
 pairmux 1.9.0 is for programs that embed pairmux. `new -- <program> [args...]` starts a program
