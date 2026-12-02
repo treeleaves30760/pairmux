@@ -501,6 +501,7 @@ func (s *Screen) decset(p *params, set bool) bool {
 		}
 		return true
 	}
+	start, alt := len(s.out), false
 	var keep [maxParams]int
 	nk := 0
 	flush := func() {
@@ -528,6 +529,7 @@ func (s *Screen) decset(p *params, set bool) bool {
 		case 47, 1047, 1049:
 			flush()
 			s.altScreen(v, set)
+			alt = true
 		default:
 			s.setDECMode(v, set)
 			keep[nk] = v
@@ -535,7 +537,45 @@ func (s *Screen) decset(p *params, set bool) bool {
 		}
 	}
 	flush()
+	if alt && s.splicing {
+		s.spliceFrom(start, s.streamDECSet(p, set))
+	}
 	return false
+}
+
+// streamDECSet is a DECSET/DECRST containing an alternate screen mode as the
+// stream output carries it (FeedStream): exactly as the program wrote it, or,
+// when it also contains DECCOLM (?3) or Win32 input mode (?9001), which are
+// never passed on, re-emitted without them.
+func (s *Screen) streamDECSet(p *params, set bool) []byte {
+	verbatim := true
+	for i := 0; i < p.tn; i++ {
+		switch p.arg(i, -1) {
+		case -1, 3, 9001:
+			verbatim = false
+		}
+	}
+	if verbatim {
+		return append([]byte(nil), s.seq...)
+	}
+	b := []byte("\x1b[?")
+	n := 0
+	for i := 0; i < p.tn; i++ {
+		v := p.arg(i, -1)
+		switch v {
+		case -1, 3, 9001:
+			continue
+		}
+		if n > 0 {
+			b = append(b, ';')
+		}
+		b = strconv.AppendInt(b, int64(v), 10)
+		n++
+	}
+	if set {
+		return append(b, 'h')
+	}
+	return append(b, 'l')
 }
 
 // setDECMode applies one DEC private mode that is passed through.
