@@ -364,6 +364,81 @@ and `install.ps1`), so the website was not rebuilt. No tag or artifact was
 rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
 the release 2026-12-02, the day it was published.
 
+**v1.10.0 published and accepted (2026-12-02).** A release for programs that
+embed pairmux and process what a terminal prints. `attach --stream` receives a
+program's output as a stream and is never sent a redraw of the screen in its
+place, `new --hold-output` keeps a program's output back until the first client
+that sizes the terminal attaches, and `new`, `peek` and `ls` report `held` until
+then (PR #66, merge `1f046f6`). PR #66 also fixed the exit path: a terminal's
+`raw.log` and `raw.timing` are now closed before the terminal is reported gone.
+PR #65 (merge `a298649`, after 1.9.0) retries a failed delete of the endpoint's
+files in `kill --all --server` on Windows. PR #67 adds only the changelog and one
+CLI-reference wording fix. The annotated tag is fixed to merged-main commit
+`cfcf4a1` (PR #67), whose
+[CI 46898415380](https://github.com/treeleaves30760/pairmux/actions/runs/46898415380) and [Docs deployment 46898415395](https://github.com/treeleaves30760/pairmux/actions/runs/46898415395) passed before
+tagging. The tap credential check was not run before tagging (its last run was
+on 2026-12-01); the cask update below succeeded.
+Two things went wrong on the way, both in PR #66's CI and both in tests the PR
+added. Its first CI ([46886676526](https://github.com/treeleaves30760/pairmux/actions/runs/46886676526), at `67b492b`) failed
+`TestHoldOutputReleasedByPlainAttach` on `windows-unit` and `windows-arm64-unit`:
+the test's `t.TempDir` cleanup could not remove `raw.log`, which the server still
+had open because the test's terminal was still running when the cleanup ran.
+Looking into it showed a real ordering problem as well: a terminal whose program
+ended on its own left the list, and its clients were told it had exited, before
+its files were closed — a narrow window, present since 1.0.0, in which a caller
+that deleted the terminal's directory at once could fail on Windows. `f98b9f8`
+kills such test terminals before their directories are removed and closes the
+files first. The second CI ([46888267083](https://github.com/treeleaves30760/pairmux/actions/runs/46888267083), at `f98b9f8`) failed
+`TestHoldOutputReleasedByExit` once on `unit (macos-latest)` ("exit record
+false"). Three new tests asserted that a terminal was gone through the managed
+list, which never listed their terminals because they had no name, so the checks
+held from the start and the exit-record read raced the server writing it.
+Making them falsifiable (`fae3e66`) exposed a defect and another flaky test: a
+held program blocked on a full terminal could not be killed within the kill's
+5-second bound on macOS, where a process cannot finish exiting while output it
+wrote is unread (a kill and the server's shutdown now release the hold); and a
+test helper could send input before the program had turned echo off, which put
+the echo in the stream under load. CI then passed at `fae3e66` and at the PR head
+`997aa4d`. The first program to use the release, all-code (its PR #80), met on
+Windows the window that `held` documents: when a held program exits at once, the
+hold is released by the exit before its exit record is written, so for a moment
+the terminal is listed alive and no longer held before it is listed dead; an
+embedder has to read `status` (or wait for the terminal to be dead) rather than
+take the end of `held` alone as a successful attach. This is handled in all-code;
+the two could be made one atomic step in a later release.
+Local preparation at the PR #67 head `2d7f4e6` on macOS ARM64 passed on the first
+run: `gofmt -l`, `go vet` (darwin, linux and windows), `go test -race ./...`
+(24 packages), `test-update-uv.sh`, `go test -race -tags integration ./test/...`
+(including conformance), 82 packaging tests (one skipped), ShellCheck,
+`test-install.sh`, the commit-subject self-test, GoReleaser check and snapshot
+(nine native assets, no `.deb`; six wheels checked with `build_wheels.py --check`
+on the snapshot binaries), the website ci/audit/typecheck/build and mandoc lint.
+The local uv was 0.9.8, not the 0.11.16 that CI pins; actionlint was not run; the
+snapshot was named `1.9.1-snapshot-2d7f4e6` because no 1.10.0 tag existed yet.
+`skills/pairmux/` is byte-identical to `pairmux-skills` main `b08d411`
+(`v0.8.0-6-gb08d411`, unchanged since 1.9.0). No `pairmux-skills` release was cut
+for 1.10.0, and the skill text does not mention the new options, which are for
+programs that embed pairmux rather than for agents driving terminals.
+[Release run 46899772828](https://github.com/treeleaves30760/pairmux/actions/runs/46899772828) passed `validate`, `windows-smoke` and `publish` on its
+first attempt: nine GitHub assets, six PyPI wheels and the Homebrew cask
+(`version "1.10.0"`, tap commit `6f42bd8`); the GitHub release was published at
+2026-12-02T14:20:50Z. The cask's four sha256 values equal `checksums.txt`.
+[Published-release acceptance 46901859675](https://github.com/treeleaves30760/pairmux/actions/runs/46901859675) passed all seven jobs
+(`published`, `public-uv` on ubuntu-24.04 and macos-15, `homebrew`, `rpm`, `wsl`,
+`windows-native`) on its second attempt. In the first, dispatched about two
+minutes after the PyPI upload, `public-uv (macos-15)` found the six 1.10.0 wheels
+in its inventory check but failed because the PyPI JSON it read still named 1.9.0
+as the latest stable version, while `public-uv (ubuntu-24.04)` already saw 1.10.0
+— the same failure as 1.9.0's first attempt, on the other OS; rerunning only that
+job passed. As before, its WSL job is WSL1, its RPM job is Fedora 44 x86-64
+userspace in Docker, and the Windows ARM64 binary is not run on real hardware;
+the acceptance workflow is unchanged since 1.9.0. The manual clean-machine smoke
+tests of checklist step 7 were not run beyond what that workflow covers. The root
+installers are unchanged since v1.8.0 (`install.sh` and `install.ps1`), so the
+website was not rebuilt. No tag or artifact was rebuilt or overwritten after PyPI
+publication. The tagged `ChangeLog.md` dates the release 2026-12-02, the day it
+was published.
+
 **v1.5.1 published and accepted (2026-11-22).** A security-only patch release:
 the terminal-escape hardening from PR #22 (control characters in human-readable
 output, `watch` and the TUI shown as visible escapes; MCP tools refuse a
