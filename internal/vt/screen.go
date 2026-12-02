@@ -121,6 +121,11 @@ type Screen struct {
 	// discardForward and fwdScratch implement SetForwarding(false).
 	discardForward bool
 	fwdScratch     []byte
+	// splicing is set for the duration of a FeedStream: splices then records
+	// where the stream output differs from the forward output (see
+	// FeedStream).
+	splicing bool
+	splices  []splice
 
 	cols, rows int
 

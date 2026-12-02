@@ -71,6 +71,9 @@ type response struct {
 //	unfit   end a fit, restoring the size the pane had before it
 //	send-bytes          type exact bytes (bytes.go)
 //	attach-ignore-size  attach without sizing the pane (viewport.go)
+//	attach-stream       attach as a stream client (stream.go)
+//	new-window-held     new-window that holds the program's output until the
+//	                    first sizing attach (stream.go)
 const (
 	errUnknownOp = "unknown operation"
 	errWatched   = "a human is attached to this pane"

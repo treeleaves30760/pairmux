@@ -37,6 +37,10 @@ than attach/detach itself, is the explicit hand-back signal.
     while someone attached without it. See [attach](../cli-reference.md#attach).
   - **`--quiet`** (v1.9.0+) prints nothing when the attach ends, for a script that wraps `attach` and says
     its own thing.
+  - **`--stream`** (v1.10.0+, built-in backend) is for a program that wraps `attach` and processes the
+    output, such as a filter that masks secrets: it receives the program's output as written and is
+    never sent a redraw of the screen in its place (one synchronisation frame aside), with no prefix
+    key. See [attach](../cli-reference.md#attach).
 - **`pairmux note <name> <text>`** — append a non-secret message. `run` and `peek` expose unseen notes
   in `notes`; `wait --human` returns one as `status: human-done` with the note text in `output`.
 - **Subscribe** — `wait --done` blocks until the terminal's command finishes and reports its

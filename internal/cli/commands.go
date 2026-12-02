@@ -33,11 +33,11 @@ import (
 // pipe-pane into the journal, and wait for the shell to become interactive.
 func (c *Ctx) cmdNew(args []string) int {
 	var name, cwd, cmdOverride, sizeS string
-	var fromStdin, bare, noLog bool
+	var fromStdin, bare, noLog, holdOutput bool
 	seen := map[string]bool{}
 	flagArgs, progArgv, hasArgv := splitProgramArgv(args)
 	pos, err := parseFlags(flagArgs, flagSpec{
-		bools: map[string]*bool{"env-stdin": &fromStdin, "bare": &bare, "no-log": &noLog},
+		bools: map[string]*bool{"env-stdin": &fromStdin, "bare": &bare, "no-log": &noLog, "hold-output": &holdOutput},
 		vals:  map[string]*string{"name": &name, "cwd": &cwd, "cmd": &cmdOverride, "size": &sizeS},
 		seen:  seen,
 	})
@@ -61,6 +61,13 @@ func (c *Ctx) cmdNew(args []string) int {
 	if (bare || noLog) && !program {
 		return c.fail(output.CodeBadArgs, "--bare and --no-log need a program terminal",
 			"pairmux new --name N [--bare] [--no-log] -- <program> [args...]")
+	}
+	if holdOutput && !program {
+		// An interactive shell's new reads its output: it waits for the
+		// shell's first prompt (and its shell-integration mark) in the
+		// journal before returning.
+		return c.fail(output.CodeBadArgs, "--hold-output needs a program terminal: an interactive shell's new waits for its first prompt, which means reading its output",
+			"pairmux new --name N --hold-output -- <program> [args...]")
 	}
 	var cols, rows int
 	if seen["size"] {
@@ -258,7 +265,7 @@ func (c *Ctx) cmdNew(args []string) int {
 		}
 	}
 	req := mux.NewWindowReq{Name: name, Dir: cwd, Env: env, Argv: argv, Gate: gate.Path(),
-		Cols: cols, Rows: rows, BaseEnv: baseEnv, Bare: bare, ExitFile: journal.ExitPath(j.Dir)}
+		Cols: cols, Rows: rows, BaseEnv: baseEnv, Bare: bare, ExitFile: journal.ExitPath(j.Dir), HoldOutput: holdOutput}
 	if atomic {
 		if !noLog {
 			req.Journal = j.RawPath()
@@ -284,6 +291,14 @@ func (c *Ctx) cmdNew(args []string) int {
 		if errors.Is(err, mux.ErrSizeUnsupported) {
 			return c.fail(output.CodeBadArgs, "--size is not supported on the "+c.Mux.Backend()+" backend: it cannot keep a terminal at a size of its own",
 				"drop --size, or use the built-in multiplexer: PAIRMUX_BACKEND=builtin pairmux new ...")
+		}
+		if errors.Is(err, mux.ErrHoldOutputUnsupported) {
+			if c.Mux.Backend() == mux.BackendBuiltin { // a server from an older pairmux
+				return c.fail(output.CodeTmux, err.Error(),
+					"restart the built-in multiplexer once its terminals are no longer needed (pairmux kill --all), or drop --hold-output")
+			}
+			return c.fail(output.CodeBadArgs, "--hold-output is not supported on the "+c.Mux.Backend()+" backend: it reads a terminal's output from its start",
+				"drop --hold-output, or use the built-in multiplexer: PAIRMUX_BACKEND=builtin pairmux new ...")
 		}
 		return c.muxErr(err)
 	}
@@ -341,7 +356,9 @@ func (c *Ctx) cmdNew(args []string) int {
 	var next []string
 	effMode := mode
 	gotHooks := false
-	if !noLog { // with no output to watch there is nothing to wait for
+	// With no output to watch, or none read until a client attaches, there
+	// is nothing to wait for.
+	if !noLog && !holdOutput {
 		if gotHooks, err = detect.WaitReady(j, mode, shellhooks.ReadyTimeout(shell)); err != nil {
 			return c.fail(output.CodeInternal, "wait ready: "+err.Error(), "")
 		}
@@ -363,6 +380,9 @@ func (c *Ctx) cmdNew(args []string) int {
 			return c.muxErr(err)
 		}
 		status := deriveTerminalStatus(j, current.Alive, current.Mode, true)
+		if holdOutput && current.Alive {
+			next = append(next, fmt.Sprintf("its output is held until a client attaches: pairmux attach %s --stream", name))
+		}
 		if noLog {
 			next = append(next, noLogNext(name, current.Alive)...)
 		} else {
@@ -388,7 +408,7 @@ func (c *Ctx) cmdNew(args []string) int {
 // once it has.
 func describeTerminal(e *output.Envelope, t *state.Terminal) {
 	if t.Alive {
-		e.Pid, e.Cols, e.Rows = t.Pid, t.Cols, t.Rows
+		e.Pid, e.Cols, e.Rows, e.Held = t.Pid, t.Cols, t.Rows, t.Held
 		return
 	}
 	if ex, ok := journal.ReadExit(t.Dir); ok {

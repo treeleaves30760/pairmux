@@ -319,6 +319,11 @@ func (c *Client) NewWindow(r mux.NewWindowReq) (string, error) {
 	}
 	req := request{Op: "new-window", Name: r.Name, Dir: r.Dir, Env: paneEnv(r.BaseEnv, r.Env, r.Bare), Argv: argv,
 		Journal: r.Journal, Cols: r.Cols, Rows: r.Rows, Bare: r.Bare, ExitFile: r.ExitFile}
+	if r.HoldOutput {
+		// Its own operation, so a server from an older pairmux refuses it
+		// instead of starting a terminal whose output it reads at once.
+		req.Op = opNewWindowHeld
+	}
 	resp, err := c.call(req)
 	if errors.Is(err, ErrNoServer) {
 		if err := c.EnsureSession(); err != nil {
@@ -327,6 +332,9 @@ func (c *Client) NewWindow(r mux.NewWindowReq) (string, error) {
 		resp, err = c.call(req)
 	}
 	if err != nil {
+		if r.HoldOutput && strings.Contains(err.Error(), errUnknownOp) {
+			return "", fmt.Errorf("built-in multiplexer: the running server is from an older pairmux: %w", mux.ErrHoldOutputUnsupported)
+		}
 		return "", err
 	}
 	return resp.Pane, nil
@@ -460,7 +468,8 @@ func (c *Client) PaneTTY(paneID string) (string, error) {
 	return resp.Text, nil
 }
 
-// PaneAudience reports how many humans are attached to the pane.
+// PaneAudience reports how many clients are attached to the pane: humans,
+// ignore-size viewers and stream clients alike.
 func (c *Client) PaneAudience(paneID string) (int, bool, error) {
 	resp, err := c.call(request{Op: "audience", Pane: paneID})
 	if err != nil {

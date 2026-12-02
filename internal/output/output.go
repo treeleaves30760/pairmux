@@ -92,6 +92,9 @@ type TerminalRow struct {
 	Cols int        `json:"cols,omitempty"`
 	Rows int        `json:"rows,omitempty"`
 	Exit *core.Exit `json:"exit,omitempty"`
+	// Held: a live terminal created with new --hold-output whose output is
+	// still held (omitted otherwise).
+	Held bool `json:"held,omitempty"`
 }
 
 // EventsSchemaID names the line format of `pairmux events`. It is versioned
@@ -194,6 +197,9 @@ type Envelope struct {
 	Cols int        `json:"cols,omitempty"`
 	Rows int        `json:"rows,omitempty"`
 	Exit *core.Exit `json:"exit,omitempty"`
+	// Held: the live terminal's output is still held (new --hold-output;
+	// new, peek). Omitted otherwise.
+	Held bool `json:"held,omitempty"`
 	// Server is what kill --all --server did to the endpoint's multiplexer
 	// server: "stopped" (it is gone) or "not_running" (there was none).
 	Server string `json:"server,omitempty"`
@@ -287,6 +293,9 @@ func human(e Envelope) string {
 		}
 		if e.Cols != 0 && e.Rows != 0 {
 			fmt.Fprintf(&b, "  size=%dx%d", e.Cols, e.Rows)
+		}
+		if e.Held {
+			b.WriteString("  held")
 		}
 		if e.Exit != nil {
 			b.WriteString("  " + e.Exit.String())
@@ -492,6 +501,9 @@ func writeTerminals(b *strings.Builder, rows []TerminalRow) {
 		}
 		if r.Exit != nil {
 			cmd += "  [" + r.Exit.String() + "]"
+		}
+		if r.Held {
+			cmd += "  [held]"
 		}
 		if r.Approval != nil {
 			cmd += "  [approval: " + r.Approval.Command

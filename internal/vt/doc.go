@@ -154,4 +154,18 @@
 // Everything else, including text, SGR, cursor movement, other OSC (title,
 // hyperlinks, OSC 133/7779 shell integration, OSC 52 writes), DCS (sixel,
 // tmux passthrough) and mode changes, passes through unchanged.
+//
+// # Stream output
+//
+// FeedStream returns a third output, stream, for a consumer that must never
+// be sent a rendering in place of the program's output (the multiplexer's
+// stream clients, pairmux attach --stream). It is the forward stream with one
+// difference: alternate screen switches and RIS are passed through as the
+// program wrote them — and still applied to the emulator — instead of being
+// replaced by a Render. A DECSET/DECRST containing ?47, ?1047 or ?1049 is
+// passed whole, in its original position; if it also contains ?3 or ?9001,
+// which are never passed, or an empty parameter, it is re-emitted without
+// them. Queries are removed and answered, and the other filtered modes
+// removed, exactly as in forward. So stream never contains a Render: apart
+// from such a re-emitted DECSET, it is the input with sequences removed.
 package vt

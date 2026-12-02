@@ -86,7 +86,7 @@ func (n treeNode) row(withPath bool) output.TerminalRow {
 		Approval: n.Approval, Exit: n.Exit,
 	}
 	if n.Term.Alive {
-		r.Pid, r.Cols, r.Rows = n.Term.Pid, n.Term.Cols, n.Term.Rows
+		r.Pid, r.Cols, r.Rows, r.Held = n.Term.Pid, n.Term.Cols, n.Term.Rows, n.Term.Held
 	}
 	if !n.LastMod.IsZero() {
 		r.LastActivity = n.LastMod.UTC().Format(time.RFC3339)

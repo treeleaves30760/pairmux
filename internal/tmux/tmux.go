@@ -174,10 +174,14 @@ type NewWindowReq = mux.NewWindowReq
 // one tmux session holds every terminal and sizes its windows from whichever
 // client attached last, so a size could be given at start but not returned to
 // once a human detaches. r.ExitFile is ignored: tmux removes a pane whose
-// program exits, and with it how the program ended.
+// program exits, and with it how the program ended. r.HoldOutput is refused
+// with ErrHoldOutputUnsupported: tmux reads a pane's output from its start.
 func (c *Client) NewWindow(r NewWindowReq) (string, error) {
 	if r.Cols != 0 || r.Rows != 0 {
 		return "", fmt.Errorf("tmux: new-window: %w", mux.ErrSizeUnsupported)
+	}
+	if r.HoldOutput {
+		return "", fmt.Errorf("tmux: new-window: %w", mux.ErrHoldOutputUnsupported)
 	}
 	args := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", core.SessionName + ":", "-n", r.Name}
 	if r.Dir != "" {

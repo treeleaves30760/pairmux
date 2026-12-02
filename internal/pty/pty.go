@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Options describes the program to start.
@@ -73,6 +74,18 @@ type Pty interface {
 	Killed() <-chan struct{}
 	// Close releases the terminal. Call it after Read has returned EOF.
 	Close() error
+}
+
+// DrainStaller is implemented by a Pty whose drain after its program has
+// exited is bounded in time (Unix: Read reports EOF at most two seconds after
+// the exit, so a job left behind that keeps writing cannot hold the terminal
+// open). A reader that deliberately stopped reading — the built-in server
+// stalls a pane while a slow stream client catches up — reports the stall
+// once it ends with Stalled(since), its start, so the part of it after the
+// exit is not counted against the drain and output already waiting in the
+// terminal is not cut off. Call it from the reading goroutine.
+type DrainStaller interface {
+	Stalled(since time.Time)
 }
 
 // Status is how a program ended. Signal is 0 when it exited normally, with

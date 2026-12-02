@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -50,6 +51,7 @@ type unixPty struct {
 	exited   chan struct{}
 	killed   chan struct{} // closed when Kill's escalation has finished
 	exitedAt time.Time     // set before exited is closed
+	stalled  atomic.Int64  // reader stalls after the exit (Stalled), in ns: added to the drain bound
 	code     int
 	status   Status
 	waitErr  error
@@ -144,17 +146,22 @@ func (p *unixPty) isExited() bool {
 	}
 }
 
+// Read returns the program's output. Once the program has exited, each Read
+// waits at most drainQuiet for more, and the drain as a whole ends drainMax
+// after the exit — not counting the time the reader reported as Stalled. The
+// deadline is set as each Read begins, so time the caller spends between
+// reads is never mistaken for a silent terminal.
 func (p *unixPty) Read(b []byte) (int, error) {
 	for {
+		if p.isExited() {
+			deadline := time.Now().Add(drainQuiet)
+			if limit := p.exitedAt.Add(drainMax + time.Duration(p.stalled.Load())); deadline.After(limit) {
+				deadline = limit
+			}
+			_ = p.master.SetReadDeadline(deadline)
+		}
 		n, err := p.master.Read(b)
 		if n > 0 {
-			if p.isExited() {
-				deadline := time.Now().Add(drainQuiet)
-				if limit := p.exitedAt.Add(drainMax); deadline.After(limit) {
-					deadline = limit
-				}
-				_ = p.master.SetReadDeadline(deadline)
-			}
 			return n, nil
 		}
 		if err == nil {
@@ -173,6 +180,18 @@ func (p *unixPty) Read(b []byte) (int, error) {
 		}
 		return 0, err
 	}
+}
+
+// Stalled extends the drain bound by the part of a stall that began at since
+// and ends now which falls after the program's exit; see DrainStaller.
+func (p *unixPty) Stalled(since time.Time) {
+	if !p.isExited() {
+		return
+	}
+	if since.Before(p.exitedAt) {
+		since = p.exitedAt
+	}
+	p.stalled.Add(int64(time.Since(since)))
 }
 
 func (p *unixPty) Write(b []byte) (int, error) { return p.master.Write(b) }

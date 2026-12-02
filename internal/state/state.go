@@ -40,6 +40,8 @@ type Terminal struct {
 	// Pid and Cols x Rows are the pane's program and size as the multiplexer
 	// listed them; 0 when there is no pane or the multiplexer does not say.
 	Pid, Cols, Rows int
+	// Held: the pane's output is still held (mux.PaneInfo.Held).
+	Held bool
 }
 
 // nameRe is the permitted terminal-name shape: a lowercase alphanumeric first
@@ -235,6 +237,7 @@ func resolveAtFor(c paneLister, root, backend, socket, name string) (*Terminal, 
 		t.PaneID = pane.PaneID
 		t.Alive = !pane.Dead
 		t.Pid, t.Cols, t.Rows = pane.Pid, pane.Cols, pane.Rows
+		t.Held = pane.Held
 	}
 	return t, nil
 }
@@ -289,6 +292,7 @@ func listAtFor(c paneLister, root, backend, socket string) ([]Terminal, error) {
 		t.PaneID = panes[i].PaneID
 		t.Alive = !panes[i].Dead
 		t.Pid, t.Cols, t.Rows = panes[i].Pid, panes[i].Cols, panes[i].Rows
+		t.Held = panes[i].Held
 	}
 
 	// Directories that carry a meta.json but have no live pane are dead

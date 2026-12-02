@@ -152,6 +152,18 @@ type pane struct {
 	// before its end is on disk.
 	recorded chan struct{}
 
+	// readAny: some output has been processed. held: the program's output
+	// is not processed until hold is closed (new-window-held; see
+	// readHeld).
+	readAny bool
+	held    bool
+	hold    chan struct{}
+	// unstall is closed when the pane is killed or the server shuts down:
+	// from then on output is queued for stream clients without waiting for
+	// room (see waitRoom).
+	unstall     chan struct{}
+	unstallOnce sync.Once
+
 	// A fit (see fit.go): the TUI's preview size, held while nobody is
 	// attached and only for as long as its lease is renewed.
 	fitted   bool
@@ -394,6 +406,7 @@ func (s *Server) finishShutdown(panes []*pane, dying []<-chan struct{}) {
 	_ = s.ln.Close()
 	for _, p := range panes {
 		p.markKilling()
+		p.stopBackpressure()
 		_ = p.pty.Kill()
 		dying = append(dying, p.pty.Killed())
 	}
@@ -421,7 +434,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
-	if req.Op == "attach" || req.Op == opAttachIgnoreSize {
+	if req.Op == "attach" || req.Op == opAttachIgnoreSize || req.Op == opAttachStream {
 		s.attach(conn, req)
 		return
 	}
@@ -461,7 +474,9 @@ func (s *Server) handle(req request) response {
 	case "kill-server":
 		return response{OK: true}
 	case "new-window":
-		return s.newWindow(req)
+		return s.newWindow(req, false)
+	case opNewWindowHeld:
+		return s.newWindow(req, true)
 	case "list":
 		return s.list()
 	case "select-window":
@@ -573,7 +588,9 @@ func openJournal(path string) (*os.File, error) {
 	return f, nil
 }
 
-func (s *Server) newWindow(req request) response {
+// newWindow starts a terminal. With hold, its output is not read until the
+// first sizing client attaches or the program exits (see releaseHoldLocked).
+func (s *Server) newWindow(req request, hold bool) response {
 	if len(req.Argv) == 0 {
 		return fail("new-window: no command")
 	}
@@ -629,8 +646,12 @@ func (s *Server) newWindow(req request) response {
 		homeRows: rows,
 		gone:     make(chan struct{}),
 		recorded: make(chan struct{}),
+		unstall:  make(chan struct{}),
 	}
 	p.inCond = sync.NewCond(&p.inMu)
+	if hold {
+		p.held, p.hold = true, make(chan struct{})
+	}
 
 	// Register before the reader can run, so a program that exits at once is
 	// removed by its own finish rather than listed forever. If shutdown began
@@ -666,7 +687,7 @@ func (s *Server) list() response {
 	for _, p := range panes {
 		p.mu.Lock()
 		info := mux.PaneInfo{PaneID: p.id, Window: p.name, Name: p.opts[core.PaneOptName], CurrentCmd: p.argv0,
-			Dead: p.exited, Pid: p.pid, Cols: p.cols, Rows: p.rows}
+			Dead: p.exited, Pid: p.pid, Cols: p.cols, Rows: p.rows, Held: p.held && !p.exited}
 		p.mu.Unlock()
 		infos = append(infos, info)
 	}
@@ -700,6 +721,7 @@ func (s *Server) kill(p *pane) {
 	}
 	s.dying = append(live, p.pty.Killed())
 	s.mu.Unlock()
+	p.stopBackpressure()
 	_ = p.pty.Kill()
 	select {
 	case <-p.gone:
@@ -759,17 +781,19 @@ func (p *pane) watchExit(exitFile string) {
 }
 
 func (p *pane) readLoop() {
-	buf := make([]byte, 64<<10)
-	for {
-		n, err := p.pty.Read(buf)
-		if n > 0 {
-			p.output(buf[:n])
-		}
-		if err != nil {
-			if err != io.EOF {
-				log.Printf("pane %s: read: %v", p.id, err)
+	if p.hold != nil {
+		p.readHeld()
+	} else {
+		buf := make([]byte, 64<<10)
+		for {
+			n, err := p.pty.Read(buf)
+			if n > 0 {
+				p.output(buf[:n])
 			}
-			break
+			if err != nil {
+				p.logReadErr(err)
+				break
+			}
 		}
 	}
 	// Read ends at EOF only after the program exited; on an unexpected read
@@ -783,12 +807,24 @@ func (p *pane) readLoop() {
 	p.finish(code)
 }
 
+func (p *pane) logReadErr(err error) {
+	if err != io.EOF {
+		log.Printf("pane %s: read: %v", p.id, err)
+	}
+}
+
 // output records one chunk: journal first (it is the record agents read), then
 // the screen, then every attached human. Replies to terminal queries go back
 // to the program whether or not anyone is attached — programs like fish or
 // PSReadLine wait for them.
+//
+// A stream client is never dropped from: when its backlog has no room for
+// the chunk, output returns only once it has (waitRoom), which stalls the
+// pane's reader — the program then blocks once the OS buffer is full, as it
+// would writing to a terminal that is not keeping up.
 func (p *pane) output(b []byte) {
 	p.mu.Lock()
+	p.readAny = true
 	if p.journal != nil {
 		n, err := p.journal.Write(b)
 		if err != nil && !p.jerr {
@@ -806,17 +842,40 @@ func (p *pane) output(b []byte) {
 		}
 	}
 	p.scr.SetForwarding(p.sizingClients() > 0)
-	fwd, reply := p.scr.Feed(b)
-	if len(fwd) > 0 {
+	var fwd, stream, reply []byte
+	streams := p.streamClients()
+	if streams > 0 {
+		fwd, stream, reply = p.scr.FeedStream(b)
+	} else {
+		fwd, reply = p.scr.Feed(b)
+	}
+	var stalled []*client
+	var sframe []byte
+	if len(stream) > 0 {
+		sframe = encodeFrame(frameOutput, stream)
+	}
+	if len(fwd) > 0 && streams < len(p.clients) {
 		frame := encodeFrame(frameOutput, fwd) // shared: clients only write it
 		for c := range p.clients {
-			c.push(frame)
+			if !c.stream {
+				c.push(frame)
+			}
+		}
+	}
+	if sframe != nil {
+		for c := range p.clients {
+			if c.stream && !c.offer(sframe, false) {
+				stalled = append(stalled, c)
+			}
 		}
 	}
 	p.markViewsDirty()
 	p.mu.Unlock()
 	if len(reply) > 0 {
 		_ = p.enqueue(reply)
+	}
+	for _, c := range stalled {
+		p.waitRoom(c, sframe)
 	}
 }
 
@@ -825,28 +884,32 @@ func (p *pane) output(b []byte) {
 // output before watchExit has recorded the program's end, so it waits for that
 // first: until then the pane stays listed (alive, until exited is set), never
 // absent, which a client would report as dead with no exit record.
+//
+// Its files are closed before anything reports it gone — its clients' exit
+// frame, its absence from the list — so whoever sees it gone may remove its
+// directory at once (Windows refuses to delete a file that is still open).
 func (p *pane) finish(code int) {
 	<-p.recorded
-	s := p.srv
-	s.mu.Lock()
-	delete(s.panes, p.id)
-	s.lastActive = time.Now()
-	s.mu.Unlock()
-
 	p.mu.Lock()
 	p.dead = true
-	msg := fmt.Sprintf("terminal %s exited with status %d", p.displayName(), code)
-	for c := range p.clients {
-		c.finish(encodeFrame(frameExit, []byte(msg)))
-	}
-	p.clients = map[*client]struct{}{}
 	if p.journal != nil {
 		_ = p.journal.Close()
 		p.journal = nil
 	}
 	p.timing.Close()
 	p.timing = nil
+	msg := fmt.Sprintf("terminal %s exited with status %d", p.displayName(), code)
+	for c := range p.clients {
+		c.finish(encodeFrame(frameExit, []byte(msg)))
+	}
+	p.clients = map[*client]struct{}{}
 	p.mu.Unlock()
+
+	s := p.srv
+	s.mu.Lock()
+	delete(s.panes, p.id)
+	s.lastActive = time.Now()
+	s.mu.Unlock()
 
 	_ = p.pty.Close()
 	// gone is closed under inMu so the input writer, which checks it under the
@@ -942,6 +1005,6 @@ func (p *pane) resizeLocked(cols, rows int) {
 	p.cols, p.rows = cols, rows
 	p.timing.Resize(cols, rows, time.Now())
 	for c := range p.clients {
-		c.requestRedraw()
+		c.requestRedraw() // except stream clients: they are never redrawn
 	}
 }

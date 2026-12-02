@@ -276,6 +276,7 @@ type createOpts struct {
 	baseEnv    []string
 	bare       bool
 	exitFile   string
+	hold       bool
 }
 
 // create opens a window the way `pairmux new` does (internal/cli cmdNew):
@@ -321,7 +322,7 @@ func (e *endpoint) tryCreate(t *testing.T, name string, argv []string, opts ...f
 		}
 	}
 	req := mux.NewWindowReq{Name: name, Dir: o.dir, Env: env, Argv: argv,
-		Cols: o.cols, Rows: o.rows, BaseEnv: o.baseEnv, Bare: o.bare, ExitFile: o.exitFile}
+		Cols: o.cols, Rows: o.rows, BaseEnv: o.baseEnv, Bare: o.bare, ExitFile: o.exitFile, HoldOutput: o.hold}
 	if gate != nil {
 		req.Gate = gate.path
 	}
@@ -516,6 +517,10 @@ func errClass(err error) string {
 		return "ErrPaneWatched"
 	case errors.Is(err, mux.ErrSizeUnsupported):
 		return "ErrSizeUnsupported"
+	case errors.Is(err, mux.ErrHoldOutputUnsupported):
+		return "ErrHoldOutputUnsupported"
+	case errors.Is(err, mux.ErrStreamAttachUnsupported):
+		return "ErrStreamAttachUnsupported"
 	case state.IsNoServer(err):
 		return "no-server"
 	}

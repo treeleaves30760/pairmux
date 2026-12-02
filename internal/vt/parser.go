@@ -84,6 +84,67 @@ func (s *Screen) Feed(p []byte) (forward, reply []byte) {
 	return forward, reply
 }
 
+// splice is a range of a Feed's forward output, [start, end), that the stream
+// output (FeedStream) replaces with repl: the alternate screen switch or RIS
+// the program wrote, where forward has a Render instead.
+type splice struct {
+	start, end int
+	repl       []byte
+}
+
+// FeedStream is Feed with a third output: stream, the program's output for a
+// consumer that is never sent a rendering of the screen in place of it. It
+// is forward with one difference: alternate screen switches (DECSET/DECRST
+// ?47, ?1047, ?1049) and RIS (ESC c) are passed through as the program wrote
+// them — still applied to the screen — instead of being replaced by a
+// Render. Queries, DECCOLM, Win32 input mode and the kitty keyboard protocol
+// are removed (and answered) exactly as in forward; a DECSET/DECRST that
+// mixes an alternate screen mode with ?3 or ?9001 is re-emitted without
+// those two.
+//
+// FeedStream builds forward even while forwarding is off (SetForwarding),
+// and then returns forward as nil. When p contains no alternate screen
+// switch or RIS, stream is forward itself (the same slice): treat both as
+// read-only.
+func (s *Screen) FeedStream(p []byte) (forward, stream, reply []byte) {
+	discard := s.discardForward
+	s.discardForward = false
+	s.splicing, s.splices = true, s.splices[:0]
+	forward, reply = s.Feed(p)
+	s.splicing, s.discardForward = false, discard
+	stream = forward
+	if len(s.splices) > 0 {
+		n := len(forward)
+		for _, sp := range s.splices {
+			n += len(sp.repl) - (sp.end - sp.start)
+		}
+		stream = make([]byte, 0, n)
+		last := 0
+		for _, sp := range s.splices {
+			stream = append(stream, forward[last:sp.start]...)
+			stream = append(stream, sp.repl...)
+			last = sp.end
+		}
+		stream = append(stream, forward[last:]...)
+		for i := range s.splices {
+			s.splices[i].repl = nil
+		}
+		s.splices = s.splices[:0]
+	}
+	if discard {
+		forward = nil
+	}
+	return forward, stream, reply
+}
+
+// spliceFrom records that the forward output from start to its current end
+// is repl in the stream output (FeedStream only).
+func (s *Screen) spliceFrom(start int, repl []byte) {
+	if s.splicing {
+		s.splices = append(s.splices, splice{start: start, end: len(s.out), repl: repl})
+	}
+}
+
 // SetForwarding turns the forward stream on or off. With it off, Feed still
 // updates the screen and still returns replies, but builds its forward bytes
 // in a reused scratch buffer and returns none: the multiplexer turns it off
@@ -553,8 +614,12 @@ func (s *Screen) dispatchEsc(final byte) {
 		// A full reset would also take the human's terminal off the
 		// alternate screen it is kept on while attached, so it is applied
 		// here and replaced by a repaint of the reset state.
+		start := len(s.out)
 		s.fullReset()
 		s.out = s.appendRender(s.out)
+		if s.splicing {
+			s.spliceFrom(start, append([]byte(nil), s.seq...))
+		}
 		return
 	case '=': // DECKPAM
 		s.modes.AppKeypad = true

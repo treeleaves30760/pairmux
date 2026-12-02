@@ -43,12 +43,19 @@ var builtinAttach = muxd.AttachWith
 // process is a poor place to take over the screen.
 func (c *Ctx) cmdAttach(args []string) int {
 	var opt attachOpts
-	pos, err := parseFlags(args, flagSpec{bools: map[string]*bool{"ignore-size": &opt.ignoreSize, "quiet": &opt.quiet}})
+	pos, err := parseFlags(args, flagSpec{bools: map[string]*bool{"ignore-size": &opt.ignoreSize, "quiet": &opt.quiet, "stream": &opt.stream}})
 	if err != nil {
 		return c.usage(attachUsage, err.Error())
 	}
 	if len(pos) > 1 {
 		return c.usage(attachUsage, "unexpected argument "+pos[1])
+	}
+	if opt.stream && opt.ignoreSize {
+		return c.fail(output.CodeBadArgs, "--stream and --ignore-size are mutually exclusive: a stream client sizes the terminal",
+			"pairmux attach NAME --stream, or pairmux attach NAME --ignore-size")
+	}
+	if opt.stream {
+		opt.quiet = true // it prints nothing of pairmux's own
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
@@ -62,6 +69,10 @@ func (c *Ctx) cmdAttach(args []string) int {
 		}
 	}
 	builtin := c.Mux.Backend() == mux.BackendBuiltin
+	if _, ok := c.Mux.(mux.StreamAttacher); opt.stream && !ok {
+		return c.fail(output.CodeBadArgs, "--stream is not supported on the "+c.Mux.Backend()+" backend: "+mux.ErrStreamAttachUnsupported.Error(),
+			"use the built-in multiplexer: PAIRMUX_BACKEND=builtin (for terminals created with it)")
+	}
 
 	// Environment refusals: politely decline rather than nest tmux or take
 	// over a pipe. Both are E_BAD_ARGS with a concrete escape hatch.
@@ -126,10 +137,14 @@ func (c *Ctx) cmdAttach(args []string) int {
 			fmt.Sprintf("this shell is running inside terminal %q; attaching it to itself would loop", name),
 			"run pairmux attach from another terminal")
 	}
-	res, err := builtinAttach(c.Mux.SocketName(), paneID, muxd.AttachOptions{IgnoreSize: opt.ignoreSize})
+	res, err := builtinAttach(c.Mux.SocketName(), paneID, muxd.AttachOptions{IgnoreSize: opt.ignoreSize, Stream: opt.stream})
 	if errors.Is(err, muxd.ErrIgnoreSizeUnsupported) {
 		return c.fail(output.CodeTmux, err.Error(),
 			"restart the built-in multiplexer once its terminals are no longer needed (pairmux kill --all), or attach without --ignore-size")
+	}
+	if errors.Is(err, muxd.ErrStreamUnsupported) {
+		return c.fail(output.CodeTmux, err.Error(),
+			"restart the built-in multiplexer once its terminals are no longer needed (pairmux kill --all)")
 	}
 	if err != nil {
 		return c.muxErr(err)
