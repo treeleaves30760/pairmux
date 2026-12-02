@@ -116,3 +116,7 @@ func TestBuiltinAttachWithoutNameListsSeveral(t *testing.T) {
 		t.Fatalf("envelope = %+v", e)
 	}
 }
+
+func (f *fakeBuiltin) AttachStream(string, int, int) (mux.Stream, error) {
+	return nil, mux.ErrStreamAttachUnsupported
+}

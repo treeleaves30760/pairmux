@@ -83,6 +83,15 @@ type NewWindowReq struct {
 	// how the pane's program ended (journal.WriteExit) the moment it does,
 	// unless it ended because the pane was killed. tmux ignores it.
 	ExitFile string
+	// HoldOutput starts the program but processes none of its output until
+	// the first client that sizes the pane attaches (a plain or stream
+	// attach, not an ignore-size one), or the program exits: nothing reaches
+	// the journal, the screen or a client until then, no terminal query is
+	// answered, and once the backend's bounded buffer and the OS buffer are
+	// full the program blocks on its writes. A stream client attaching to a
+	// held pane receives the program's output from its first byte. A backend
+	// that cannot do this returns ErrHoldOutputUnsupported (tmux).
+	HoldOutput bool
 }
 
 // Mux is everything pairmux asks of a terminal multiplexer. Every method names
@@ -168,6 +177,9 @@ var (
 	// ErrSizeUnsupported reports a multiplexer that cannot give a new pane a
 	// size of its own (NewWindowReq.Cols/Rows).
 	ErrSizeUnsupported = errors.New("a terminal size of its own is not supported by this multiplexer")
+	// ErrHoldOutputUnsupported reports a multiplexer that cannot hold a new
+	// pane's output until a client attaches (NewWindowReq.HoldOutput).
+	ErrHoldOutputUnsupported = errors.New("holding a terminal's output until a client attaches is not supported by this multiplexer")
 )
 
 var socketNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)

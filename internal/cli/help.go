@@ -17,7 +17,7 @@ import (
 // --help prints it; the constants that predate this file (peekUsage,
 // eventsUsage, exportUsage, notifyUsage, setupUsage) live with their commands.
 const (
-	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--cmd "..." | -- <program> [args...]]`
+	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--hold-output] [--cmd "..." | -- <program> [args...]]`
 	runUsage     = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
 	waitUsage    = `pairmux wait <name>[,<name>...] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
 	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter] | --hex HEX..."
@@ -25,7 +25,7 @@ const (
 	lsUsage      = "pairmux ls [--tree] [--plain]"
 	killUsage    = "pairmux kill <name> | --all [--server]"
 	pruneUsage   = `pairmux prune [name] [--older-than 7d] [--dry-run]`
-	attachUsage  = "pairmux attach [name] [--ignore-size] [--quiet]"
+	attachUsage  = "pairmux attach [name] [--ignore-size | --stream] [--quiet]"
 	watchUsage   = "pairmux watch [--interval 2s]"
 	tuiUsage     = "pairmux tui [--interval 1s]"
 	noteUsage    = "pairmux note <name> <text...>"
@@ -92,6 +92,7 @@ var commandHelp = map[string]*cmdHelp{
 			hf("env-stdin", "", "the program's environment is read from stdin as NUL-separated\nKEY=VALUE records, instead of inheriting this command's"),
 			hf("bare", "", "add none of pairmux's own variables (PAIRMUX_*, TERM, TMUX) to the\nprogram's environment: it is not told it runs in a pairmux terminal"),
 			hf("no-log", "", "keep no output history on disk (peek --screen, send, attach still work)"),
+			hf("hold-output", "", "do not read the program's output until the first attach that sizes the\nterminal (attach or attach --stream), or until it exits; program terminals\nonly, built-in backend only"),
 		}},
 	"run": {usage: runUsage, command: true,
 		about: "Type one command into a shell terminal and block until it finishes, a prompt appears, or\nthe timeout passes (status running: not an error). The command is ONE quoted argument.",
@@ -160,6 +161,7 @@ var commandHelp = map[string]*cmdHelp{
 		flags: []helpFlag{
 			hf("ignore-size", "", "never resize the terminal for this window: watch it from a smaller or larger\nwindow without changing its size for whoever else is attached (or for the agent);\nthe screen is shown clipped to the window's top-left corner, or padded"),
 			hf("quiet", "", "print nothing after the attach ends (for a program that wraps attach)"),
+			hf("stream", "", "receive the program's output as it wrote it, never a redraw of the screen\n(one synchronisation frame aside); no Ctrl-b prefix, no screen switch of its\nown; ends when the program exits or on a signal; implies --quiet; built-in only"),
 		}},
 	"watch": {usage: watchUsage, word: true,
 		about: "A live dashboard of every terminal until Ctrl-C (!! awaiting input, xx dead).",
