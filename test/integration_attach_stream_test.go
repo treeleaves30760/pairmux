@@ -21,8 +21,9 @@ import (
 // nothing is created.
 func TestHoldOutputAndAttachStream(t *testing.T) {
 	e := newEnv(t, "/bin/sh")
+	marker := filepath.Join(t.TempDir(), "printed")
 	prog := []string{"--", "/bin/sh", "-c",
-		`stty -echo; printf 'HELLO-STREAM'; read x; printf '\033[?1049hALT-SCREEN'; read x; printf '\033[?1049lDONE'; exit 0`}
+		`stty -echo; printf 'HELLO-STREAM'; : >'` + marker + `'; read x; printf '\033[?1049hALT-SCREEN'; read x; printf '\033[?1049lDONE'; exit 0`}
 
 	env, code := pmx(t, e, append([]string{"new", "--name", "prog", "--hold-output"}, prog...)...)
 	if itBackend == mux.BackendTmux {
@@ -48,7 +49,15 @@ func TestHoldOutputAndAttachStream(t *testing.T) {
 	if !strings.Contains(strings.Join(env.Next, "\n"), "attach prog --stream") {
 		t.Fatalf("new's next does not say the output is held: %v", env.Next)
 	}
-	time.Sleep(500 * time.Millisecond)
+	// It has printed (the marker follows the printf); none of it is journalled.
+	deadline := time.Now().Add(10 * time.Second)
+	for _, err := os.Stat(marker); err != nil; _, err = os.Stat(marker) {
+		if time.Now().After(deadline) {
+			t.Fatal("the held program never ran")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
 	if raw, _ := os.ReadFile(filepath.Join(terminalStatePath(e, "prog"), "raw.log")); len(raw) != 0 {
 		t.Fatalf("held terminal journalled %q", raw)
 	}

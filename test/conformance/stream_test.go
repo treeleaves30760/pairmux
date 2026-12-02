@@ -42,12 +42,15 @@ func collect(s mux.Stream) func() []byte {
 
 // TestNewWindowHoldOutput — NewWindowReq.HoldOutput.
 //
-// Contract: a backend either starts the program and reads none of its output
-// until the first sizing attach — the journal stays empty and the screen
-// blank, and the pane can be killed while held — or refuses with
+// Contract: a backend either starts the program and processes none of its
+// output until the first sizing attach — the journal stays empty and the
+// screen blank; a stream client attaching then gets the output as the
+// program wrote it, with no rendering of a screen that had already been
+// drawn; and a held pane can be killed — or refuses with
 // ErrHoldOutputUnsupported and creates nothing (deviation hold-output: tmux
 // refuses).
 func TestNewWindowHoldOutput(t *testing.T) {
+	unixOnly(t, streamOnWindows)
 	eachBackend(t, func(t *testing.T, e *endpoint) {
 		p, err := e.tryCreate(t, "held", fixture("print", hexArg("HELD-OUTPUT")), func(o *createOpts) { o.hold = true })
 		differ(t, e, "hold-output", "NewWindow holding its output", errClass(err), "ErrHoldOutputUnsupported", "nil")
@@ -61,10 +64,28 @@ func TestNewWindowHoldOutput(t *testing.T) {
 		same(t, e, "journal of a held pane", string(data), "")
 		screen, err := e.m.CapturePane(p.id, 0)
 		same(t, e, "screen of a held pane", fmt.Sprint(strings.TrimSpace(screen), " ", err), " <nil>")
-		if err := e.m.KillWindowOf(p.id); err != nil {
+		// The output was held, not merely not printed yet: the stream gets
+		// it exactly, which a pane that had processed it would not send (a
+		// late stream client is first sent a rendering of the screen).
+		st, err := mux.AttachStream(e.m, p.id, 80, 24)
+		if err != nil {
+			t.Fatalf("AttachStream: %v", err)
+		}
+		got := collect(st)
+		waitFor(t, waitLong, "the held output on the stream", func() (bool, string) {
+			return len(got()) >= len("HELD-OUTPUT"), fmt.Sprintf("%q", got())
+		})
+		same(t, e, "held output on the stream", string(got()), "HELD-OUTPUT")
+		st.Close()
+
+		held := e.create(t, "held2", fixture("sleep"), func(o *createOpts) { o.hold = true })
+		if _, ok := e.listed(t, held.id); !ok {
+			t.Fatalf("held pane %s not listed", held.id)
+		}
+		if err := e.m.KillWindowOf(held.id); err != nil {
 			t.Fatalf("KillWindowOf a held pane: %v", err)
 		}
-		e.waitUnlisted(t, p.id)
+		e.waitUnlisted(t, held.id)
 	})
 }
 

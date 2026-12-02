@@ -286,7 +286,8 @@ the output is held.
   the same holds for queries ConPTY itself sends (some versions query the terminal as the console
   starts), which can delay the program's startup until a client attaches.
 - When the program exits, the hold ends: what it printed is processed and its exit is recorded as
-  usual. `kill` works on a held terminal.
+  usual. `kill` works on a held terminal; it ends the hold too, so what the program printed reaches
+  the journal as any killed terminal's last output does.
 - `new` returns without waiting for initial output to quiesce, since there is none to watch. An
   interactive shell's `new` waits for the shell's first prompt in its output, so `--hold-output` is
   refused (`E_BAD_ARGS`) without `--cmd` or a program after `--`.

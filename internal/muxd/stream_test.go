@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/journal"
 	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/rundir"
@@ -86,15 +87,18 @@ func (rc *rawClient) waitFor(t *testing.T, s string) {
 
 // stepScript is a program that prints nothing until it is told to, then the
 // given chunks one per line of input (echo off, so the input itself prints
-// nothing), and waits.
-func stepScript(chunks ...string) []string {
+// nothing), and waits. ready waits until echo is off: input sent before that
+// would be echoed into the output.
+func stepScript(t *testing.T, chunks ...string) (argv []string, ready func()) {
+	t.Helper()
+	marker := filepath.Join(t.TempDir(), "echo-off")
 	var b strings.Builder
-	b.WriteString("stty -echo; ")
+	fmt.Fprintf(&b, "stty -echo; : >'%s'; ", marker)
 	for _, c := range chunks {
 		fmt.Fprintf(&b, "read x; printf '%s'; ", c)
 	}
 	b.WriteString("read x")
-	return []string{"/bin/sh", "-c", b.String()}
+	return []string{"/bin/sh", "-c", b.String()}, func() { waitMarker(t, marker) }
 }
 
 func next(t *testing.T, c *Client, id string) {
@@ -111,8 +115,9 @@ func next(t *testing.T, c *Client, id string) {
 func TestStreamIsTheProgramsBytes(t *testing.T) {
 	exactBytesOnly(t)
 	c := startServer(t)
-	id, err := c.NewWindow(mux.NewWindowReq{Name: "s", Argv: stepScript(
-		`one`, `\033[?1049halt`, `\033[?1049lmain\033cris`, `\033[?47hx\033[?47l\033[?1047hy\033[?1047l`, `end`)})
+	argv, ready := stepScript(t,
+		`one`, `\033[?1049halt`, `\033[?1049lmain\033cris`, `\033[?47hx\033[?47l\033[?1047hy\033[?1047l`, `end`)
+	id, err := c.NewWindow(mux.NewWindowReq{Name: "s", Argv: argv})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +126,7 @@ func TestStreamIsTheProgramsBytes(t *testing.T) {
 	r := readAll(s)
 	wantSize(t, c, id, 80, 24, 2)
 
+	ready()
 	next(t, c, id)
 	r.waitFor(t, "one")
 	if err := s.Resize(100, 30); err != nil {
@@ -162,13 +168,15 @@ func TestStreamIsTheProgramsBytes(t *testing.T) {
 func TestStreamSynchronisationFrame(t *testing.T) {
 	exactBytesOnly(t)
 	c := startServer(t)
-	id, err := c.NewWindow(mux.NewWindowReq{Name: "s", Argv: stepScript(`hello`, `\033[?1049hinalt`, `more`)})
+	argv, ready := stepScript(t, `hello`, `\033[?1049hinalt`, `more`)
+	id, err := c.NewWindow(mux.NewWindowReq{Name: "s", Argv: argv})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Nothing read yet: the stream begins with the program's first byte.
 	time.Sleep(200 * time.Millisecond)
 	first := readAll(attachStreamClient(t, c, id, 80, 24))
+	ready()
 	next(t, c, id)
 	first.waitFor(t, "hello")
 	if got := string(first.bytes()); got != "hello" {
@@ -216,6 +224,29 @@ func endAtCleanup(t *testing.T, c *Client, id string) {
 	t.Cleanup(func() { _ = c.KillWindowOf(id) })
 }
 
+// named gives the pane its @pairmux_name, without which ListManaged (and so
+// listedPane) never lists it, and checks that it is listed: an assertion that
+// it is gone can then fail.
+func named(t *testing.T, c *Client, id string) {
+	t.Helper()
+	if err := c.SetPaneOption(id, core.PaneOptName, "p"+strings.TrimPrefix(id, "%")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := listedPane(t, c, id); !ok {
+		t.Fatalf("pane %s is not listed after being named", id)
+	}
+}
+
+// waitMarker waits until the program has created path: it does so after
+// printing, so a check that its output is held means something.
+func waitMarker(t *testing.T, path string) {
+	t.Helper()
+	waitFor(t, "the program to have printed ("+filepath.Base(path)+")", func() bool {
+		_, err := os.Stat(path)
+		return err == nil
+	})
+}
+
 // seqOutput is what `seq 1 n` prints. The terminal is in raw mode (no
 // output processing): darwin's ONLCR writes the CR of a CR LF twice when the
 // terminal's buffer fills between the two, which a stall makes likely.
@@ -253,6 +284,7 @@ func stalledPane(t *testing.T, n int) (c *Client, id, jpath string, s *Stream, w
 		t.Fatal(err)
 	}
 	endAtCleanup(t, c, id)
+	named(t, c, id)
 	s = attachStreamClient(t, c, id, 80, 24)
 	// Echo is off once R arrives: the input that starts seq is not echoed.
 	if b := make([]byte, 1); func() bool { n, err := s.Read(b); return n != 1 || err != nil || b[0] != 'R' }() {
@@ -261,9 +293,11 @@ func stalledPane(t *testing.T, n int) (c *Client, id, jpath string, s *Stream, w
 	next(t, c, id)
 	var last int64 = -1
 	stable := 0
+	// Stalled: it read past what the backlog holds, then stopped (not merely
+	// a pane that has not started yet).
 	waitFor(t, "the pane to stall", func() bool {
 		size := journalSize(jpath)
-		if size == last && size > 0 {
+		if size == last && size > int64(streamBacklog) {
 			stable++
 		} else {
 			stable = 0
@@ -353,6 +387,9 @@ func TestStreamBackpressureKill(t *testing.T) {
 // A stalled stream client that goes away lets the pane read on.
 func TestStreamBackpressureDisconnect(t *testing.T) {
 	c, id, jpath, s, want := stalledPane(t, 300000)
+	if n, _, _ := c.PaneAudience(id); n != 1 {
+		t.Fatalf("audience %d with the stream client attached", n)
+	}
 	s.conn.Close()
 	waitFor(t, "the journal to receive everything", func() bool { return journalSize(jpath) == int64(1+len(want)) })
 	if n, _, _ := c.PaneAudience(id); n != 0 {
@@ -378,14 +415,16 @@ func TestStreamBackpressureKillServer(t *testing.T) {
 func TestHoldOutput(t *testing.T) {
 	exactBytesOnly(t)
 	c := startServer(t)
-	jpath := filepath.Join(t.TempDir(), "raw.log")
+	dir := t.TempDir()
+	jpath, marker := filepath.Join(dir, "raw.log"), filepath.Join(dir, "printed")
 	id, err := c.NewWindow(mux.NewWindowReq{Name: "h", Journal: jpath, HoldOutput: true,
-		Argv: []string{"/bin/sh", "-c", `stty -echo; printf 'early\033[?1049hbird'; read x; printf late; read x`}})
+		Argv: []string{"/bin/sh", "-c", `stty -echo; printf 'early\033[?1049hbird'; : >'` + marker + `'; read x; printf late; read x`}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	endAtCleanup(t, c, id)
-	time.Sleep(300 * time.Millisecond)
+	waitMarker(t, marker)
+	time.Sleep(100 * time.Millisecond)
 	viewer := attachClient(t, c, opAttachIgnoreSize, id, 40, 10)
 	time.Sleep(300 * time.Millisecond)
 	if n := journalSize(jpath); n != 0 {
@@ -407,14 +446,16 @@ func TestHoldOutput(t *testing.T) {
 // A plain attach releases a held pane too.
 func TestHoldOutputReleasedByPlainAttach(t *testing.T) {
 	c := startServer(t)
-	jpath := filepath.Join(t.TempDir(), "raw.log")
+	dir := t.TempDir()
+	jpath, marker := filepath.Join(dir, "raw.log"), filepath.Join(dir, "printed")
 	id, err := c.NewWindow(mux.NewWindowReq{Name: "h", Journal: jpath, HoldOutput: true,
-		Argv: scriptArgv(`echo released; sleep 30`, `echo released & ping -n 30 127.0.0.1 >nul`)})
+		Argv: scriptArgv(`echo released; : >'`+marker+`'; sleep 30`, `echo released & type nul >"`+marker+`" & ping -n 30 127.0.0.1 >nul`)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	endAtCleanup(t, c, id)
-	time.Sleep(300 * time.Millisecond)
+	waitMarker(t, marker)
+	time.Sleep(100 * time.Millisecond)
 	if n := journalSize(jpath); n != 0 {
 		t.Fatalf("held pane read %d bytes", n)
 	}
@@ -434,6 +475,7 @@ func TestHoldOutputReleasedByExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	endAtCleanup(t, c, id)
+	named(t, c, id) // it waits for input: listed until it is sent
 	if err := c.SendLiteral(id, "abc\r"); err != nil {
 		t.Fatal(err)
 	}
@@ -447,12 +489,16 @@ func TestHoldOutputReleasedByExit(t *testing.T) {
 // A held pane can be killed, also one whose program is blocked on a full
 // terminal buffer.
 func TestHoldOutputKill(t *testing.T) {
+	old := holdBuffer
+	holdBuffer = 64 << 10 // filled well within the wait below
+	t.Cleanup(func() { holdBuffer = old })
 	c := startServer(t)
 	id, err := c.NewWindow(mux.NewWindowReq{Name: "h", HoldOutput: true,
 		Argv: scriptArgv(`while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done`, `for /l %i in (1,0,2) do @echo xxxxxxxxxxxxxxxxxxxxxxxx`)})
 	if err != nil {
 		t.Fatal(err)
 	}
+	named(t, c, id)
 	time.Sleep(300 * time.Millisecond)
 	start := time.Now()
 	if err := c.KillWindowOf(id); err != nil {
@@ -500,7 +546,8 @@ func TestStreamNeverSplitsASecret(t *testing.T) {
 	token := string(tok)
 
 	c := startServer(t)
-	id, err := c.NewWindow(mux.NewWindowReq{Name: "secret", Argv: stepScript(`$ `, token, `\033[?1049hTUI\033[?1049l`, `$ `)})
+	argv, ready := stepScript(t, `$ `, token, `\033[?1049hTUI\033[?1049l`, `$ `)
+	id, err := c.NewWindow(mux.NewWindowReq{Name: "secret", Argv: argv})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,6 +555,7 @@ func TestStreamNeverSplitsASecret(t *testing.T) {
 	plain := attachClient(t, c, "attach", id, 80, 24)
 	r := readAll(s)
 	wantSize(t, c, id, 80, 24, 2)
+	ready()
 	next(t, c, id)
 	r.waitFor(t, "$ ")
 	next(t, c, id)

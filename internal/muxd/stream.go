@@ -107,9 +107,17 @@ func (p *pane) waitRoom(c *client, frame []byte) {
 	}
 }
 
-// stopBackpressure ends every present and future waitRoom of the pane.
+// stopBackpressure prepares a pane for its kill: it ends every present and
+// future waitRoom, and a hold, so its reader drains whatever is left. A held
+// program blocked on a full terminal must have its output read to end: on
+// darwin a process cannot finish exiting while output it wrote to its
+// terminal is unread, so waiting for its exit before reading would wait out
+// the kill's whole bound.
 func (p *pane) stopBackpressure() {
 	p.unstallOnce.Do(func() { close(p.unstall) })
+	p.mu.Lock()
+	p.releaseHoldLocked()
+	p.mu.Unlock()
 }
 
 // holdBuffer bounds the output a held pane reads ahead and keeps (readHeld).
@@ -122,6 +130,8 @@ var holdBuffer = clientBacklog
 // Past holdBuffer bytes it stops reading, so the program blocks once the OS
 // buffer is full too. On release the kept output is processed in order, with
 // the releasing client already registered, then reading goes on as usual.
+//
+// A kill or the server's shutdown releases it too (stopBackpressure).
 //
 // The output is read ahead rather than left in the terminal because on darwin
 // a program that exits waits until the output it left in its terminal has
@@ -144,11 +154,11 @@ func (p *pane) readHeld() {
 		}
 	}()
 	var kept [][]byte
-	size := 0
+	size, limit := 0, holdBuffer
 	var end error
 	for released := false; !released; {
 		in := ch
-		if size >= holdBuffer || end != nil {
+		if size >= limit || end != nil {
 			in = nil // stop reading: the program blocks on a full buffer
 		}
 		select {
