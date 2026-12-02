@@ -286,3 +286,42 @@ func firstDiff(a, b []byte) int {
 	}
 	return min(len(a), len(b))
 }
+
+// On a terminal created with --size (built-in only), the size it has with
+// nobody sizing it is that size: an ignore-size attach alone keeps it, and
+// when the sizing attach leaves while a viewer stays, the terminal returns
+// to it, not to 220x50, and the viewer is redrawn for it.
+func TestAttachIgnoreSizeHomeSize(t *testing.T) {
+	if !haveTmux {
+		t.Skip("tmux hosts the attached terminals")
+	}
+	if !builtinIT() {
+		t.Skip("new --size is built-in only")
+	}
+	e := newEnv(t, "/bin/sh")
+	script := filepath.Join(t.TempDir(), "prog.sh")
+	if err := os.WriteFile(script, []byte(sizeScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if env, code := pmx(t, e, "new", "--name", "prog", "--size", "100x30", "--", "/bin/sh", script); code != 0 {
+		t.Fatalf("new prog: %+v", envelopeDump(env))
+	}
+	dumpJournalOnFailure(t, e, "prog")
+	h := newHost(t)
+	waitSize(t, e, "prog", "100x30", h)
+
+	viewer := h.session(e, "viewer", 50, 12, binPath, "attach", "prog", "--ignore-size")
+	viewer.waitScreen("the first line", func(s string) bool { return strings.HasPrefix(s, "PROG rows=30 cols=100\n") })
+	viewer.resize(30, 8)
+	holdSize(t, e, "prog", "100x30")
+
+	human := h.session(e, "human", 70, 20, binPath, "attach", "prog")
+	waitSize(t, e, "prog", "70x20", h)
+	human.keys("C-b", "d")
+	human.waitScreen("the end of the sizing attach", func(s string) bool { return strings.Contains(s, "AFTER-ATTACH") })
+	waitSize(t, e, "prog", "100x30", h)
+	viewer.waitScreen("the redraw at the home size", func(s string) bool { return strings.HasPrefix(s, "PROG rows=30 cols=100\n") })
+	viewer.keys("C-b", "d")
+	viewer.waitScreen("the end of the viewer", func(s string) bool { return strings.Contains(s, "AFTER-ATTACH") })
+	holdSize(t, e, "prog", "100x30")
+}

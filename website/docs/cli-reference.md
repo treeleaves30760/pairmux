@@ -757,7 +757,8 @@ status bar — on the alternate screen, so the human's own scrollback is preserv
 - With no name, opens the only live terminal; with several, fails with `E_BAD_ARGS` listing them.
 - Works inside tmux (there is no nesting refusal), but refuses to attach a pane to itself.
 - While attached, the pane takes the human's terminal size; with several humans attached, the most
-  recent attach or resize sets it. It returns to 220x50 when the last human detaches. On tmux,
+  recent attach or resize sets it. It returns to its own size (`new --size`, 220x50 by default) when
+  the last human detaches. On tmux,
   attach first releases any size the TUI set for its preview, so every window you switch to follows
   your terminal.
 - On detach it prints `[detached from NAME] tell the agent what you did: pairmux note NAME "..."`;
@@ -778,7 +779,8 @@ the corner is shared.
   second, only the rows that changed), inside synchronized-update brackets; the cursor is hidden
   while it is outside the window. Only screen state is shown: the bell, OSC 52 clipboard writes,
   hyperlink targets and images are not passed on. The terminal keeps the size it has with nobody
-  sizing it — 220x50, or the size of a TUI preview fit that was already in effect — and an
+  sizing it — its own size (`new --size`, 220x50 by default), or the size of a TUI preview fit that
+  was already in effect — and an
   ignore-size client still counts as attached for `send`'s warning, `PaneAudience` and the TUI (which
   does not fit a terminal anyone is attached to). A built-in server started by an older pairmux
   cannot do this: the attach fails with `E_TMUX` rather than resizing the terminal.

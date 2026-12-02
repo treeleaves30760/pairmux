@@ -356,8 +356,10 @@ the only live terminal is opened; with several, the command fails with
 .B E_BAD_ARGS
 and lists their names. It works inside tmux but refuses to attach a pane to
 itself. While attached, the pane takes the human's terminal size; with several
-humans the most recent attach or resize wins, and the pane returns to 220x50
-when the last one detaches. On detach pairmux prints
+humans the most recent attach or resize wins, and the pane returns to its own
+size
+.RB ( "new \-\-size" ,
+220x50 by default) when the last one detaches. On detach pairmux prints
 .RI "[detached from " NAME "] tell the agent what you did: pairmux note " NAME " \(dq...\(dq" ;
 if the program exits instead, it prints the exit message.
 .IP

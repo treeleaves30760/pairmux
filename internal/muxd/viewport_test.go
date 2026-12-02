@@ -299,3 +299,48 @@ func TestIgnoreSizeAgainstAnOlderServer(t *testing.T) {
 		t.Fatalf("plain refusal = %v", err)
 	}
 }
+
+// On a terminal with a home size of its own (new --size), "the size it has
+// with nobody sizing it" is that home size, not the default: an ignore-size
+// client alone never moves it off it, and when the last sizing client leaves
+// while a viewer stays, the pane returns to it and the viewer is redrawn.
+func TestIgnoreSizeKeepsTheHomeSize(t *testing.T) {
+	c := startServer(t)
+	id, err := c.NewWindow(mux.NewWindowReq{Name: "home", Argv: scriptArgv(
+		`trap 'echo "size $(stty size)"' WINCH; echo "size $(stty size)"; while :; do sleep 0.1; done`,
+		`ping -n 60 127.0.0.1 >NUL`), Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSize(t, c, id, 100, 30, 0)
+
+	// Alone: attach, resize, detach — the home size throughout.
+	viewer := attachClient(t, c, opAttachIgnoreSize, id, 40, 10)
+	wantSize(t, c, id, 100, 30, 1)
+	viewer.resize(150, 45)
+	wantSize(t, c, id, 100, 30, 1)
+	viewer.detach()
+	wantSize(t, c, id, 100, 30, 0)
+
+	// A sizing client at another size, a viewer beside it; the sizing
+	// client leaves: back to the home size, not DefaultCols x DefaultRows.
+	human := attachClient(t, c, "attach", id, 80, 20)
+	wantSize(t, c, id, 80, 20, 1)
+	viewer = attachClient(t, c, opAttachIgnoreSize, id, 120, 40)
+	wantSize(t, c, id, 80, 20, 2)
+	human.detach()
+	wantSize(t, c, id, 100, 30, 1)
+	if runtime.GOOS != "windows" {
+		// The viewer shows exactly the 100x30 pane (the program has printed
+		// its new size), padded with blank rows to its own 40.
+		waitFor(t, "the viewer redrawn at the home size", func() bool {
+			pane, err := c.CapturePane(id, 0)
+			if err != nil || !strings.Contains(pane, "size 30 100") {
+				return false
+			}
+			return viewer.screenAs(120, 40).Capture(0) == pane+strings.Repeat("\n", 10)
+		})
+	}
+	viewer.detach()
+	wantSize(t, c, id, 100, 30, 0)
+}
