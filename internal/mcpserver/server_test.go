@@ -181,6 +181,8 @@ func TestToolCallsBuildExactArgv(t *testing.T) {
 		{"pairmux_events", map[string]any{"tree": true, "status": "awaiting-input,dead", "max": 2, "timeout": "5m"}, []string{"events", "--wait", "--tree", "--status", "awaiting-input,dead", "--max", "2", "--timeout", "5m"}},
 		{"pairmux_report", map[string]any{"text": "--done"}, []string{"report", "--", "--done"}},
 		{"pairmux_kill", map[string]any{"all": true}, []string{"kill", "--all"}},
+		{"pairmux_kill", map[string]any{"all": true, "server": true}, []string{"kill", "--all", "--server"}},
+		{"pairmux_kill", map[string]any{"all": true, "server": false}, []string{"kill", "--all"}},
 		{"pairmux_note", map[string]any{"terminal": "build", "text": "--json is literal"}, []string{"note", "build", "--", "--json is literal"}},
 		{"pairmux_doctor", map[string]any{}, []string{"doctor"}},
 	}
@@ -299,6 +301,7 @@ func TestNullToolArgumentsAreRejected(t *testing.T) {
 		{"pairmux_send", map[string]any{"terminal": "build", "keys": nil}},
 		{"pairmux_send", map[string]any{"terminal": "build", "keys": []any{nil}}},
 		{"pairmux_kill", map[string]any{"all": nil}},
+		{"pairmux_kill", map[string]any{"all": true, "server": nil}},
 	}
 	for i, test := range tests {
 		messages = append(messages, request(i+3, "tools/call", map[string]any{

@@ -280,10 +280,27 @@ From inside a pairmux terminal, leave a note on that terminal in the layer that
 owns it. It is the one command a scoped process may aim above its own layer; see
 .BR "AGENT HIERARCHY" .
 .TP
-.BR kill " \fINAME\fR | \fB\-\-all\fR"
+.BR kill " \fINAME\fR | \fB\-\-all\fR [\fB\-\-server\fR]"
 Kill one or all terminals while keeping their journals on disk. The screens
 .B "peek \-\-diff"
 kept for comparison are deleted.
+.B \-\-server
+(only with
+.BR \-\-all )
+then stops the endpoint's multiplexer server and returns once it is gone; the
+envelope's
+.I server
+is
+.B stopped
+or, with no server running (a success),
+.BR not_running .
+On the built-in backend the server process has exited and its socket, lock and
+log files are removed when the command returns, instead of when an idle server
+exits about 30 seconds later.
+On tmux a server holding windows pairmux does not manage (a window a human
+opened, another session) is not stopped: the command fails with
+.B E_BUSY
+and kills nothing.
 .TP
 .BR prune " [\fINAME\fR] [\fB\-\-older\-than\fR \fIDUR\fR] [\fB\-\-dry\-run\fR]"
 Delete the retained journals of dead terminals and the

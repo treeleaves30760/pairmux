@@ -111,6 +111,10 @@ type Mux interface {
 	KillWindowOf(paneID string) error
 	SelectWindow(name string) error
 	HasSession() bool
+	// KillServer stops the endpoint's server, and every pane on it, and
+	// returns once the server has exited (bounded: built-in after its panes
+	// drain, at most a few seconds; tmux after up to 2s). With no server
+	// running it fails with an error internal/state.IsNoServer recognises.
 	KillServer() error
 	PaneTTY(paneID string) (string, error)
 	PaneAudience(paneID string) (attached int, active bool, err error)

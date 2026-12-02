@@ -194,6 +194,9 @@ type Envelope struct {
 	Cols int        `json:"cols,omitempty"`
 	Rows int        `json:"rows,omitempty"`
 	Exit *core.Exit `json:"exit,omitempty"`
+	// Server is what kill --all --server did to the endpoint's multiplexer
+	// server: "stopped" (it is gone) or "not_running" (there was none).
+	Server string `json:"server,omitempty"`
 }
 
 // Emit writes e to w. In JSON mode it writes one line of compact JSON followed by
@@ -274,6 +277,10 @@ func human(e Envelope) string {
 		if e.Mode != "" {
 			b.WriteString("  mode=")
 			b.WriteString(e.Mode)
+		}
+		if e.Server != "" {
+			b.WriteString("  server=")
+			b.WriteString(e.Server)
 		}
 		if e.Pid != 0 {
 			fmt.Fprintf(&b, "  pid=%d", e.Pid)

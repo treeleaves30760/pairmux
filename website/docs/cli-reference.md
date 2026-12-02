@@ -68,6 +68,7 @@ Two fields are always present — `schema` and `ok`. Everything else is omitted 
 | `export` | object | v1.8.0+: the file `export` wrote: `path`, `format`, `bytes`, `timing`, `duration_ms`, `events`/`frames`, `markers`, `from_offset`/`to_offset`, `redacted`, `masked` (matches per rule), `dropped_sequences`. See [export](#export-v180). |
 | `approval` | object | v1.8.0+: a command an [approval policy](./guides/approval-policy.md) rule matched: `id`, `kind` (`run`, `send`, or `new`), `command` (the exact text), `action`, `rule`, `reason`, `source` (file:line), `requested_at`, `requester`, and on `approve` the `cmd_id` it was started as. On `run`/`send` with status `pending-approval`, on `ls` rows with a request waiting, on `approve`/`deny`, on `policy check`, and on an `E_POLICY` error. |
 | `notified` | array | v1.8.0+: how `wait --notify` (or `notify test`) summoned the human: one `{target, status, detail?}` per delivery; see [wait](#wait). |
+| `server` | string | Unreleased: what `kill --all --server` did to the endpoint's multiplexer server: `stopped` (it is gone) or `not_running` (there was none). See [kill](#kill). |
 | `next` | array of string | Ordered contextual hints. Obey prose safety entries, replace placeholders, then run the first applicable command. |
 | `error` | object | Present when `ok` is `false`; see [Errors](#errors). |
 
@@ -682,7 +683,7 @@ next:
 Kill a terminal (or, with `--all`, every managed terminal). **Journals are retained on disk** either way; v1.8.0+ also deletes the screens `peek --diff` kept for comparison. On Windows, killing a terminal ends its whole process tree through a job object.
 
 ```text
-pairmux kill <name> | --all
+pairmux kill <name> | --all [--server]
 ```
 
 ```bash
@@ -691,6 +692,35 @@ pairmux --json kill deploy
 
 ```json
 {"schema":"pairmux.v1","ok":true,"status":"killed","terminal":"deploy","next":["journal retained under the pairmux state namespace","pairmux prune deploy reclaims its disk when the history is no longer needed","pairmux ls"]}
+```
+
+Killing a terminal that drives a nested layer (see [Agent hierarchy](./guides/agent-hierarchy.md)) also kills
+every terminal of that layer and below and stops their servers; `next` lists the layers torn down.
+
+**`--all --server`** (Unreleased) also stops the endpoint's multiplexer server once its terminals
+are killed, and returns only when the server is gone: for a program that gives each session a
+private `--socket` and wants nothing left behind when the session ends. `--server` is valid only
+with `--all`; with a name, or alone, it is `E_BAD_ARGS` and nothing is killed.
+
+- Built-in backend: when the command returns, the server process has exited and its socket, lock
+  and log files are removed (otherwise an idle server lingers about 30 seconds). The wait is
+  bounded, at most a few seconds while the server's terminals drain; a server still running then
+  is `E_TMUX`, naming the terminals already killed. Files a crashed server left are removed too.
+- tmux: the endpoint's server is `tmux -L <socket>`, stopped with `kill-server`. If it holds
+  windows pairmux does not manage — a window a human opened in the `pairmux` session, or another
+  session — it is not stopped: the command fails with `E_BUSY`, lists those windows, and kills
+  nothing. The window tmux creates with the `pairmux` session counts as pairmux's own.
+- No server running is a success with `server: not_running`, so the command can be repeated.
+- The envelope is `kill --all`'s (the names killed in `output`, journals kept) plus `server`, and
+  `next` opens with what happened to the server. Scope rules are those of `kill --all`: from inside
+  a terminal, only its own layer (and the layers below) can be addressed.
+
+```bash
+pairmux --socket session-42 --json kill --all --server
+```
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"killed","output":"build\nshell","next":["server of endpoint \"session-42\" stopped: no process, socket, lock or log left; the next pairmux new starts a fresh one","journals retained under the pairmux state namespace","pairmux prune reclaims dead-terminal disk when the history is no longer needed","pairmux ls"],"server":"stopped"}
 ```
 
 ### prune

@@ -324,7 +324,7 @@ agent commands:
   log   <name> [--cmd N|--grep RE|--range A:B|A:end] bounded tail or selection  e.g. pairmux log build --cmd 2
   ls    [--tree] [--plain]                         list terminals + status      e.g. pairmux ls --tree
                            (list is an alias; at a human's terminal a bare ls opens the tui)
-  kill  <name> | --all                             kill terminal(s), keep logs  e.g. pairmux kill build
+  kill  <name> | --all [--server]                  kill terminal(s), keep logs  e.g. pairmux kill build
   prune [name] [--older-than D] [--dry-run]        reclaim dead terminals' logs e.g. pairmux prune --older-than 7d
   report <text...>                                 inside a terminal: note to its owner  e.g. pairmux report "tests pass"
   events [--tree] [--wait] [--status S]            fleet changes (stream; --wait: one reply)  e.g. pairmux events --tree --wait

@@ -365,15 +365,32 @@ func (c *Client) HasSession() bool {
 	return err == nil
 }
 
-// KillServer stops the endpoint's server and every terminal on it. It takes
+// KillServer stops the endpoint's server and every terminal on it, and
+// returns once the server is gone: its process has exited and its socket,
+// lock and log files are removed (waitGone, bounded by goneWait). It takes
 // the start lock first, so a start in progress finishes and its server is the
 // one stopped: once KillServer returns, no server answers on the endpoint
 // until someone starts one again.
+//
+// With no server running it fails with ErrNoServer, as before, after waiting
+// for a server that is still shutting down (one that answers "shutting down")
+// and removing the files a server that died left behind.
 func (c *Client) KillServer() error {
 	release := lockStart(c.Socket, false)
 	defer release()
-	_, err := c.call(request{Op: "kill-server"})
-	return err
+	pong, err := c.call(request{Op: "ping"})
+	if err != nil {
+		if errors.Is(err, ErrNoServer) {
+			if werr := waitGone(c.Socket, 0, goneWait, gonePoll); werr != nil {
+				return werr
+			}
+		}
+		return err
+	}
+	if _, err := c.call(request{Op: "kill-server"}); err != nil && !errors.Is(err, ErrNoServer) {
+		return err // ErrNoServer here: another kill got there first; wait for it all the same
+	}
+	return waitGone(c.Socket, pong.Pid, goneWait, gonePoll)
 }
 
 // PaneTTY returns the pane's terminal device, or on Windows, which has none, a
