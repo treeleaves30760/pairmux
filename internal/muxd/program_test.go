@@ -1,12 +1,15 @@
 package muxd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/journal"
@@ -227,5 +230,102 @@ func TestPaneEnvBaseAndBare(t *testing.T) {
 	}
 	if got := paneEnv(nil, nil, true); !strings.Contains("\n"+strings.Join(got, "\n")+"\n", "\nPMX_TEST_OWN=own\n") {
 		t.Fatalf("nil base must be the caller's environment: %q", got)
+	}
+}
+
+// Windows' hidden per-drive variables ("=C:=C:\\x") reach the pane intact
+// and distinct: each is its own name, not one empty name.
+func TestPaneEnvKeepsDriveVariables(t *testing.T) {
+	base := []string{`=C:=C:\Users\x`, "A=1", `=D:=D:\`}
+	for _, bare := range []bool{false, true} {
+		env := paneEnv(base, map[string]string{"B": "2"}, bare)
+		joined := "\n" + strings.Join(env, "\n") + "\n"
+		for _, want := range []string{`=C:=C:\Users\x`, `=D:=D:\`, "A=1", "B=2"} {
+			if !strings.Contains(joined, "\n"+want+"\n") {
+				t.Errorf("bare=%v: %q missing from %q", bare, want, env)
+			}
+		}
+	}
+}
+
+// slowExitRecords holds every pane's exit handling for d once its program has
+// ended, for the rest of the test: the window, before the exit record is
+// written, that a loaded machine opens by chance.
+func slowExitRecords(t *testing.T, d time.Duration) {
+	t.Helper()
+	exitRecordDelay = func() { time.Sleep(d) }
+	t.Cleanup(func() { exitRecordDelay = nil })
+}
+
+// However late the record is written, no reply describes a pane whose
+// program ended on its own as gone (or dead) before its exit record exists:
+// not the list, and not a request addressed to the pane.
+func TestExitRecordPrecedesRemoval(t *testing.T) {
+	cases := []struct {
+		name string
+		argv []string
+	}{
+		{"exits after a moment", scriptArgv("sleep 0.2; exit 4", "ping -n 2 127.0.0.1 >NUL & exit 4")},
+		{"exits at once", scriptArgv("exit 4", "exit 4")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			slowExitRecords(t, 400*time.Millisecond)
+			c := startServer(t)
+			dir := t.TempDir()
+			id, err := c.NewWindow(mux.NewWindowReq{Name: "slow", Argv: tc.argv, ExitFile: journal.ExitPath(dir)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Named as pairmux names its panes, which is what ListManaged
+			// lists. A program that ends at once may already be past naming.
+			_ = c.SetPaneOption(id, core.PaneOptName, "slow")
+			waitFor(t, "the pane to leave the list", func() bool {
+				p, listed := listedPane(t, c, id)
+				_, screenErr := c.PaneScreen(id)
+				if listed && !p.Dead && screenErr == nil {
+					return false
+				}
+				if _, recorded := journal.ReadExit(dir); !recorded {
+					t.Fatalf("listed=%v dead=%v screen error=%v, with no exit record", listed, p.Dead, screenErr)
+				}
+				return !listed
+			})
+			if e, _ := journal.ReadExit(dir); e.Code == nil || *e.Code != 4 {
+				t.Fatalf("exit record = %+v, want code 4", e)
+			}
+		})
+	}
+}
+
+// A server told to exit while the end of a program that ended on its own is
+// still being recorded neither hangs nor exits before the record is written:
+// being shut down is not why that program ended.
+func TestShutdownKeepsAPendingExitRecord(t *testing.T) {
+	slowExitRecords(t, 400*time.Millisecond)
+	t.Setenv("PAIRMUX_TMPDIR", shortRoot(t))
+	socket := fmt.Sprintf("t%d-%d", os.Getpid(), atomic.AddInt32(&testSeq, 1))
+	served := make(chan error, 1)
+	go func() { served <- Serve(socket) }()
+	c := New(socket)
+	waitFor(t, "the server", c.HasSession)
+	dir := t.TempDir()
+	if _, err := c.NewWindow(mux.NewWindowReq{Name: "late", Argv: scriptArgv("exit 5", "exit 5"), ExitFile: journal.ExitPath(dir)}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond) // the program has ended; its record is pending
+	if err := c.KillServer(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * killWait):
+		t.Fatal("the server did not exit")
+	}
+	if e, ok := journal.ReadExit(dir); !ok || e.Code == nil || *e.Code != 5 {
+		t.Fatalf("exit record after the server exited = %+v (%v), want code 5", e, ok)
 	}
 }

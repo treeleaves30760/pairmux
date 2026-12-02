@@ -202,3 +202,24 @@ func TestExecutableRefusesTestBinary(t *testing.T) {
 		t.Fatalf("Executable offered the test binary %q as the helper", exe)
 	}
 }
+
+// Windows' hidden per-drive variables ("=C:=C:\\x") survive every step of
+// the tmux backend's hand-off, each as its own name.
+func TestDriveVariablesSurviveTheHandOff(t *testing.T) {
+	environ := []string{`=C:=C:\Users\x`, "A=1", `=D:=D:\`}
+	want := []string{`=C:=C:\Users\x`, "A=1", `=D:=D:\`, "B=2"}
+	extra := map[string]string{"B": "2"}
+	if got := Env(environ, extra); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Env = %q, want %q", got, want)
+	}
+	if got := EnvBare(environ, extra); !reflect.DeepEqual(got, want) {
+		t.Fatalf("EnvBare = %q, want %q", got, want)
+	}
+	got, err := Decode(Encode(want))
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("Decode(Encode) = %q, %v", got, err)
+	}
+	if got := Final(want, nil); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Final = %q, want %q", got, want)
+	}
+}

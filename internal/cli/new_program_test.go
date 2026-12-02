@@ -60,13 +60,15 @@ func TestParseEnvRecords(t *testing.T) {
 		{"A=1\x00", []string{"A=1"}},
 		{"A=1\x00B=\x00C=x=y\nz\x00", []string{"A=1", "B=", "C=x=y\nz"}},
 		{"A=1\x00A=2", []string{"A=1", "A=2"}},
+		// A Windows environment's hidden per-drive variables.
+		{"=C:=C:\\Users\\x\x00=D:=D:\\\x00A=1", []string{`=C:=C:\Users\x`, `=D:=D:\`, "A=1"}},
 	} {
 		got, err := parseEnvRecords([]byte(tt.in))
 		if err != nil || got == nil || !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("parseEnvRecords(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
 		}
 	}
-	for _, bad := range []string{"NOEQUALS", "A=1\x00secret-value", "=v", "A=1\x00\x00B=2", "\x00"} {
+	for _, bad := range []string{"NOEQUALS", "A=1\x00secret-value", "=v", "=", "==v", "A=1\x00\x00B=2", "\x00"} {
 		_, err := parseEnvRecords([]byte(bad))
 		if err == nil {
 			t.Errorf("parseEnvRecords(%q) accepted", bad)
@@ -175,5 +177,18 @@ func TestNoLogNext(t *testing.T) {
 	}
 	if n := noLogNext("w", false); len(n) != 2 || !strings.Contains(n[0], "--no-log") || n[1] != "pairmux new" {
 		t.Errorf("dead = %q", n)
+	}
+}
+
+func TestEnvLookupWithDriveVariables(t *testing.T) {
+	env := []string{`=C:=C:\Users\x`, "PATH=/bin", `=D:=D:\`}
+	if v, ok := envLookup(env, "=C:"); !ok || v != `C:\Users\x` {
+		t.Errorf("envLookup(=C:) = %q, %v", v, ok)
+	}
+	if v, ok := envLookup(env, "PATH"); !ok || v != "/bin" {
+		t.Errorf("envLookup(PATH) = %q, %v", v, ok)
+	}
+	if v, ok := envLookup(env, ""); ok {
+		t.Errorf("envLookup of an empty name found %q", v)
 	}
 }
