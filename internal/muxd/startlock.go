@@ -81,7 +81,12 @@ func lockStart(socket string, create bool) (release func()) {
 			held, serr := f.Stat()
 			cur, perr := os.Stat(path)
 			if serr == nil && perr == nil && os.SameFile(held, cur) {
-				return func() { removeHeldLock(f, path) }
+				// On Windows the delete fails while a waiter has the file
+				// open for its poll; that waiter then takes the lock and its
+				// own release deletes the file, so .start outlives its last
+				// holder only if every waiter gave up. A leftover .start is
+				// harmless: the next lockStart opens and locks it.
+				return func() { _ = removeHeldLock(f, path) }
 			}
 			f.Close()
 			continue

@@ -8,15 +8,21 @@ import (
 	"os"
 )
 
-// removeHeldLock closes a lock file and then deletes it. Windows cannot
-// delete a file another process has open, so if a successor opened (and is
-// about to lock) it in between, the delete simply fails and the file stays
-// for that successor to remove — and a successor that locked a file deleted
-// after it was opened sees the path no longer names it and retries. Used for
-// the endpoint lock (Serve) and the start lock (lockStart).
-func removeHeldLock(f *os.File, path string) {
+// removeHeldLock closes a lock file and then deletes it, returning the
+// delete's error. Windows cannot delete a file while any other handle to it is
+// open (Go opens files without FILE_SHARE_DELETE, so DeleteFile fails with a
+// sharing violation), and that is not only a successor about to lock it: a
+// client probing the endpoint lock (endpointLocked), a second KillServer
+// (removeEndpointFiles) or a waiter polling the start lock (lockStart) holds it
+// open for a moment too. The delete then fails and the file stays, unlocked.
+// That is safe — a successor that locked a file deleted after it was opened
+// sees the path no longer names it and retries — and harmless: the next taker
+// of the lock reuses the file. Callers that promise its removal retry
+// (removeEndpointFiles); Serve and lockStart leave it (see there). Used for the
+// endpoint lock (Serve, removeEndpointFiles) and the start lock (lockStart).
+func removeHeldLock(f *os.File, path string) error {
 	_ = f.Close()
-	_ = os.Remove(path)
+	return removeFile(path)
 }
 
 var procSetStdHandle = modkernel32.NewProc("SetStdHandle")

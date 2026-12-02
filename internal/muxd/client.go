@@ -425,13 +425,20 @@ func (c *Client) HasSession() bool {
 // With no server running it fails with ErrNoServer, as before, after waiting
 // for a server that is still shutting down (one that answers "shutting down")
 // and removing the files a server that died left behind.
+//
+// A file that could not be deleted by the deadline (Windows: another process
+// kept it open) makes the result an error wrapping ErrEndpointFilesLeft, and
+// also ErrNoServer when there was no server to stop. The server is gone even
+// then; see waitGone.
 func (c *Client) KillServer() error {
 	release := lockStart(c.Socket, false)
 	defer release()
 	pong, err := c.call(request{Op: "ping"})
 	if err != nil {
 		if errors.Is(err, ErrNoServer) {
-			if werr := waitGone(c.Socket, 0, goneWait, gonePoll); werr != nil {
+			if werr := waitGone(c.Socket, 0, goneWait, gonePoll); errors.Is(werr, ErrEndpointFilesLeft) {
+				return fmt.Errorf("%w; %w", err, werr)
+			} else if werr != nil {
 				return werr
 			}
 		}
