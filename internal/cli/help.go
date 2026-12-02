@@ -20,12 +20,12 @@ const (
 	newUsage     = `pairmux new [--name N] [--cwd D] [--cmd "..."]`
 	runUsage     = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
 	waitUsage    = `pairmux wait <name>[,<name>...] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
-	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter]"
+	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter] | --hex HEX..."
 	logUsage     = "pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]"
 	lsUsage      = "pairmux ls [--tree] [--plain]"
 	killUsage    = "pairmux kill <name> | --all"
 	pruneUsage   = `pairmux prune [name] [--older-than 7d] [--dry-run]`
-	attachUsage  = "pairmux attach [name]"
+	attachUsage  = "pairmux attach [name] [--ignore-size] [--quiet]"
 	watchUsage   = "pairmux watch [--interval 2s]"
 	tuiUsage     = "pairmux tui [--interval 1s]"
 	noteUsage    = "pairmux note <name> <text...>"
@@ -124,6 +124,7 @@ var commandHelp = map[string]*cmdHelp{
 			hf("text", "S", "literal text (no key names interpreted)"),
 			hf("key", "K", "a named key, repeatable: Enter Escape Tab Space Up Down Left Right Home End\nPPage NPage BSpace DC F1-F12 C-a..C-z M-a..M-z"),
 			hf("enter", "", "press Enter last"),
+			hf("hex", "HEX...", "exact bytes instead: every argument up to the next flag is an even-length\nhex string (e.g. --hex 02 3a ff), sent concatenated with no key names, no newline\ntranslation and no UTF-8 check; not combined with the flags above"),
 		}},
 	"log": {usage: logUsage,
 		about: "Read retained output. With no flag: a bounded recent view (last 500 lines). The selectors\nare complete and mutually exclusive.",
@@ -148,7 +149,11 @@ var commandHelp = map[string]*cmdHelp{
 			hf("dry-run", "", "list what would be pruned; remove nothing"),
 		}},
 	"attach": {usage: attachUsage,
-		about: "Take over a terminal (needs an interactive terminal). Detach with Ctrl-b d, then tell\nthe agent what you did: pairmux note <name> \"...\". With no name: the only live terminal."},
+		about: "Take over a terminal (needs an interactive terminal). Detach with Ctrl-b d, then tell\nthe agent what you did: pairmux note <name> \"...\". With no name: the only live terminal.",
+		flags: []helpFlag{
+			hf("ignore-size", "", "never resize the terminal for this window: watch it from a smaller or larger\nwindow without changing its size for whoever else is attached (or for the agent);\nthe screen is shown clipped to the window's top-left corner, or padded"),
+			hf("quiet", "", "print nothing after the attach ends (for a program that wraps attach)"),
+		}},
 	"watch": {usage: watchUsage, word: true,
 		about: "A live dashboard of every terminal until Ctrl-C (!! awaiting input, xx dead).",
 		flags: []helpFlag{intervalFlag("2s")}},

@@ -173,6 +173,7 @@ func TestToolCallsBuildExactArgv(t *testing.T) {
 		{"pairmux_wait", map[string]any{"terminal": "a,b", "stable_ms": 1500, "ignore_rows": "-1", "ignore": "[0-9]+", "pattern": "error", "timeout": "1m"}, []string{"wait", "a,b", "--stable", "1500", "--ignore-rows", "-1", "--ignore", "[0-9]+", "--pattern", "error", "--timeout", "1m"}},
 		{"pairmux_wait", map[string]any{"terminal": "build", "idle_ms": 900, "pattern": "ready|done", "human": true, "notify": true, "timeout": "2m"}, []string{"wait", "build", "--idle", "900", "--pattern", "ready|done", "--human", "--notify", "--timeout", "2m"}},
 		{"pairmux_send", map[string]any{"terminal": "build", "text": "", "keys": []string{"C-c", "Enter"}, "enter": true}, []string{"send", "build", "--text", "", "--key", "C-c", "--key", "Enter", "--enter"}},
+		{"pairmux_send", map[string]any{"terminal": "build", "hex": "023aFF"}, []string{"send", "build", "--hex", "023aFF"}},
 		{"pairmux_log", map[string]any{"terminal": "build", "command_id": 7}, []string{"log", "build", "--cmd", "7"}},
 		{"pairmux_ls", map[string]any{}, []string{"ls"}},
 		{"pairmux_ls", map[string]any{"tree": true}, []string{"ls", "--tree"}},
@@ -1122,6 +1123,22 @@ func TestApprovalDecisionsAreNotTools(t *testing.T) {
 			if strings.Contains(name, banned) {
 				t.Errorf("MCP tool %q exposes %s", name, banned)
 			}
+		}
+	}
+}
+
+func TestBuildSendHex(t *testing.T) {
+	long := strings.Repeat("ab", 40<<10) // 80 KiB of hex: three pieces
+	argv, err := buildSend(arguments{"terminal": json.RawMessage(`"t"`), "hex": json.RawMessage(`"` + long + `"`)})
+	if err != nil || len(argv) != 6 || argv[2] != "--hex" || strings.Join(argv[3:], "") != long || len(argv[3])%2 != 0 {
+		t.Fatalf("argv %d parts, err %v", len(argv), err)
+	}
+	for _, bad := range []arguments{
+		{"terminal": json.RawMessage(`"t"`), "hex": json.RawMessage(`"02"`), "enter": json.RawMessage(`true`)},
+		{"terminal": json.RawMessage(`"t"`), "hex": json.RawMessage(`"--all"`)},
+	} {
+		if _, err := buildSend(bad); err == nil {
+			t.Errorf("%v accepted", bad)
 		}
 	}
 }

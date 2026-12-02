@@ -837,16 +837,29 @@ func awaitingNext(name string, p detect.Prompt) []string {
 func (c *Ctx) cmdSend(args []string) int {
 	var text string
 	var enter bool
-	var keys []string
+	var keys, hexSpec []string
 	seen := map[string]bool{}
+	args, hexArgs, hexSeen, err := splitHexArgs(args) // see send_hex.go
+	if err != nil {
+		return c.usage(sendUsage, err.Error())
+	}
 	pos, err := parseFlags(args, flagSpec{
 		bools: map[string]*bool{"enter": &enter},
 		vals:  map[string]*string{"text": &text},
-		lists: map[string]*[]string{"key": &keys},
+		lists: map[string]*[]string{"key": &keys, "hex": &hexSpec}, // hex: taken out above
 		seen:  seen,
 	})
 	if err != nil {
 		return c.usage(sendUsage, err.Error())
+	}
+	var payload []byte
+	if hexSeen {
+		if seen["text"] || seen["key"] || seen["enter"] {
+			return c.usage(sendUsage, "--hex cannot be combined with --text, --key or --enter")
+		}
+		if payload, err = decodeHexArgs(hexArgs); err != nil {
+			return c.fail(output.CodeBadArgs, err.Error(), "each --hex argument is an even-length hex string, e.g. pairmux send NAME --hex 02 3a")
+		}
 	}
 	if len(pos) == 0 {
 		return c.usage(sendUsage, "pairmux ls")
@@ -858,8 +871,8 @@ func (c *Ctx) cmdSend(args []string) int {
 	if rc, rejected := c.resolveTarget(&name); rejected {
 		return rc
 	}
-	if !seen["text"] && !seen["key"] && !seen["enter"] {
-		return c.fail(output.CodeBadArgs, "send needs at least one of --text/--key/--enter",
+	if !seen["text"] && !seen["key"] && !seen["enter"] && !hexSeen {
+		return c.fail(output.CodeBadArgs, "send needs at least one of --text/--key/--enter/--hex",
 			fmt.Sprintf("pairmux send %s --text hello --enter", name))
 	}
 	for _, k := range keys {
@@ -902,6 +915,11 @@ func (c *Ctx) cmdSend(args []string) int {
 	}
 	defer releaseSend()
 
+	if hexSeen {
+		if rc, failed := c.sendBytes(term.PaneID, payload); failed {
+			return rc
+		}
+	}
 	if seen["text"] {
 		if err := c.Mux.SendLiteral(term.PaneID, text); err != nil {
 			return c.muxErr(err)
@@ -924,7 +942,11 @@ func (c *Ctx) cmdSend(args []string) int {
 	// arrive to mark the note answered, and every later wait would hand back the
 	// same stale note forever. See sentParts for why the content is not stored.
 	// The offset (raw.log's size by now) gives export a timing anchor.
-	_ = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: sentParts(seen["text"], keys, enter)})
+	parts := sentParts(seen["text"], keys, enter)
+	if hexSeen {
+		parts = "hex" // the only part: --hex is exclusive
+	}
+	_ = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts})
 
 	next := []string{fmt.Sprintf("pairmux peek %s", name)}
 	if running {

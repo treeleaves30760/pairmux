@@ -93,7 +93,7 @@ func (p *pane) unfitLocked() {
 		return
 	}
 	p.endFitLocked()
-	if len(p.clients) == 0 {
+	if p.sizingClients() == 0 {
 		p.resizeLocked(p.baseCols, p.baseRows)
 	}
 }

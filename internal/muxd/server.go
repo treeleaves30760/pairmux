@@ -368,7 +368,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
-	if req.Op == "attach" {
+	if req.Op == "attach" || req.Op == opAttachIgnoreSize {
 		s.attach(conn, req)
 		return
 	}
@@ -459,6 +459,8 @@ func (s *Server) handle(req request) response {
 			return fail("%v", err)
 		}
 		return response{OK: true}
+	case opSendBytes:
+		return p.sendBytes(req)
 	case "capture":
 		p.mu.Lock()
 		text := p.scr.Capture(req.History)
@@ -680,7 +682,7 @@ func (p *pane) output(b []byte) {
 			})
 		}
 	}
-	p.scr.SetForwarding(len(p.clients) > 0)
+	p.scr.SetForwarding(p.sizingClients() > 0)
 	fwd, reply := p.scr.Feed(b)
 	if len(fwd) > 0 {
 		frame := encodeFrame(frameOutput, fwd) // shared: clients only write it
@@ -688,6 +690,7 @@ func (p *pane) output(b []byte) {
 			c.push(frame)
 		}
 	}
+	p.markViewsDirty()
 	p.mu.Unlock()
 	if len(reply) > 0 {
 		_ = p.enqueue(reply)

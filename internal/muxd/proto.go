@@ -39,6 +39,8 @@ type request struct {
 	Rows    int      `json:"rows,omitempty"`
 	// LeaseMS is how long a "fit" lasts without renewal (0: mux.FitLease).
 	LeaseMS int `json:"lease_ms,omitempty"`
+	// Data is the exact input of a "send-bytes" (base64 in the JSON).
+	Data []byte `json:"data,omitempty"`
 }
 
 type response struct {
@@ -62,6 +64,8 @@ type response struct {
 //	screen  the pane's size and screen modes (mux.ScreenInfo)
 //	fit     a temporary preview size for a pane nobody is attached to
 //	unfit   end a fit, restoring the size the pane had before it
+//	send-bytes          type exact bytes (bytes.go)
+//	attach-ignore-size  attach without sizing the pane (viewport.go)
 const (
 	errUnknownOp = "unknown operation"
 	errWatched   = "a human is attached to this pane"
