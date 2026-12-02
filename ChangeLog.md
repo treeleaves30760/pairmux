@@ -87,6 +87,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   while the start gate still holds the program, so a program that exits at once no longer makes `new`
   fail with "no such pane"; the terminal is reported dead instead.
 
+### Fixed
+
+- **A busy built-in server is no longer taken for an absent one.** A Unix socket whose accept
+  backlog is full refuses new connections. On macOS (default backlog 128) the refusal is
+  `ECONNREFUSED`, which a client read as "no server running", so every terminal of a live server
+  could be reported dead; on Linux it is `EAGAIN`, and the command failed with a connection error.
+  While the endpoint's lock shows a server is alive, a refused connection is now retried for up to
+  two seconds; a socket left by a server that died is still reported absent at once.
+
 ## [1.8.0] - 2026-12-01
 
 pairmux 1.8.0 adds `pairmux setup`, which connects the coding agents on a machine in one step, and

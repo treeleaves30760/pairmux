@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
+	"github.com/treeleaves30760/pairmux/internal/flock"
 	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/rundir"
 	"github.com/treeleaves30760/pairmux/internal/version"
@@ -82,7 +83,7 @@ func (c *Client) dial() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn, err := net.DialTimeout("unix", path, 5*time.Second)
+	conn, err := dialEndpoint(path)
 	if err != nil {
 		if isAbsent(path, err) {
 			return nil, fmt.Errorf("built-in multiplexer: %w on %s", ErrNoServer, path)
@@ -90,6 +91,55 @@ func (c *Client) dial() (net.Conn, error) {
 		return nil, fmt.Errorf("built-in multiplexer: error connecting to %s: %w", path, err)
 	}
 	return conn, nil
+}
+
+// busyWait bounds how long a connection refused by a live server is retried.
+// A Unix socket listener whose accept backlog is full refuses new connections
+// (ECONNREFUSED on macOS, whose backlog is 128 by default; EAGAIN on Linux),
+// which must not be taken for the absence of a server: that would report all
+// its terminals dead. The accept loop drains the backlog quickly, so this is
+// only a guard against a server that has fallen behind under load.
+const busyWait = 2 * time.Second
+
+// dialEndpoint connects to the server's socket at path. A connection that is
+// refused while the endpoint's lock is held, so a server is alive, is retried
+// for up to busyWait. Without the lock a refusal is final at once: the socket
+// file was left by a server that died (a server releases its lock only by
+// exiting, and removes its socket first).
+func dialEndpoint(path string) (net.Conn, error) {
+	deadline := time.Now().Add(busyWait)
+	for {
+		conn, err := net.DialTimeout("unix", path, 5*time.Second)
+		if err == nil || !refused(err) || !time.Now().Before(deadline) || !endpointLocked(path) {
+			return conn, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// refused reports a connection refused for want of an accept slot, or by
+// nobody listening on a socket file that is still there.
+func refused(err error) bool {
+	var errno syscall.Errno
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EAGAIN) ||
+		(errors.As(err, &errno) && errno == wsaECONNREFUSED)
+}
+
+// endpointLocked reports whether the endpoint lock beside socket path is held,
+// which a server does for as long as it runs (see Serve). It probes with a
+// shared lock it releases at once; a server starting meanwhile retries its
+// own (acquireEndpointLock). A lock file that does not exist is not held.
+func endpointLocked(path string) bool {
+	f, err := os.Open(strings.TrimSuffix(path, ".sock") + ".lock")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if err := flock.TryLock(f, false); err != nil {
+		return errors.Is(err, flock.ErrWouldBlock)
+	}
+	_ = flock.Unlock(f)
+	return false
 }
 
 // isAbsent separates "nobody is listening" (no socket file, or a stale one)
