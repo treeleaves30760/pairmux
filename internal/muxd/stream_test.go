@@ -628,3 +628,99 @@ func oldServer(t *testing.T) *Client {
 	}()
 	return New(socket)
 }
+
+func heldOf(t *testing.T, c *Client, id string) bool {
+	t.Helper()
+	p, ok := listedPane(t, c, id)
+	if !ok {
+		t.Fatalf("pane %s not listed", id)
+	}
+	return p.Held
+}
+
+// The list says whether a pane's output is still held: from its creation
+// with HoldOutput, through an ignore-size attach, until a sizing attach —
+// and once it no longer says so, the stream client that released it is
+// registered: its first bytes are the program's first bytes. A pane created
+// without HoldOutput is never held.
+func TestHeldIsListed(t *testing.T) {
+	exactBytesOnly(t)
+	c := startServer(t)
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "printed")
+	id, err := c.NewWindow(mux.NewWindowReq{Name: "h", HoldOutput: true,
+		Argv: []string{"/bin/sh", "-c", `stty -echo; printf 'FIRST-BYTES'; : >'` + marker + `'; read x`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endAtCleanup(t, c, id)
+	named(t, c, id)
+	if !heldOf(t, c, id) {
+		t.Fatal("a pane created with HoldOutput is not listed as held")
+	}
+	waitMarker(t, marker)
+	viewer := attachClient(t, c, opAttachIgnoreSize, id, 40, 10)
+	wantSize(t, c, id, DefaultCols, DefaultRows, 1)
+	if !heldOf(t, c, id) {
+		t.Fatal("an ignore-size attach released the hold")
+	}
+	viewer.detach()
+
+	s := attachStreamClient(t, c, id, 80, 24)
+	if heldOf(t, c, id) {
+		t.Fatal("still held once the stream attach was answered")
+	}
+	r := readAll(s)
+	r.waitFor(t, "FIRST-BYTES")
+	if got := string(r.bytes()); got != "FIRST-BYTES" {
+		t.Fatalf("the releasing stream client got %q, want the program's output from its first byte", got)
+	}
+
+	plainID, err := c.NewWindow(mux.NewWindowReq{Name: "p", HoldOutput: true, Argv: scriptArgv(`sleep 30`, `ping -n 30 127.0.0.1 >nul`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endAtCleanup(t, c, plainID)
+	named(t, c, plainID)
+	if !heldOf(t, c, plainID) {
+		t.Fatal("second held pane not listed as held")
+	}
+	attachClient(t, c, "attach", plainID, 80, 24)
+	if heldOf(t, c, plainID) {
+		t.Fatal("still held once a plain attach was answered")
+	}
+
+	freeID, err := c.NewWindow(mux.NewWindowReq{Name: "f", Argv: scriptArgv(`sleep 30`, `ping -n 30 127.0.0.1 >nul`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endAtCleanup(t, c, freeID)
+	named(t, c, freeID)
+	if heldOf(t, c, freeID) {
+		t.Fatal("a pane created without HoldOutput is listed as held")
+	}
+}
+
+// A held program's exit releases the hold: while its exit is still being
+// handled (held open here) the pane is listed, alive, and no longer held.
+func TestHeldIsReleasedByExit(t *testing.T) {
+	slowExitRecords(t, 2*time.Second)
+	c := startServer(t)
+	id, err := c.NewWindow(mux.NewWindowReq{Name: "h", HoldOutput: true,
+		Argv: scriptArgv(`read x; exit 0`, `set /p x=& exit /b 0`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endAtCleanup(t, c, id)
+	named(t, c, id)
+	if !heldOf(t, c, id) {
+		t.Fatal("not held before the program exits")
+	}
+	if err := c.SendLiteral(id, "x\r"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the exit to release the hold", func() bool { return !heldOf(t, c, id) })
+	if p, ok := listedPane(t, c, id); !ok || p.Dead {
+		t.Fatalf("released before the exit was handled: want it listed and alive, got %+v %v", p, ok)
+	}
+}

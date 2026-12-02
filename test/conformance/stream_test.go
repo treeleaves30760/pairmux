@@ -43,8 +43,9 @@ func collect(s mux.Stream) func() []byte {
 // TestNewWindowHoldOutput — NewWindowReq.HoldOutput.
 //
 // Contract: a backend either starts the program and processes none of its
-// output until the first sizing attach — the journal stays empty and the
-// screen blank; a stream client attaching then gets the output as the
+// output until the first sizing attach — PaneInfo.Held is true until then and
+// false once the attach is answered, the journal stays empty and the screen
+// blank; a stream client attaching then gets the output as the
 // program wrote it, with no rendering of a screen that had already been
 // drawn; and a held pane can be killed — or refuses with
 // ErrHoldOutputUnsupported and creates nothing (deviation hold-output: tmux
@@ -59,6 +60,8 @@ func TestNewWindowHoldOutput(t *testing.T) {
 			same(t, e, "panes after a refused hold", fmt.Sprint(len(panes), lerr), "0 <nil>")
 			return
 		}
+		info, ok := e.listed(t, p.id)
+		same(t, e, "listed held", fmt.Sprint(ok, info.Held), "true true")
 		time.Sleep(500 * time.Millisecond)
 		data, _ := os.ReadFile(p.journal)
 		same(t, e, "journal of a held pane", string(data), "")
@@ -71,6 +74,8 @@ func TestNewWindowHoldOutput(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AttachStream: %v", err)
 		}
+		info, ok = e.listed(t, p.id)
+		same(t, e, "listed held once a stream client attached", fmt.Sprint(ok, info.Held), "true false")
 		got := collect(st)
 		waitFor(t, waitLong, "the held output on the stream", func() (bool, string) {
 			return len(got()) >= len("HELD-OUTPUT"), fmt.Sprintf("%q", got())

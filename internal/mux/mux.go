@@ -34,6 +34,13 @@ type PaneInfo struct {
 	// does not say (a built-in server started by an older pairmux).
 	Pid        int `json:",omitempty"`
 	Cols, Rows int `json:",omitempty"`
+	// Held: the pane was created with NewWindowReq.HoldOutput and its output
+	// is still held. It turns false, for good, once the hold is released —
+	// by the first sizing attach, which is registered before that, so it
+	// receives the program's output from the first byte; by the program's
+	// exit; or by a kill or the server's shutdown. Never set by tmux, or by
+	// a built-in server from an older pairmux (which refuses HoldOutput).
+	Held bool `json:",omitempty"`
 }
 
 // NewWindowReq describes a window (one terminal) to create.

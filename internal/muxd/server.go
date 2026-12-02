@@ -687,7 +687,7 @@ func (s *Server) list() response {
 	for _, p := range panes {
 		p.mu.Lock()
 		info := mux.PaneInfo{PaneID: p.id, Window: p.name, Name: p.opts[core.PaneOptName], CurrentCmd: p.argv0,
-			Dead: p.exited, Pid: p.pid, Cols: p.cols, Rows: p.rows}
+			Dead: p.exited, Pid: p.pid, Cols: p.cols, Rows: p.rows, Held: p.held && !p.exited}
 		p.mu.Unlock()
 		infos = append(infos, info)
 	}

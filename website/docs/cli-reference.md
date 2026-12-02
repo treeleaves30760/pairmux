@@ -60,6 +60,7 @@ Two fields are always present — `schema` and `ok`. Everything else is omitted 
 | `pid` | int | v1.9.0+: the process id of the terminal's program — the process started from its argv, which can be signalled — while it runs (`new`, `peek`; also on `ls` rows). Omitted for a dead terminal, or when the backend does not report it. |
 | `cols`, `rows` | int | v1.9.0+: the terminal's current size while it runs (`new`, `peek`, `ls` rows). |
 | `exit` | object | v1.9.0+: how a dead terminal's program ended: `{"code":N}`, or `{"signal":"HUP"}` when a signal killed it (Unix; the conventional name without `SIG`, the number for one without a name). On `peek` and `ls` rows of a dead terminal (and on `new` when the program already ended). Built-in backend only, and only when the program ended on its own or by a signal from outside pairmux — not after `kill`. See [Program terminals](#program-terminals). |
+| `held` | bool | v1.10.0+: `true` while a live terminal created with `new --hold-output` still holds its output (`new`, `peek`, `ls` rows); omitted otherwise. Once a reply no longer carries it, the hold has been released. See [Held output](#held-output). |
 | `output` | string | Shaped terminal output: carriage-returns collapsed and ANSI stripped. `run` and `log --cmd` also drop the echoed command. Non-terminal commands use it for text results, including the update's old/new version, source index, and installed path. |
 | `truncated` | object | Present when `output` was elided; see below. |
 | `terminals` | array | The `ls` listing (one object per terminal). |
@@ -288,6 +289,15 @@ the output is held.
 - When the program exits, the hold ends: what it printed is processed and its exit is recorded as
   usual. `kill` works on a held terminal; it ends the hold too, so what the program printed reaches
   the journal as any killed terminal's last output does.
+- **Whether the output is still held**: `new`, `peek` and each `ls` row carry `"held": true` while it
+  is (the text forms show `held` on the status line and `[held]` on an `ls` row); the field is
+  omitted otherwise, and it never comes back. Once a reply no longer says `held`, the hold has been
+  released. If a client that sizes the terminal released it, that client was registered first, so it
+  receives the program's output from its very first byte: a program that starts `attach --stream`
+  can poll `peek --json` until `held` is gone to know its mirror is in place. `held` is also dropped
+  when the program exits or the terminal is killed; then the terminal is dead or about to be, which
+  `status` says. A built-in server from an older pairmux never reports `held`, which cannot be
+  mistaken for a release: such a server refuses `new --hold-output` in the first place.
 - `new` returns without waiting for initial output to quiesce, since there is none to watch. An
   interactive shell's `new` waits for the shell's first prompt in its output, so `--hold-output` is
   refused (`E_BAD_ARGS`) without `--cmd` or a program after `--`.
@@ -370,6 +380,8 @@ pairmux peek <name> [--screen | --diff [--as ID] | --tail N]
 - v1.9.0+: a live terminal's reply carries `pid`, `cols` and `rows`; a dead one's carries `exit`
   when its end was recorded (see [Program terminals](#program-terminals)). A terminal created with
   `--no-log` has no output tail: `output` is empty and `next` points at `--screen`.
+- v1.10.0+: `held` is `true` while the terminal's output is held (`new --hold-output`; see
+  [Held output](#held-output)).
 - `--diff` — v1.8.0+: capture the screen like `--screen`, but return only the rows that changed since this
   caller's previous `--diff` of this terminal, as `N|text` lines under a one-line summary (rows
   changed, rows unchanged, and a detected scroll as `scrolled up K (rows A-B = previous rows C-D)`).
@@ -629,7 +641,7 @@ pairmux --json log build --grep "hello"
 
 ### ls
 
-List every terminal with its derived status, mode, current command, lock holder, unseen-note count, and last-activity time (v1.9.0+: and a live terminal's `pid`, `cols` and `rows`, a dead one's `exit`; see [Program terminals](#program-terminals)). `--tree` (alias `-r`) also lists every live layer below — the terminals your terminals are driving, and theirs — with a `path` on each row that addresses it (`worker/tests`). A row whose terminal drives a layer carries `child_socket`, and (v1.8.0+) one with a held-back command carries `approval` (the text listing shows `[approval: <command>, requested 12m ago]`). `list` is an alias.
+List every terminal with its derived status, mode, current command, lock holder, unseen-note count, and last-activity time (v1.9.0+: and a live terminal's `pid`, `cols` and `rows`, a dead one's `exit`; see [Program terminals](#program-terminals); v1.10.0+: and `held` while a terminal's output is held, `[held]` in the text listing). `--tree` (alias `-r`) also lists every live layer below — the terminals your terminals are driving, and theirs — with a `path` on each row that addresses it (`worker/tests`). A row whose terminal drives a layer carries `child_socket`, and (v1.8.0+) one with a held-back command carries `approval` (the text listing shows `[approval: <command>, requested 12m ago]`). `list` is an alias.
 
 ```text
 pairmux ls [--tree] [--plain]

@@ -49,6 +49,22 @@ func TestHoldOutputAndAttachStream(t *testing.T) {
 	if !strings.Contains(strings.Join(env.Next, "\n"), "attach prog --stream") {
 		t.Fatalf("new's next does not say the output is held: %v", env.Next)
 	}
+	if !env.Held {
+		t.Fatalf("new --json does not say held: %+v", env)
+	}
+	if p := pmx1(t, e, "peek", "prog"); !p.Held {
+		t.Fatalf("peek --json does not say held: %+v", p)
+	}
+	if r := lsRow(t, e, "prog"); !r.Held {
+		t.Fatalf("ls --json row does not say held: %+v", r)
+	}
+	// Not held: a terminal created without --hold-output.
+	if env, code := pmx(t, e, "new", "--name", "free", "--", "/bin/sleep", "30"); code != 0 || env.Held {
+		t.Fatalf("new without --hold-output: %+v", env)
+	}
+	if p := pmx1(t, e, "peek", "free"); p.Held || lsRow(t, e, "free").Held {
+		t.Fatalf("a terminal created without --hold-output is reported held")
+	}
 	// It has printed (the marker follows the printf); none of it is journalled.
 	deadline := time.Now().Add(10 * time.Second)
 	for _, err := os.Stat(marker); err != nil; _, err = os.Stat(marker) {
@@ -66,6 +82,18 @@ func TestHoldOutputAndAttachStream(t *testing.T) {
 	}
 	h := newHost(t)
 	s := h.session(e, "viewer", 80, 24, binPath, "attach", "prog", "--stream")
+	// The signal an embedding host waits for: held disappears once the
+	// stream client is registered, and that client gets the first byte.
+	deadline = time.Now().Add(10 * time.Second)
+	for pmx1(t, e, "peek", "prog").Held {
+		if time.Now().After(deadline) {
+			t.Fatal("still held after attach --stream")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if r := lsRow(t, e, "prog"); r.Held {
+		t.Fatalf("ls still says held after peek stopped: %+v", r)
+	}
 	s.waitScreen("the program's first output", func(sc string) bool { return strings.HasPrefix(sc, "HELLO-STREAM") })
 	if env, code := pmx(t, e, "send", "prog", "--enter"); code != 0 {
 		t.Fatalf("send: %+v", env)

@@ -408,7 +408,7 @@ func (c *Ctx) cmdNew(args []string) int {
 // once it has.
 func describeTerminal(e *output.Envelope, t *state.Terminal) {
 	if t.Alive {
-		e.Pid, e.Cols, e.Rows = t.Pid, t.Cols, t.Rows
+		e.Pid, e.Cols, e.Rows, e.Held = t.Pid, t.Cols, t.Rows, t.Held
 		return
 	}
 	if ex, ok := journal.ReadExit(t.Dir); ok {

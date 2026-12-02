@@ -48,6 +48,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--env-stdin`, `--bare` and `--no-log`): an interactive shell's `new` waits for its first prompt in
   its output, so there `--hold-output` fails with `E_BAD_ARGS`. Built-in backend only: on tmux it
   fails with `E_BAD_ARGS` and creates nothing, and an older built-in server refuses it (`E_TMUX`).
+  While the output is held, `new`, `peek` and each `ls` row carry `"held": true` (`held` and
+  `[held]` in the text forms); the field is omitted otherwise and never returns. Once a reply no
+  longer says `held`, the hold has been released, and if a sizing client released it, that client
+  was registered first and receives the program's output from its first byte — so a host that starts
+  `attach --stream` can poll `peek --json` instead of waiting a fixed time. `held` is also dropped when
+  the program exits or the terminal is killed, which leaves it dead or about to be (see `status`). An
+  older built-in server never reports `held`; it also refuses `--hold-output`, so the two cannot be
+  confused.
 
 ### Fixed
 
