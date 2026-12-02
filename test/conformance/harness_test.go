@@ -271,6 +271,11 @@ type createOpts struct {
 	env     map[string]string
 	noName  bool // leave @pairmux_name unset (an unmanaged pane)
 	journal bool // false: no journal at all
+	// Passed through to mux.NewWindowReq as they are.
+	cols, rows int
+	baseEnv    []string
+	bare       bool
+	exitFile   string
 }
 
 // create opens a window the way `pairmux new` does (internal/cli cmdNew):
@@ -315,7 +320,8 @@ func (e *endpoint) tryCreate(t *testing.T, name string, argv []string, opts ...f
 			t.Fatal(err)
 		}
 	}
-	req := mux.NewWindowReq{Name: name, Dir: o.dir, Env: env, Argv: argv}
+	req := mux.NewWindowReq{Name: name, Dir: o.dir, Env: env, Argv: argv,
+		Cols: o.cols, Rows: o.rows, BaseEnv: o.baseEnv, Bare: o.bare, ExitFile: o.exitFile}
 	if gate != nil {
 		req.Gate = gate.path
 	}
@@ -508,6 +514,8 @@ func errClass(err error) string {
 		return "ErrFitUnsupported"
 	case errors.Is(err, mux.ErrPaneWatched):
 		return "ErrPaneWatched"
+	case errors.Is(err, mux.ErrSizeUnsupported):
+		return "ErrSizeUnsupported"
 	case state.IsNoServer(err):
 		return "no-server"
 	}

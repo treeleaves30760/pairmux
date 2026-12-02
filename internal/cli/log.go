@@ -60,6 +60,10 @@ func (c *Ctx) cmdLog(args []string) int {
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
+	if term.Meta.NoLog {
+		// Nothing was written down: an empty answer that says why.
+		return c.emit(output.Envelope{Status: "ok", Terminal: name, Mode: string(term.Mode), Next: noLogNext(name, term.Alive)})
+	}
 
 	switch {
 	case seen["cmd"]:

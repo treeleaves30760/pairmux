@@ -32,16 +32,72 @@ import (
 // cmdNew creates a terminal: prepare the shell shim, open a tmux window, wire
 // pipe-pane into the journal, and wait for the shell to become interactive.
 func (c *Ctx) cmdNew(args []string) int {
-	var name, cwd, cmdOverride string
-	pos, err := parseFlags(args, flagSpec{vals: map[string]*string{"name": &name, "cwd": &cwd, "cmd": &cmdOverride}})
+	var name, cwd, cmdOverride, sizeS string
+	var fromStdin, bare, noLog bool
+	seen := map[string]bool{}
+	flagArgs, progArgv, hasArgv := splitProgramArgv(args)
+	pos, err := parseFlags(flagArgs, flagSpec{
+		bools: map[string]*bool{"env-stdin": &fromStdin, "bare": &bare, "no-log": &noLog},
+		vals:  map[string]*string{"name": &name, "cwd": &cwd, "cmd": &cmdOverride, "size": &sizeS},
+		seen:  seen,
+	})
 	if err != nil {
 		return c.usage(newUsage, err.Error())
 	}
 	if len(pos) > 0 {
-		return c.usage(newUsage, "unexpected argument "+pos[0])
+		return c.usage(newUsage, "unexpected argument "+pos[0]+"; a program and its arguments go after --: pairmux new --name N -- "+quoteToken(pos[0])+" ...")
+	}
+	if hasArgv && len(progArgv) == 0 {
+		return c.usage(newUsage, "nothing after --: pairmux new --name N -- <program> [args...]")
+	}
+	if hasArgv && progArgv[0] == "" {
+		return c.fail(output.CodeBadArgs, "the program name after -- is empty", "pairmux new --name N -- <program> [args...]")
+	}
+	if hasArgv && seen["cmd"] {
+		return c.fail(output.CodeBadArgs, "--cmd and -- <program> are mutually exclusive",
+			"--cmd \"...\" runs a shell command line; -- <program> [args...] runs a program with exactly these arguments")
+	}
+	program := cmdOverride != "" || hasArgv
+	if (bare || noLog) && !program {
+		return c.fail(output.CodeBadArgs, "--bare and --no-log need a program terminal",
+			"pairmux new --name N [--bare] [--no-log] -- <program> [args...]")
+	}
+	var cols, rows int
+	if seen["size"] {
+		if cols, rows, err = parseTermSize(sizeS); err != nil {
+			return c.fail(output.CodeBadArgs, err.Error(), "pairmux new --size 120x40 ...")
+		}
+	}
+	// The program's base environment: this command's own, or with
+	// --env-stdin exactly what arrives on stdin (secrets included — it is
+	// never logged, echoed or written down).
+	var baseEnv []string
+	if fromStdin {
+		if baseEnv, err = readEnvStdin(); err != nil {
+			return c.fail(output.CodeBadArgs, err.Error(), "printf 'K=V\\0' | pairmux new --env-stdin ...")
+		}
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
+	}
+	if cwd == "" {
+		if wd, err := os.Getwd(); err == nil {
+			cwd = wd
+		}
+	}
+	if hasArgv {
+		// Refused here, before anything exists: a program that cannot start
+		// would otherwise leave a dead terminal behind (on tmux the pane dies
+		// at once with "command not found").
+		lookIn := baseEnv
+		if lookIn == nil {
+			lookIn = os.Environ()
+		}
+		argv0, err := resolveProgram(progArgv[0], cwd, lookIn)
+		if err != nil {
+			return c.fail(output.CodeBadArgs, err.Error(), "check the program name, or give its path: pairmux new --name N -- /path/to/program [args...]")
+		}
+		progArgv[0] = argv0
 	}
 
 	var releaseName func()
@@ -102,9 +158,14 @@ func (c *Ctx) cmdNew(args []string) int {
 	}
 
 	// A program terminal's command cannot be held for approval — there is no
-	// terminal to hold it in yet — so a matching rule refuses it instead.
-	if cmdOverride != "" {
-		if rc, refused := c.gateNewCmd(cmdOverride); refused {
+	// terminal to hold it in yet — so a matching rule refuses it instead. An
+	// argv is matched as the shell command line that would run it.
+	if program {
+		gated := cmdOverride
+		if hasArgv {
+			gated = quotedArgv(progArgv)
+		}
+		if rc, refused := c.gateNewCmd(gated); refused {
 			return rc
 		}
 	}
@@ -112,16 +173,22 @@ func (c *Ctx) cmdNew(args []string) int {
 	shell := shellName()
 	var cmdVec []string
 	metaShell := shell
-	if cmdOverride != "" {
+	if program {
 		cmdVec = []string{cmdOverride}
-		metaShell = "" // Meta.Shell=="" marks a --cmd program terminal (run refuses it)
+		metaShell = "" // Meta.Shell=="" marks a program terminal (run refuses it)
 	}
 
 	if err := c.Mux.EnsureSession(); err != nil {
 		return c.muxErr(err)
 	}
-	argv, prepEnv, mode, err := shellhooks.Prepare(c.namespaceDir(), shell, cmdVec)
-	if err != nil {
+	var argv []string
+	var prepEnv map[string]string
+	var mode core.Mode
+	if hasArgv {
+		// Exactly this argv, with no shell in between; completion is the
+		// program's exit, as for --cmd.
+		argv, mode = progArgv, core.ModeSentinel
+	} else if argv, prepEnv, mode, err = shellhooks.Prepare(c.namespaceDir(), shell, cmdVec); err != nil {
 		return c.fail(output.CodeInternal, "prepare shell: "+err.Error(), "")
 	}
 
@@ -156,11 +223,10 @@ func (c *Ctx) cmdNew(args []string) int {
 	for k, v := range prepEnv {
 		env[k] = v
 	}
-
-	if cwd == "" {
-		if wd, err := os.Getwd(); err == nil {
-			cwd = wd
-		}
+	if bare {
+		// Not told it runs in a pairmux terminal: a pairmux it starts behaves
+		// exactly as its base environment says, not as a layer below this one.
+		env = map[string]string{}
 	}
 	// The recorded directory is only ever read for its basename (the project an
 	// off-desk notification names); the pane gets cwd exactly as given.
@@ -178,11 +244,12 @@ func (c *Ctx) cmdNew(args []string) int {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
 
-	// A program terminal's command is held until the journal is capturing; see
-	// startGate. A shell needs no gate — it prints nothing before its rc files
-	// run, and hooks mode nudges a prompt cycle to cover the same gap. The
-	// built-in backend opens the journal before it starts the program, so it
-	// needs neither the gate nor a separate pipe.
+	// A program terminal's command is held until the journal is capturing and
+	// its pane is named (which matters with --no-log too); see startGate. A
+	// shell needs no gate — it prints nothing before its rc files run, and
+	// hooks mode nudges a prompt cycle to cover the same gap. The built-in
+	// backend opens the journal before it starts the program, so it needs
+	// neither the gate nor a separate pipe.
 	atomic := c.Mux.AtomicJournal()
 	var gate *startGate
 	if len(argv) > 0 && !atomic {
@@ -190,9 +257,12 @@ func (c *Ctx) cmdNew(args []string) int {
 			return c.fail(output.CodeInternal, err.Error(), "")
 		}
 	}
-	req := mux.NewWindowReq{Name: name, Dir: cwd, Env: env, Argv: argv, Gate: gate.Path()}
+	req := mux.NewWindowReq{Name: name, Dir: cwd, Env: env, Argv: argv, Gate: gate.Path(),
+		Cols: cols, Rows: rows, BaseEnv: baseEnv, Bare: bare, ExitFile: journal.ExitPath(j.Dir)}
 	if atomic {
-		req.Journal = j.RawPath()
+		if !noLog {
+			req.Journal = j.RawPath()
+		}
 	} else {
 		// The pane's environment (this command's, secrets included) is handed
 		// over in the terminal's own 0700 directory; the pane deletes it on
@@ -208,6 +278,13 @@ func (c *Ctx) cmdNew(args []string) int {
 	if err != nil {
 		gate.abandon()
 		abandonEnv()
+		// Nothing was started: leave no terminal behind (the directory is
+		// this create's own; a previous one was archived above).
+		_ = os.RemoveAll(dir)
+		if errors.Is(err, mux.ErrSizeUnsupported) {
+			return c.fail(output.CodeBadArgs, "--size is not supported on the "+c.Mux.Backend()+" backend: it cannot keep a terminal at a size of its own",
+				"drop --size, or use the built-in multiplexer: PAIRMUX_BACKEND=builtin pairmux new ...")
+		}
 		return c.muxErr(err)
 	}
 	keepPane := false
@@ -218,8 +295,17 @@ func (c *Ctx) cmdNew(args []string) int {
 			_ = c.Mux.KillWindowOf(paneID)
 		}
 	}()
-	if !atomic {
+	if !atomic && !noLog {
 		if err := c.Mux.PipePaneAppend(paneID, j.RawPath()); err != nil {
+			return c.muxErr(err)
+		}
+	}
+	// Named while the gate still holds the program, so one that ends at once
+	// cannot take its pane away first. Without a gate (the built-in backend)
+	// a program may still be gone before it is named; its exit record says
+	// so, and the terminal is reported dead with it.
+	if err := c.Mux.SetPaneOption(paneID, core.PaneOptName, name); err != nil {
+		if _, ended := journal.ReadExit(j.Dir); !ended {
 			return c.muxErr(err)
 		}
 	}
@@ -227,16 +313,13 @@ func (c *Ctx) cmdNew(args []string) int {
 	if err := gate.release(); err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
-	if err := c.Mux.SetPaneOption(paneID, core.PaneOptName, name); err != nil {
-		return c.muxErr(err)
-	}
 
 	// The pane's terminal is asked for once, here: prompt classification reads
 	// its line discipline on every poll, and a tmux round-trip per poll per agent
 	// is exactly the cost this avoids. A failure is not fatal — classification
 	// falls back to reading the wording of the prompt, as it always did.
 	paneTTY, _ := c.Mux.PaneTTY(paneID)
-	meta := core.Meta{Name: name, PaneID: paneID, Tty: paneTTY, Shell: metaShell, Mode: mode, Socket: c.Mux.SocketName(), CreatedAt: time.Now().UTC(), Cwd: metaCwd}
+	meta := core.Meta{Name: name, PaneID: paneID, Tty: paneTTY, Shell: metaShell, Mode: mode, Socket: c.Mux.SocketName(), CreatedAt: time.Now().UTC(), Cwd: metaCwd, NoLog: noLog}
 	if err := j.WriteMeta(meta); err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
@@ -257,9 +340,11 @@ func (c *Ctx) cmdNew(args []string) int {
 
 	var next []string
 	effMode := mode
-	gotHooks, err := detect.WaitReady(j, mode, shellhooks.ReadyTimeout(shell))
-	if err != nil {
-		return c.fail(output.CodeInternal, "wait ready: "+err.Error(), "")
+	gotHooks := false
+	if !noLog { // with no output to watch there is nothing to wait for
+		if gotHooks, err = detect.WaitReady(j, mode, shellhooks.ReadyTimeout(shell)); err != nil {
+			return c.fail(output.CodeInternal, "wait ready: "+err.Error(), "")
+		}
 	}
 	if nudged && gotHooks {
 		// Not fatal when it never completes: the terminal still works, and the
@@ -272,20 +357,43 @@ func (c *Ctx) cmdNew(args []string) int {
 		_ = j.WriteMeta(meta)
 		next = append(next, "hooks unavailable in this shell config — completion detection degraded to sentinel mode")
 	}
-	if cmdOverride != "" {
-		current, err := state.ResolveAt(c.Mux, c.StateDir, name)
+	current, err := state.ResolveAt(c.Mux, c.StateDir, name)
+	if program {
 		if err != nil {
 			return c.muxErr(err)
 		}
 		status := deriveTerminalStatus(j, current.Alive, current.Mode, true)
-		next = append(next, peekNext(name, status)...)
+		if noLog {
+			next = append(next, noLogNext(name, current.Alive)...)
+		} else {
+			next = append(next, peekNext(name, status)...)
+		}
 		keepPane = true
-		return c.emit(output.Envelope{Status: string(status), Terminal: name, Mode: string(effMode), Next: next})
+		e := output.Envelope{Status: string(status), Terminal: name, Mode: string(effMode), Next: next}
+		describeTerminal(&e, current)
+		return c.emit(e)
 	}
 	next = append(next, fmt.Sprintf("pairmux run %s \"echo hello\"", name))
 
 	keepPane = true
-	return c.emit(output.Envelope{Status: "created", Terminal: name, Mode: string(effMode), Next: next})
+	e := output.Envelope{Status: "created", Terminal: name, Mode: string(effMode), Next: next}
+	if err == nil {
+		describeTerminal(&e, current)
+	}
+	return c.emit(e)
+}
+
+// describeTerminal adds what the multiplexer and the terminal's exit record
+// say about it: the program's pid and the size while it runs, how it ended
+// once it has.
+func describeTerminal(e *output.Envelope, t *state.Terminal) {
+	if t.Alive {
+		e.Pid, e.Cols, e.Rows = t.Pid, t.Cols, t.Rows
+		return
+	}
+	if ex, ok := journal.ReadExit(t.Dir); ok {
+		e.Exit = &ex
+	}
 }
 
 // paneEnvFile is the name of the environment hand-off inside a terminal's
@@ -726,8 +834,12 @@ func (c *Ctx) cmdPeek(args []string) int {
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
+	noLog := term.Meta.NoLog
 	status := deriveTerminalStatus(j, term.Alive, term.Mode, term.Meta.Shell == "")
-	status, prompt := detect.Classify(j, status, term.Mode, term.Meta.Tty)
+	var prompt detect.Prompt
+	if !noLog { // classification reads the output, and there is none
+		status, prompt = detect.Classify(j, status, term.Mode, term.Meta.Tty)
+	}
 
 	var body string
 	var trunc *output.TruncInfo
@@ -743,7 +855,7 @@ func (c *Ctx) cmdPeek(args []string) int {
 			return c.muxErr(err)
 		}
 		body = trimTrailingBlank(shape.StripBoundary(out))
-	} else {
+	} else if !noLog {
 		raw, start, err := j.TailBytes(64 * 1024)
 		if err != nil {
 			return c.fail(output.CodeInternal, err.Error(), "")
@@ -765,12 +877,16 @@ func (c *Ctx) cmdPeek(args []string) int {
 	}
 	if diff && term.Alive && status == core.StatusRunning {
 		next = peekDiffNext(name, asS)
+	} else if noLog && !(screenFlag && term.Alive) {
+		next = noLogNext(name, term.Alive)
 	}
-	return c.emit(output.Envelope{
+	e := output.Envelope{
 		Status: string(status), Terminal: name, Mode: string(term.Mode),
 		Output: body, Truncated: trunc, Notes: readUnseenNotes(j),
 		Next: appendGuard(next, j, name),
-	})
+	}
+	describeTerminal(&e, term)
+	return c.emit(e)
 }
 
 func peekNext(name string, status core.Status) []string {

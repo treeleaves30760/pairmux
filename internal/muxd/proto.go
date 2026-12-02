@@ -39,6 +39,11 @@ type request struct {
 	Rows    int      `json:"rows,omitempty"`
 	// LeaseMS is how long a "fit" lasts without renewal (0: mux.FitLease).
 	LeaseMS int `json:"lease_ms,omitempty"`
+	// new-window: Bare leaves PAIRMUX_BUILTIN_PANE out of the program's
+	// environment; ExitFile is where the program's end is recorded
+	// (mux.NewWindowReq). An older server ignores both.
+	Bare     bool   `json:"bare,omitempty"`
+	ExitFile string `json:"exit_file,omitempty"`
 }
 
 type response struct {

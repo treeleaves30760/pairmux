@@ -57,6 +57,9 @@ Two fields are always present — `schema` and `ok`. Everything else is omitted 
 | `mode` | string | Stored completion-detection mode: `hooks` or `sentinel`. `hooks-no-C` is a `doctor` diagnostic tier, not an envelope mode. |
 | `exit_code` | int | The command's exit code (`run`, on `done`). |
 | `duration_ms` | int | Wall-clock duration in milliseconds (`run`, on `done`). |
+| `pid` | int | Unreleased: the process id of the terminal's program — the process started from its argv, which can be signalled — while it runs (`new`, `peek`; also on `ls` rows). Omitted for a dead terminal, or when the backend does not report it. |
+| `cols`, `rows` | int | Unreleased: the terminal's current size while it runs (`new`, `peek`, `ls` rows). |
+| `exit` | object | Unreleased: how a dead terminal's program ended: `{"code":N}`, or `{"signal":"HUP"}` when a signal killed it (Unix; the conventional name without `SIG`, the number for one without a name). On `peek` and `ls` rows of a dead terminal (and on `new` when the program already ended). Built-in backend only, and only when the program ended on its own or by a signal from outside pairmux — not after `kill`. See [Program terminals](#program-terminals). |
 | `output` | string | Shaped terminal output: carriage-returns collapsed and ANSI stripped. `run` and `log --cmd` also drop the echoed command. Non-terminal commands use it for text results, including the update's old/new version, source index, and installed path. |
 | `truncated` | object | Present when `output` was elided; see below. |
 | `terminals` | array | The `ls` listing (one object per terminal). |
@@ -104,7 +107,7 @@ Terminal statuses are returned directly by `peek`, appear in each `ls` row, and 
 | `dead` | The pane is gone; the journal is retained. |
 | `unknown` | The pane is live but pairmux cannot yet derive a confident state, for example during fresh sentinel activity or when the journal cannot be read. Usually transient; observe again before writing. |
 
-Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; `new --cmd` immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, `awaiting-input`, or (v1.8.0+) `pending-approval` (an approval policy held the command back and nothing was typed; `send --text` can return it too); `peek` returns the derived terminal status; `send`, `note`, `kill` and (v1.8.0+) `export` return `sent`, `noted`, `killed` and `exported`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; v1.8.0+ `setup` returns `dry-run`, `planned`, `applied`, `partial`, `unchanged` or `cancelled`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, v1.8.0+ `stable`, `note` (`--note` woke on a note), `human-done` (`--human` woke on a note), `running` (`--human`: the prompt was answered and the terminal is moving again), `done` (`--done`, or `--human` when the command finished), `dead`, or `timeout`. v1.8.0+, when the note it woke on is a decision on a held-back command: `denied` (a human refused it), `withdrawn` (an agent dropped the request before a human decided), or, for an approval, `done` — an approved `run` is followed to completion and returns its exit code with the decision in `notes` — while `approved` is returned only for an approved `send` (or a `run` whose start the wait could not find in the journal). `prune` returns `pruned`, `ok` (with `--dry-run`, or nothing to prune) or `issues`; `report` returns `reported`; v1.8.0+ `notify` returns `ok`, `notify add` `added`, and `notify test` `sent` or `issues`. `approve` returns `approved`, `deny` returns `denied` (or `withdrawn` when run from an agent context), and `policy check` returns `ask`, `deny`, `allow`, `no-match`, or `no-policy`.
+Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; a program terminal's `new` (`--cmd`, or an argv after `--`) immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, `awaiting-input`, or (v1.8.0+) `pending-approval` (an approval policy held the command back and nothing was typed; `send --text` can return it too); `peek` returns the derived terminal status; `send`, `note`, `kill` and (v1.8.0+) `export` return `sent`, `noted`, `killed` and `exported`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; v1.8.0+ `setup` returns `dry-run`, `planned`, `applied`, `partial`, `unchanged` or `cancelled`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, v1.8.0+ `stable`, `note` (`--note` woke on a note), `human-done` (`--human` woke on a note), `running` (`--human`: the prompt was answered and the terminal is moving again), `done` (`--done`, or `--human` when the command finished), `dead`, or `timeout`. v1.8.0+, when the note it woke on is a decision on a held-back command: `denied` (a human refused it), `withdrawn` (an agent dropped the request before a human decided), or, for an approval, `done` — an approved `run` is followed to completion and returns its exit code with the decision in `notes` — while `approved` is returned only for an approved `send` (or a `run` whose start the wait could not find in the journal). `prune` returns `pruned`, `ok` (with `--dry-run`, or nothing to prune) or `issues`; `report` returns `reported`; v1.8.0+ `notify` returns `ok`, `notify add` `added`, and `notify test` `sent` or `issues`. `approve` returns `approved`, `deny` returns `denied` (or `withdrawn` when run from an agent context), and `policy check` returns `ask`, `deny`, `allow`, `no-match`, or `no-policy`.
 
 ### Errors
 
@@ -129,7 +132,7 @@ pairmux --json peek nonexistent
 | `E_UPDATE` | v0.6.0+: persistent uv ownership, supported version, uv execution, or or post-update verification failed. Follow the recovery hint. |
 | `E_SETUP` | v1.8.0+: `setup` could not complete a step it planned (an agent CLI failed, a config file could not be written). `output` lists every step's result; completed steps are not repeated on the next run. |
 | `E_SCOPE` | The caller runs inside a pairmux terminal and addressed a layer above or beside its own scope. Drive your own layer and below; tell your owner with `report`. |
-| `E_POLICY` | v1.8.0+: the [approval policy](./guides/approval-policy.md) refused the command (a `deny` rule, or an `ask` rule on `new --cmd`), or the policy file cannot be read or parsed, in which case `run` and `send --text` refuse everything until it is fixed. |
+| `E_POLICY` | v1.8.0+: the [approval policy](./guides/approval-policy.md) refused the command (a `deny` rule, or an `ask` rule on a program terminal's `new`), or the policy file cannot be read or parsed, in which case `run` and `send --text` refuse everything until it is fixed. |
 | `E_HUMAN_ONLY` | v1.8.0+: a command reserved for a person (`notify add`, `approve`) was run from an agent context — `PAIRMUX_SCOPE`, `PAIRMUX_NAME`, or an agent CLI's marker variable is set. Ask the human to run it. `approve` also refuses when stdin is not an interactive terminal. A guardrail for cooperative agents, not a boundary. |
 | `E_INTERNAL` | An unexpected internal error. |
 
@@ -139,22 +142,28 @@ pairmux --json peek nonexistent
 
 ### new
 
-Create a terminal: open a pane on the selected backend (a tmux window wired to the journal with `pipe-pane`, or a pane on the built-in server, which journals from the first byte). Terminals default to 220x50. Interactive terminals receive shell integration and wait for a ready prompt; `--cmd` terminals launch the requested program and wait only for initial output to quiesce.
+Create a terminal: open a pane on the selected backend (a tmux window wired to the journal with `pipe-pane`, or a pane on the built-in server, which journals from the first byte). Terminals default to 220x50. Interactive terminals receive shell integration and wait for a ready prompt; program terminals (`--cmd`, or an argv after `--`) launch the requested program and wait only for initial output to quiesce.
 
 ```text
-pairmux new [--name N] [--cwd D] [--cmd "..."]
+pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log]
+            [--cmd "..." | -- <program> [args...]]
 ```
 
 - `--name N` — terminal name (matches `^[a-z0-9][a-z0-9_-]{0,31}$`). Auto-generated when omitted.
 - `--cwd D` — working directory (defaults to the current directory).
-- `--cmd "..."` — run a program instead of an interactive shell. Such a terminal is driven with `send`/`peek`, not `run`. On Windows the command runs through the terminal's shell: PowerShell `-EncodedCommand`, `cmd /s /c`, or `bash -lc` for Git Bash.
+- `--cmd "..."` — run a shell command line instead of an interactive shell (`/bin/sh -lc` on Unix). Such a terminal is driven with `send`/`peek`, not `run`. On Windows the command runs through the terminal's shell: PowerShell `-EncodedCommand`, `cmd /s /c`, or `bash -lc` for Git Bash.
+- `-- <program> [args...]` — Unreleased: run this program with exactly these arguments, with no shell in between (see [Program terminals](#program-terminals)). Mutually exclusive with `--cmd`.
+- `--size COLSxROWS` — Unreleased: the terminal's own size (columns 10-1000, rows 2-1000), e.g. `120x40`.
+- `--env-stdin` — Unreleased: read the program's environment from stdin instead of inheriting this command's.
+- `--bare` — Unreleased: add none of pairmux's own variables to the program's environment. Program terminals only.
+- `--no-log` — Unreleased: keep no output history on disk. Program terminals only.
 
 ```bash
 pairmux --json new --name build
 ```
 
 ```json
-{"schema":"pairmux.v1","ok":true,"status":"created","terminal":"build","mode":"hooks","next":["pairmux run build \"echo hello\""]}
+{"schema":"pairmux.v1","ok":true,"status":"created","terminal":"build","mode":"hooks","next":["pairmux run build \"echo hello\""],"pid":48211,"cols":220,"rows":50}
 ```
 
 A program terminal reports its live derived state instead of `created`:
@@ -164,7 +173,92 @@ pairmux --json new --name prog --cmd "cat"
 ```
 
 ```json
-{"schema":"pairmux.v1","ok":true,"status":"running","terminal":"prog","mode":"sentinel","next":["pairmux peek prog","pairmux send prog --text ... --enter"]}
+{"schema":"pairmux.v1","ok":true,"status":"running","terminal":"prog","mode":"sentinel","next":["pairmux peek prog","pairmux send prog --text ... --enter"],"pid":48230,"cols":220,"rows":50}
+```
+
+#### Program terminals
+
+Unreleased. These options let a program that embeds pairmux — or an agent — start a program the way
+it means to, then watch it, size it and learn how it ended. They compose freely.
+
+**Exact argv.** Everything after `--` is the program's argv, started directly: arguments arrive byte
+for byte (spaces, quotes, empty strings, non-ASCII, words such as `--json` that pairmux would
+otherwise read as its own). A bare program name is looked up in the `PATH` of the program's own
+environment; a relative path such as `./tool` is resolved against `--cwd` and passed as an absolute
+path (the only change made to the argv). A program that cannot be found or is not executable fails
+`new` with `E_BAD_ARGS` and leaves no terminal behind. On Windows each argument is quoted by the
+`CommandLineToArgvW` rules; a `.bat`/`.cmd` program or `cmd.exe` parses its command line its own
+way, so exactness holds only for programs that use the standard rules. An approval policy matches
+the argv as one shell command line, each word quoted as a POSIX shell would need (`rm -rf 'a b'`),
+and refuses it on an `ask` or `deny` rule like `--cmd`.
+
+```bash
+pairmux --json new --name argv --size 120x40 -- /bin/sh -c 'printf "<%s>\n" "$@"; stty size; sleep 30' sh 'a b' '' "it's" 'ü"x'
+```
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"running","terminal":"argv","mode":"sentinel","next":["pairmux peek argv","pairmux send argv --text ... --enter"],"pid":59052,"cols":120,"rows":40}
+```
+
+**`--size COLSxROWS`.** The terminal starts at this size — the program's first look at its terminal
+sees it — and returns to it whenever nobody attached is sizing it: after the last `attach`
+detaches, and when a TUI preview's fit ends. Without it that size is 220x50. Built-in backend only:
+tmux sizes every window of its session from the client that attached last and cannot return a
+window to a size of its own, so on tmux `--size` fails with `E_BAD_ARGS` and creates nothing.
+
+**`--env-stdin`.** The program's base environment is read from stdin as NUL-separated `KEY=VALUE`
+records (a trailing NUL is allowed; empty input is an empty environment; a later record for a key
+wins) instead of inheriting this command's environment. A record without `=` or with an empty name,
+input over 4 MiB, and a stdin that is an interactive terminal are refused with `E_BAD_ARGS`; the
+error names the record's position, never its content. What arrives on stdin is never logged, echoed,
+or written to `meta.json`, `index.jsonl` or the event stream, and is not placed on any command line
+or in pairmux's own environment: the built-in server receives it over its private socket, and tmux
+panes through the same `0600` hand-off file, consumed on start, that carries every tmux pane's
+environment. It stays in the program's environment, where same-user processes can read it as
+usual.
+
+```bash
+printf 'PATH=/usr/bin:/bin\0API_KEY=%s\0' "$KEY" | pairmux --json new --name agent --env-stdin --bare -- my-agent --serve
+```
+
+**`--bare`.** pairmux adds none of its own variables: no `PAIRMUX`, `PAIRMUX_NAME`,
+`PAIRMUX_SOCKET`, `PAIRMUX_STATE_DIR`, `PAIRMUX_STATE_NAMESPACE`, `PAIRMUX_TERMINAL_DIR`,
+`PAIRMUX_SCOPE`, `PAIRMUX_OWNER_SOCKET` or `PAIRMUX_BACKEND`, no `PAIRMUX_BUILTIN_PANE`, no `TERM`,
+and on tmux none of the variables tmux sets for a pane (`TMUX`, `TMUX_PANE`, `TERM`, `COLORTERM`,
+…). Nothing is removed either: variables already in the base environment pass through untouched.
+The program is not told it runs in a pairmux terminal, so a pairmux it starts behaves exactly as its
+environment says instead of opening a layer below this terminal, and pairmux gives it no scope of
+its own (a `PAIRMUX_SCOPE` already in the base environment still applies, as any variable there does). Set
+`TERM` in the base environment if the program needs one (the built-in screen speaks
+`xterm-256color`). With `--env-stdin` too, the program's environment is exactly the records on stdin
+(Windows adds `SYSTEMROOT` when it is missing, which programs there need). Program terminals only.
+
+**`--no-log`.** Nothing the program prints is written to disk: `raw.log` stays empty and no
+`raw.timing` is kept. `meta.json` (with `"no_log":true`) and `index.jsonl` still are. `attach`,
+`send`, `peek --screen`/`--diff`, `wait --stable`/`--note`, `kill`, `ls` and the exit status keep
+working; `peek` (its tail) and `log` return no output with a `next` that says why, and
+`wait --pattern`/`--idle` and `export` fail with `E_BAD_ARGS`. For privacy, and for long-lived
+full-screen programs whose redraw stream would otherwise grow the journal without bound. Program
+terminals only.
+
+**pid, size and exit.** While the program runs, `new`, `peek --json` and each `ls --json` row carry
+`pid` (the program itself: on the built-in backend the process started from the argv; on tmux the
+pane's process, which the pane helper replaces with the program) and the current `cols`/`rows`. Once
+it has ended they carry `exit` instead: `{"code":N}`, or `{"signal":"NAME"}` when a signal killed
+it. The built-in server writes the record into the terminal's state directory (`exit.json`) the
+moment the program ends, before the terminal is listed dead, so a client polling `peek --json` sees
+`running` with a `pid` and then `dead` with `exit` — never `dead` without it — and the record outlives
+the server. A terminal ended by `pairmux kill` records none, and on tmux nothing is recorded (tmux
+removes the pane and its status with it): a dead tmux terminal has no `exit`. Shell terminals on the
+built-in backend get the record too. The text form shows `pid=… size=COLSxROWS` and `exit=1` or
+`signal=HUP` on the status line, and `[exit=1]` in `ls`.
+
+```bash
+kill -HUP 59052; pairmux --json peek argv
+```
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"dead","terminal":"argv","mode":"sentinel","output":"<a b>\n<>\n<it's>\n<ü\"x>\n40 120","next":["pairmux log argv","pairmux new"],"exit":{"signal":"HUP"}}
 ```
 
 ### run
@@ -239,6 +333,9 @@ pairmux peek <name> [--screen | --diff [--as ID] | --tail N]
   `--tail N` sets how many lines (default 60). A skipped byte prefix is reported as
   `truncated.omitted_bytes`, with `pairmux log NAME --range 1:end` as the recovery command.
 - `--screen` — a live render of the current viewport (useful for full-screen TUIs): tmux `capture-pane -p` on the tmux backend, and the built-in virtual screen with the same semantics on the built-in backend.
+- Unreleased: a live terminal's reply carries `pid`, `cols` and `rows`; a dead one's carries `exit`
+  when its end was recorded (see [Program terminals](#program-terminals)). A terminal created with
+  `--no-log` has no output tail: `output` is empty and `next` points at `--screen`.
 - `--diff` — v1.8.0+: capture the screen like `--screen`, but return only the rows that changed since this
   caller's previous `--diff` of this terminal, as `N|text` lines under a one-line summary (rows
   changed, rows unchanged, and a detected scroll as `scrolled up K (rows A-B = previous rows C-D)`).
@@ -478,7 +575,7 @@ pairmux --json log build --grep "hello"
 
 ### ls
 
-List every terminal with its derived status, mode, current command, lock holder, unseen-note count, and last-activity time. `--tree` (alias `-r`) also lists every live layer below — the terminals your terminals are driving, and theirs — with a `path` on each row that addresses it (`worker/tests`). A row whose terminal drives a layer carries `child_socket`, and (v1.8.0+) one with a held-back command carries `approval` (the text listing shows `[approval: <command>, requested 12m ago]`). `list` is an alias.
+List every terminal with its derived status, mode, current command, lock holder, unseen-note count, and last-activity time (Unreleased: and a live terminal's `pid`, `cols` and `rows`, a dead one's `exit`; see [Program terminals](#program-terminals)). `--tree` (alias `-r`) also lists every live layer below — the terminals your terminals are driving, and theirs — with a `path` on each row that addresses it (`worker/tests`). A row whose terminal drives a layer carries `child_socket`, and (v1.8.0+) one with a held-back command carries `approval` (the text listing shows `[approval: <command>, requested 12m ago]`). `list` is an alias.
 
 ```text
 pairmux ls [--tree] [--plain]

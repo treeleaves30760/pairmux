@@ -169,13 +169,25 @@ type NewWindowReq = mux.NewWindowReq
 // never on tmux's argv; see package paneexec. A process that cannot serve as
 // the helper (a library user or a test binary) falls back to passing r.Env
 // with -e over the server's environment.
+//
+// A size of the pane's own (r.Cols/Rows) is refused with ErrSizeUnsupported:
+// one tmux session holds every terminal and sizes its windows from whichever
+// client attached last, so a size could be given at start but not returned to
+// once a human detaches. r.ExitFile is ignored: tmux removes a pane whose
+// program exits, and with it how the program ended.
 func (c *Client) NewWindow(r NewWindowReq) (string, error) {
+	if r.Cols != 0 || r.Rows != 0 {
+		return "", fmt.Errorf("tmux: new-window: %w", mux.ErrSizeUnsupported)
+	}
 	args := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", core.SessionName + ":", "-n", r.Name}
 	if r.Dir != "" {
 		args = append(args, "-c", r.Dir)
 	}
 	exe, ok := c.helper()
 	if !ok {
+		if r.Bare || r.BaseEnv != nil {
+			return "", errors.New("tmux: new-window: a bare or replaced environment needs the pane helper (the pairmux executable)")
+		}
 		return c.newWindowLegacy(args, r)
 	}
 	argv, login := r.Argv, false
@@ -183,7 +195,14 @@ func (c *Client) NewWindow(r NewWindowReq) (string, error) {
 		// tmux would start its default shell as a login shell; do the same.
 		argv, login = []string{c.defaultShell()}, true
 	}
-	env := paneexec.Env(os.Environ(), r.Env)
+	base := r.BaseEnv
+	if base == nil {
+		base = os.Environ()
+	}
+	env := paneexec.Env(base, r.Env)
+	if r.Bare {
+		env = paneexec.EnvBare(base, r.Env)
+	}
 	envFile := r.EnvFile
 	if envFile == "" {
 		// The caller owns the hand-off's location so it can remove it on every
@@ -194,7 +213,7 @@ func (c *Client) NewWindow(r NewWindowReq) (string, error) {
 		return "", fmt.Errorf("tmux: write pane environment: %w", err)
 	}
 	args = append(args, "--")
-	args = append(args, paneexec.Argv(exe, paneexec.Options{EnvFile: envFile, Gate: r.Gate, Login: login, Argv: argv})...)
+	args = append(args, paneexec.Argv(exe, paneexec.Options{EnvFile: envFile, Gate: r.Gate, Login: login, Bare: r.Bare, Argv: argv})...)
 	out, err := c.run(args...)
 	if err != nil {
 		_ = os.Remove(envFile)
@@ -300,7 +319,10 @@ type PaneInfo = mux.PaneInfo
 // A printable separator is stable across those environments. The surrounding
 // fields are either tmux identifiers or pairmux-controlled names; if the
 // current command itself contains a separator, ListManaged joins it back.
-const listFormat = "#{pane_id}|#{window_name}|#{@pairmux_name}|#{pane_current_command}|#{pane_dead}"
+//
+// pane_pid, pane_width and pane_height follow pane_dead. pane_pid is the
+// pane's program itself: the pane helper replaces itself with it (paneexec).
+const listFormat = "#{pane_id}|#{window_name}|#{@pairmux_name}|#{pane_current_command}|#{pane_dead}|#{pane_pid}|#{pane_width}|#{pane_height}"
 
 // ListManaged lists panes across all sessions on the socket, keeping only those
 // tagged with a non-empty @pairmux_name.
@@ -315,22 +337,29 @@ func (c *Client) ListManaged() ([]PaneInfo, error) {
 			continue
 		}
 		parts := strings.Split(line, "|")
-		if len(parts) < 5 {
+		if len(parts) < 8 {
 			continue
 		}
 		name := parts[2]
 		if name == "" {
 			continue // unmanaged pane
 		}
-		// pane_dead is the final field; anything between current_command and it
-		// is treated as command text (defensive against tabs in the command).
-		last := len(parts) - 1
+		// pane_dead and the three numbers after it are the final fields;
+		// anything between current_command and them is treated as command text
+		// (defensive against tabs in the command).
+		last := len(parts) - 4
+		pid, _ := strconv.Atoi(parts[last+1])
+		cols, _ := strconv.Atoi(parts[last+2])
+		rows, _ := strconv.Atoi(parts[last+3])
 		infos = append(infos, PaneInfo{
 			PaneID:     parts[0],
 			Window:     parts[1],
 			Name:       name,
 			CurrentCmd: strings.Join(parts[3:last], "|"),
 			Dead:       parts[last] == "1",
+			Pid:        pid,
+			Cols:       cols,
+			Rows:       rows,
 		})
 	}
 	return infos, nil

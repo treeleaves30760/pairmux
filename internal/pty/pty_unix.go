@@ -51,6 +51,7 @@ type unixPty struct {
 	killed   chan struct{} // closed when Kill's escalation has finished
 	exitedAt time.Time     // set before exited is closed
 	code     int
+	status   Status
 	waitErr  error
 	killOnce sync.Once
 	closeMu  sync.Mutex
@@ -106,6 +107,7 @@ func start(o Options) (Pty, error) {
 func (p *unixPty) reap() {
 	err := p.cmd.Wait()
 	p.code, p.waitErr = exitCode(p.cmd.ProcessState, err)
+	p.status = exitStatus(p.cmd.ProcessState)
 	p.exitedAt = time.Now()
 	close(p.exited)
 	// Wake a Read blocked on a now-silent terminal so it can report EOF.
@@ -120,6 +122,17 @@ func exitCode(ps *os.ProcessState, err error) (int, error) {
 		return 128 + int(ws.Signal()), nil
 	}
 	return ps.ExitCode(), nil
+}
+
+// exitStatus tells a signal from an exit code, which exitCode folds together.
+func exitStatus(ps *os.ProcessState) Status {
+	if ps == nil {
+		return Status{Code: -1}
+	}
+	if ws, ok := ps.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return Status{Code: -1, Signal: int(ws.Signal())}
+	}
+	return Status{Code: ps.ExitCode()}
 }
 
 func (p *unixPty) isExited() bool {
@@ -176,6 +189,11 @@ func (p *unixPty) Wait() (int, error) {
 }
 
 func (p *unixPty) Exited() <-chan struct{} { return p.exited }
+
+func (p *unixPty) Status() Status {
+	<-p.exited
+	return p.status
+}
 
 // Kill hangs up the terminal's session the way closing a terminal window
 // does: SIGHUP (with SIGCONT, so a stopped job can act on it) to the program's

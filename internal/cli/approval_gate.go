@@ -143,7 +143,7 @@ func (c *Ctx) gateNewCmd(cmd string) (rc int, refused bool) {
 		hint = `open a shell terminal and pairmux run the command there, so a human can approve it`
 	}
 	return c.failApproval(output.CodePolicy,
-		"the approval policy matches this program terminal's command, and new --cmd cannot wait for approval: "+
+		"the approval policy matches this program terminal's command, and new cannot wait for approval: "+
 			reasonOr(rule.Reason, rule.Pattern), hint, info), true
 }
 
