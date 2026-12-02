@@ -159,7 +159,7 @@ pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no
 - `--env-stdin` — v1.9.0+: read the program's environment from stdin instead of inheriting this command's.
 - `--bare` — v1.9.0+: add none of pairmux's own variables to the program's environment. Program terminals only.
 - `--no-log` — v1.9.0+: keep no output history on disk. Program terminals only.
-- `--hold-output` — v1.10.0+: start the program, but read none of its output until the first client
+- `--hold-output` — v1.10.0+: start the program, but process none of its output until the first client
   that sizes the terminal attaches (see [Held output](#held-output)). Program terminals only;
   built-in backend only.
 

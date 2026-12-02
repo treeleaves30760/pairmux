@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-02
+
+pairmux 1.10.0 is for programs that embed pairmux and process what a terminal prints.
+`attach --stream` receives a program's output as a stream — its bytes, less the queries and modes
+every attach filters — and never a redraw of the screen in their place, so a filter that matches
+contiguous bytes, such as a secret scrubber in front of a shared page, sees what a terminal of its
+own would. `new --hold-output` keeps a program's output back
+until such a client attaches, so it can receive the output from the first byte, and `new`, `peek`
+and `ls` report `held` until then. The built-in multiplexer now closes a terminal's files before it
+reports the terminal gone, and on Windows `kill --all --server` no longer reports a lock file
+removed that is still there.
+
 ### Added
 
 - **`pairmux attach --stream` receives a program's output as a stream, never a redraw in its
@@ -72,6 +84,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   since the server is stopped — instead of being claimed removed. macOS and Linux were not affected.
   A server that exits on its own (idle for 30 seconds) can still leave such a file on Windows; the
   next `kill --all --server` on the endpoint removes it.
+- **The built-in multiplexer closes a terminal's files before reporting it gone.** When a program
+  ended on its own, the server took its terminal off the list, and told attached clients it had
+  exited, before closing the terminal's `raw.log` and `raw.timing`. A command or embedding program
+  that saw the terminal gone and at once deleted or moved its directory could fail on Windows, which
+  refuses to remove a file that is still open; on macOS and Linux the files were only closed a moment
+  later. The window was narrow — the server closed the files right after — and `kill` was not
+  affected, since it already waited for them to close. The order dates from 1.0.0; it was found
+  while investigating a Windows CI failure of a test added for this release. The files are now closed
+  first, then the exit message is sent, then the terminal leaves the list.
 
 ## [1.9.0] - 2026-12-02
 
@@ -1499,7 +1520,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/treeleaves30760/pairmux/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/treeleaves30760/pairmux/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/treeleaves30760/pairmux/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/treeleaves30760/pairmux/compare/v1.6.1...v1.7.0
