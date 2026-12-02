@@ -147,7 +147,7 @@ Create a terminal: open a pane on the selected backend (a tmux window wired to t
 
 ```text
 pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log]
-            [--cmd "..." | -- <program> [args...]]
+            [--hold-output] [--cmd "..." | -- <program> [args...]]
 ```
 
 - `--name N` — terminal name (matches `^[a-z0-9][a-z0-9_-]{0,31}$`). Auto-generated when omitted.
@@ -158,6 +158,9 @@ pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no
 - `--env-stdin` — v1.9.0+: read the program's environment from stdin instead of inheriting this command's.
 - `--bare` — v1.9.0+: add none of pairmux's own variables to the program's environment. Program terminals only.
 - `--no-log` — v1.9.0+: keep no output history on disk. Program terminals only.
+- `--hold-output` — v1.10.0+: start the program, but read none of its output until the first client
+  that sizes the terminal attaches (see [Held output](#held-output)). Program terminals only;
+  built-in backend only.
 
 ```bash
 pairmux --json new --name build
@@ -261,6 +264,35 @@ kill -HUP 59052; pairmux --json peek argv
 ```json
 {"schema":"pairmux.v1","ok":true,"status":"dead","terminal":"argv","mode":"sentinel","output":"<a b>\n<>\n<it's>\n<ü\"x>\n40 120","next":["pairmux log argv","pairmux new"],"exit":{"signal":"HUP"}}
 ```
+
+#### Held output
+
+v1.10.0+, built-in backend. `new --hold-output` starts the program as usual but holds what it
+prints: nothing reaches the journal, the screen (`peek --screen`) or any client until the first
+client that sizes the terminal attaches — `attach` or `attach --stream`; an `attach --ignore-size`
+does not count — or until the program exits. That client is registered before any output is
+processed, so an `attach --stream` to a held terminal receives the program's output from its very
+first byte, with no synchronisation frame. The hold is released once, for good. `new`'s `next` says
+the output is held.
+
+- The program itself is not held: it runs, and input (`send`, `send --hex`) is delivered to it.
+- What it prints while held is kept by the server, up to 4 MiB; past that the server stops reading,
+  and once the operating system's buffer between them is full too, the program blocks on its next
+  write until the hold ends. (On macOS a program also cannot finish exiting while output it wrote is
+  unread, so one that exits with more than that pending ends only when the hold is released or the
+  terminal is killed.)
+- Terminal queries it sends (cursor position, device attributes, colours) are answered only once its
+  output is processed, so a program that waits for an answer waits until the hold ends. On Windows
+  the same holds for queries ConPTY itself sends (some versions query the terminal as the console
+  starts), which can delay the program's startup until a client attaches.
+- When the program exits, the hold ends: what it printed is processed and its exit is recorded as
+  usual. `kill` works on a held terminal.
+- `new` returns without waiting for initial output to quiesce, since there is none to watch. An
+  interactive shell's `new` waits for the shell's first prompt in its output, so `--hold-output` is
+  refused (`E_BAD_ARGS`) without `--cmd` or a program after `--`.
+- On tmux it fails with `E_BAD_ARGS` and creates nothing: tmux reads a pane's output from its start.
+  A built-in server started by an older pairmux refuses it with `E_TMUX` rather than reading the
+  output.
 
 ### run
 
@@ -766,7 +798,7 @@ also ends on its own once what the human was summoned for resolves (the command 
 prompt clears). On either backend, `send` warns the agent while a human is attached.
 
 ```text
-pairmux attach [name] [--ignore-size] [--quiet]
+pairmux attach [name] [--ignore-size | --stream] [--quiet]
 ```
 
 **tmux backend.** Hands the human a live tmux client on the pairmux session, focusing the named
@@ -823,6 +855,60 @@ exit message), for a program that wraps `attach` and reports the outcome itself.
 still restored. On tmux, tmux's own `[detached (from session pairmux)]` line is discarded too: tmux
 runs as a child process with its standard output (where that line goes) discarded, instead of
 replacing the pairmux process.
+
+**`--stream`** (v1.10.0+, built-in backend) attaches as a *stream client*: this terminal receives
+the program's output as a stream, the way a terminal of its own would, and is never sent a redraw
+of the screen in place of it. It is for a program that wraps `attach` and processes what it receives
+— for example a filter that masks secrets by matching contiguous bytes before the output reaches a
+page others can see. An ordinary attach is sent a rendering of the screen, drawn row by row, when it
+attaches, when the terminal is resized, when it falls more than 4 MiB behind, and when the program
+switches to or from the alternate screen or resets the terminal; in such a rendering a long line
+that wrapped is no longer contiguous (and after a resize, rows are cut or padded).
+
+What a stream client is guaranteed:
+
+- **No rendering in place of output**, with one exception: when it attaches to a terminal that has
+  already printed something, it is first sent one synchronisation frame — `ESC[?1049h` if the
+  program is on the alternate screen, then a rendering of the current screen. A stream client that
+  attaches before any output was processed (in particular to a [held](#held-output) terminal) gets
+  no such frame: its stream begins with the program's first byte.
+- **Never redrawn on a resize**, by anyone. The program is resized and told so (`SIGWINCH`) as
+  usual, and repaints if it wants to.
+- **Alternate screen switches and resets pass through as written**: `ESC[?47h/l`, `ESC[?1047h/l`,
+  `ESC[?1049h/l` and `ESC c` reach this terminal, so it switches screens itself. (An ordinary attach
+  keeps the terminal on the alternate screen and redraws instead.)
+- **Lossless, with backpressure**: when more than 4 MiB is queued for a stream client, the terminal
+  stops reading the program's output until the client catches up or leaves; nothing is dropped and
+  nothing is replaced by a rendering. The program then blocks on its writes once the operating
+  system's buffer is full, as it would on a terminal that is not keeping up. Everything else goes on
+  meanwhile: `peek`, `send`, `kill`, `kill --all --server`, other attaches and detaches.
+
+What it is not:
+
+- **Not every byte the program wrote.** The output passes the same filter as an ordinary attach:
+  terminal queries are answered by the server and removed (a cursor-position report must describe
+  the terminal the program draws into), and the few mode changes that would break the attached
+  terminal are removed (the kitty keyboard protocol, Win32 input mode, `DECCOLM`). A `DECSET` that
+  also switches the alternate screen is passed on without those modes. See `internal/vt/doc.go`.
+- **On Windows the output is ConPTY's**: conhost renders the console the program draws into as a VT
+  stream, so what the program wrote is already re-rendered before pairmux sees it, and a long line
+  may arrive split by cursor movement. The guarantees above concern what pairmux adds.
+
+Other behaviour:
+
+- It sizes the terminal exactly as an ordinary attach does, and counts as attached for `send`'s
+  warning, `PaneAudience` and the TUI. With an ordinary attach on the same terminal, each gets its
+  own stream.
+- Nothing is written to this terminal except the program's output: no alternate screen of the
+  attach's own, nothing restored on the way out except the terminal's input mode (raw mode is set
+  and restored). It implies `--quiet`.
+- There is no prefix key: every key, `Ctrl-b` included, goes to the program as typed. The attach
+  ends when the program exits, or when the `attach` process receives `SIGINT`, `SIGTERM` or `SIGHUP`
+  (in raw mode `Ctrl-C` is a key for the program, so these come from outside); the exit status is
+  as for `--quiet`.
+- Cannot be combined with `--ignore-size` (`E_BAD_ARGS`). On tmux it fails with `E_BAD_ARGS`: tmux
+  redraws its clients from its own copy of the screen, so it has no such stream. A built-in server
+  started by an older pairmux refuses it with `E_TMUX` rather than attaching an ordinary client.
 
 ### tui
 

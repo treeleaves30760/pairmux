@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`pairmux attach --stream` receives a program's output as a stream, never a redraw in its
+  place.** It is for a program that wraps `attach` and processes what it receives, such as a filter
+  that masks secrets by matching contiguous bytes before the output reaches a page others can see.
+  An ordinary built-in attach is sent a rendering of the screen, drawn row by row, when it attaches,
+  on every resize, when it falls more than 4 MiB behind, and when the program switches to or from
+  the alternate screen or resets the terminal; in such a rendering a long line that wrapped is no
+  longer contiguous, and after a resize rows are cut or padded. A stream client is never redrawn: on
+  a resize the program is told (`SIGWINCH`) and repaints if it wants to; alternate screen switches
+  (`?47`, `?1047`, `?1049`) and `ESC c` reach the client as the program wrote them; and when more
+  than 4 MiB is queued for it the terminal stops reading the program's output until it catches up
+  or leaves, so nothing is dropped — the program blocks once the operating system's buffer is full,
+  while `peek`, `send`, `kill`, other attaches and `kill --all --server` keep working. The one
+  rendering it is ever sent is a synchronisation frame when it attaches to a terminal that has
+  already printed something (`ESC[?1049h` first if the program is on the alternate screen); attached
+  before any output, its stream begins with the program's first byte. The output still passes the
+  attach filter: terminal queries are answered by the server and removed, and the kitty keyboard
+  protocol, Win32 input mode and `DECCOLM` are removed. On Windows the program's output is ConPTY's
+  rendering of the console before pairmux sees it, so a wrapped line may already be split there.
+  The attach sizes the terminal like an ordinary one and counts as attached; it writes nothing to
+  the terminal but the program's output (no alternate screen of its own), has no prefix key (every
+  key, `Ctrl-b` included, goes to the program), implies `--quiet`, and ends when the program exits
+  or `attach` receives `SIGINT`, `SIGTERM` or `SIGHUP`. It cannot be combined with `--ignore-size`.
+  Built-in backend only: on tmux it fails with `E_BAD_ARGS`, and a built-in server started by an
+  older pairmux refuses it (`E_TMUX`) rather than attaching an ordinary client. Library users get it
+  as `mux.StreamAttacher`.
+- **`pairmux new --hold-output` holds a program's output until a client attaches.** The program
+  starts at once and receives input, but nothing it prints reaches the journal, the screen or any
+  client until the first attach that sizes the terminal (`attach` or `attach --stream`, not
+  `--ignore-size`), or until the program exits; then everything is processed in order, with the
+  attaching client already registered, so `attach --stream` gets the program's output from its first
+  byte with no synchronisation frame. The server keeps up to 4 MiB of held output; past that, and
+  once the operating system's buffer is full too, the program blocks on its writes. Terminal queries
+  are answered only once the hold ends, so a program that waits for an answer waits for the attach;
+  on Windows this includes queries ConPTY itself may send as the console starts, which can delay the
+  program's startup until a client attaches. `kill` works on a held terminal.
+  Program terminals only (`--cmd`, or a program after `--`; it combines with `--size`,
+  `--env-stdin`, `--bare` and `--no-log`): an interactive shell's `new` waits for its first prompt in
+  its output, so there `--hold-output` fails with `E_BAD_ARGS`. Built-in backend only: on tmux it
+  fails with `E_BAD_ARGS` and creates nothing, and an older built-in server refuses it (`E_TMUX`).
+
 ### Fixed
 
 - **On Windows, `kill --all --server` could return with the server's lock file still there.** The
