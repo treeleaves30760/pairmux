@@ -165,7 +165,9 @@ func TestProgramSize(t *testing.T) {
 	}
 
 	// A person attaches at 150x45, then detaches (Ctrl-b d).
-	p, err := pty.Start(pty.Options{Argv: []string{binPath, "attach", "sized"}, Env: humanEnv(e), Cols: 150, Rows: 45})
+	// tmux attach refuses a client without a usable TERM, which CI does not set.
+	attachEnv := append(humanEnv(e), "TERM=xterm-256color")
+	p, err := pty.Start(pty.Options{Argv: []string{binPath, "attach", "sized"}, Env: attachEnv, Cols: 150, Rows: 45})
 	if err != nil {
 		t.Fatal(err)
 	}
