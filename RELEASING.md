@@ -364,6 +364,39 @@ and `install.ps1`), so the website was not rebuilt. No tag or artifact was
 rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
 the release 2026-12-02, the day it was published.
 
+**v1.11.0 published and accepted (2026-12-09).** A release for agents that drive
+another coding agent's terminal UI. `new --size` now works on tmux: the window is
+resized before the start gate is released, the size is recorded in
+`@pairmux_size`, and a per-window `client-detached[1000+N]` session hook restores
+it once no client is left. `peek --screen` folds runs of six or more blank rows
+into `… N blank rows …`, `send --key WheelUp`/`WheelDown` send wheel events in
+the program's mouse encoding, and `peek --screen` on an alternate screen adds a
+scroll hint (PR #69, merge `215ba14`). Before the change, Claude Code v2.1 was
+checked by hand on both backends: at 140x200 `peek --screen` showed a whole
+exchange, and WheelUp/WheelDown scrolled its alternate-screen transcript.
+PR #69 also pins `dompurify` 3.5.1 in the website overrides
+(GHSA-qm7q-q8h9-jg8q, GHSA-hrxw-jjj6-2g2j), whose new advisories failed the
+Docs audit. Its first CI also failed `TestProgramSize` on tmux. That test now
+also runs on tmux, and CI sets no `TERM`, so `tmux attach` in its pty refused to
+start; the test now passes `TERM=xterm-256color`. tmux 3.6, the CI version, was
+built locally to rule out a tmux difference. The annotated tag is on
+merged-main commit `215ba14`, whose
+[CI 48342862149](https://github.com/treeleaves30760/pairmux/actions/runs/48342862149) and [Docs 48342861893](https://github.com/treeleaves30760/pairmux/actions/runs/48342861893) passed before tagging,
+as did the [tap credential check 48344399612](https://github.com/treeleaves30760/pairmux/actions/runs/48344399612). `skills/pairmux/` is
+byte-identical to `pairmux-skills` v0.9.0 (merge `346f212`), released the same
+day. Locally, `TestStreamBackpressure*` (muxd) fails on this macOS machine at
+`main` before the change as well; CI passes it.
+[Release run 48344490274](https://github.com/treeleaves30760/pairmux/actions/runs/48344490274) passed `validate`, `windows-smoke` and `publish` on its
+first attempt: nine GitHub assets, six PyPI wheels and the Homebrew cask (tap
+commit `4a65ea0`, `brew fetch` verified). The release was published at
+2026-12-09T16:14:13Z.
+[Published-release acceptance 48348576495](https://github.com/treeleaves30760/pairmux/actions/runs/48348576495), dispatched about ten minutes after
+publication, passed all seven jobs on its first attempt. `brew info` warns that
+the cask's `url` uses the deprecated `verified` parameter, which the cask
+template should drop. The manual clean-machine smoke tests of checklist step 7
+were not run beyond what that workflow covers. No tag or artifact was rebuilt or
+overwritten after PyPI publication.
+
 **v1.10.0 published and accepted (2026-12-02).** A release for programs that
 embed pairmux and process what a terminal prints. `attach --stream` receives a
 program's output as a stream and is never sent a redraw of the screen in its
