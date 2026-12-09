@@ -38,9 +38,13 @@ func TestSelectGroups(t *testing.T) {
 	}
 }
 
-func TestParsePIDs(t *testing.T) {
-	if got, want := parsePIDs("123\n456\n\nx\n0\n-3\n789"), []int{123, 456, 789}; !reflect.DeepEqual(got, want) {
-		t.Errorf("parsePIDs = %v, want %v", got, want)
+func TestParseKillPanes(t *testing.T) {
+	pids, win, pinned := parseKillPanes("123 @7\n\nx @7\n0 @7\n-3 @7\n789 @7\n")
+	if want := []int{123, 789}; !reflect.DeepEqual(pids, want) || win != "@7" || pinned {
+		t.Errorf("parseKillPanes = %v %q %v", pids, win, pinned)
+	}
+	if _, win, pinned := parseKillPanes("41 @2 140x200\n"); win != "@2" || !pinned {
+		t.Errorf("pinned window: %q %v", win, pinned)
 	}
 }
 
@@ -88,8 +92,8 @@ func TestKillSignalsPaneGroups(t *testing.T) {
 		kill    []string
 		removed []string
 	}{
-		{"KillWindowOf", func(c *Client) error { return c.KillWindowOf("%4") }, "41\n42\n",
-			[]string{"tmux", "-L", "pairmux", "list-panes", "-t", "%4", "-F", "#{pane_pid}"},
+		{"KillWindowOf", func(c *Client) error { return c.KillWindowOf("%4") }, "41 @4\n42 @4\n",
+			[]string{"tmux", "-L", "pairmux", "list-panes", "-t", "%4", "-F", "#{pane_pid} #{window_id} #{@pairmux_size}"},
 			[]string{"tmux", "-L", "pairmux", "kill-window", "-t", "%4"}, nil},
 		{"KillServer", func(c *Client) error { return c.KillServer() }, "900 41 /s/pairmux\n900 42 /s/pairmux\n",
 			[]string{"tmux", "-L", "pairmux", "list-panes", "-a", "-F", "#{pid} #{pane_pid} #{socket_path}"},

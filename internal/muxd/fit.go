@@ -32,12 +32,27 @@ func (p *pane) screenInfo() response {
 	m := p.scr.Modes()
 	return response{OK: true, Screen: &mux.ScreenInfo{
 		Cols: p.cols, Rows: p.rows,
-		AltScreen:    m.AltScreen,
-		CursorHidden: !m.CursorVisible,
-		Mouse:        m.MouseTracking != 0,
-		Attached:     len(p.clients),
-		Fitted:       p.fitted,
+		AltScreen:     m.AltScreen,
+		CursorHidden:  !m.CursorVisible,
+		Mouse:         m.MouseTracking != 0,
+		Attached:      len(p.clients),
+		Fitted:        p.fitted,
+		MouseEncoding: mouseEncoding(m.MouseEncoding),
 	}}
+}
+
+// mouseEncoding names a vt.Modes.MouseEncoding (the last of 1005, 1006, 1015
+// and 1016 the program enabled, 0 for none).
+func mouseEncoding(mode int) string {
+	switch mode {
+	case 1006, 1016: // 1016 is SGR with pixel coordinates
+		return mux.MouseSGR
+	case 1005:
+		return mux.MouseUTF8
+	case 1015:
+		return mux.MouseURXVT
+	}
+	return mux.MouseX10
 }
 
 func (p *pane) fit(cols, rows, leaseMS int) response {

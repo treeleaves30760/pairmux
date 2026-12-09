@@ -100,7 +100,7 @@ verify that the prompt hides input before entering a real credential.
 - `--text S` sends literal text (through tmux's `send-keys -l` on the tmux backend); pairmux performs
   no further shell or key-name interpretation. The shell that launches pairmux still expands its own arguments, so use
   shell quoting when needed: `--text '$HOME'` sends the five literal characters `$HOME`.
-- `--key K` sends a named key. Repeatable. Valid keys: `Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`.
+- `--key K` sends a named key. Repeatable. Valid keys: `Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, and (v1.11.0+) `WheelUp`/`WheelDown`: one mouse-wheel notch, for a program that enabled mouse reporting (see [Reading a coding agent's whole turn](#reading-a-coding-agents-whole-turn)).
 - `--enter` appends a final Enter.
 
 ```bash
@@ -236,6 +236,51 @@ pairmux terminal the caller itself runs in, else `default`. Two agents that shar
 outside pairmux terminals must pass different `--as` values, or each will see only the changes since
 *either* of them last looked.
 
+## Reading a coding agent's whole turn
+
+*v1.11.0+ (`--size` on the built-in backend since v1.9.0).* Coding agents' terminal UIs — Claude
+Code, Codex, Gemini CLI, OpenCode, agy — run on the alternate screen, which has no scrollback: what
+scrolls off the top is gone from `peek --screen` and only the program itself can show it again. Two
+things help an agent that drives one.
+
+**A tall screen.** Start the agent with `--size`, on either backend:
+
+```bash
+pairmux new --name worker --size 160x200 -- claude
+```
+
+At 200 rows the recent exchange stays on the screen and `peek --screen` returns it whole. These UIs
+pin their input box to the bottom, so a tall screen has a long empty stretch above it; `peek --screen`
+folds every run of 6 or more blank rows into one line, so it costs a line rather than a hundred:
+
+```text
+⏺ Here are the 80 items you asked for:
+  …
+  80. item eighty
+… 104 blank rows …
+╭──────────────────────────────────────────╮
+│ >                                        │
+╰──────────────────────────────────────────╯
+```
+
+The size stays while nobody is attached; a person who attaches gets their own terminal's size, and
+the terminal goes back to 160x200 when they leave.
+
+**Scrolling back.** For a turn that scrolled off, scroll the program itself and look again:
+
+```bash
+pairmux send worker --key WheelUp --key WheelUp --key WheelUp
+pairmux peek worker --screen
+pairmux send worker --key WheelDown       # or start typing: back to the bottom
+```
+
+`WheelUp`/`WheelDown` send one wheel notch each at the centre of the screen, in the encoding the
+program asked for (SGR for every current agent UI). A program that has not enabled mouse reporting
+would read the event as typed text, so the send is refused (`E_BAD_ARGS`, nothing sent) with a hint
+to use `--key PPage`/`NPage`, which pagers and editors scroll with. `peek --screen` says this itself:
+whenever the program shown is on the alternate screen, its `next` carries the matching
+`pairmux send NAME --key WheelUp` (or `--key PPage`) line.
+
 ## Running a program for another program
 
 *v1.9.0+.* A program that embeds pairmux — a launcher that runs a coding agent so that a person's
@@ -251,7 +296,7 @@ printf 'PATH=/usr/bin:/bin\0HOME=/home/me\0TERM=xterm-256color\0API_KEY=%s\0' "$
 - `-- my-agent --model x` starts the program with exactly that argv, without a shell; arguments with
   spaces, quotes or a leading `--` arrive unchanged.
 - `--size 120x40` is the size it starts at and returns to when the last person detaches (built-in
-  backend).
+  backend since v1.9.0, tmux since v1.11.0).
 - `--env-stdin` makes the NUL-separated records on stdin its environment, so the key never appears
   in argv or in a file; `--bare` keeps pairmux's own variables out, so the program behaves as it
   would outside pairmux. Together, the environment is exactly the records.
@@ -263,5 +308,5 @@ round trip to the multiplexer and a few small file reads): it says `running` wit
 the program runs, and `dead` with `exit` — `{"code":0}`, or `{"signal":"HUP"}` after
 `kill -HUP <pid>` — once it has ended; on the built-in backend never `dead` without `exit`. The
 record stays in the terminal's state directory after the built-in server exits. tmux reports no
-`exit` and refuses `--size`; set `PAIRMUX_BACKEND=builtin` (and a `--socket` of the host's own) for
+`exit` (and before v1.11.0 refuses `--size`); set `PAIRMUX_BACKEND=builtin` (and a `--socket` of the host's own) for
 the full set. See [Program terminals](../cli-reference.md#program-terminals) for every detail.

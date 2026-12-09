@@ -287,7 +287,7 @@ func firstDiff(a, b []byte) int {
 	return min(len(a), len(b))
 }
 
-// On a terminal created with --size (built-in only), the size it has with
+// On a terminal created with --size, the size it has with
 // nobody sizing it is that size: an ignore-size attach alone keeps it, and
 // when the sizing attach leaves while a viewer stays, the terminal returns
 // to it, not to 220x50, and the viewer is redrawn for it.
@@ -296,7 +296,7 @@ func TestAttachIgnoreSizeHomeSize(t *testing.T) {
 		t.Skip("tmux hosts the attached terminals")
 	}
 	if !builtinIT() {
-		t.Skip("new --size is built-in only")
+		t.Skip("tmux sizes a window from an ignore-size client attached alone (see TestAttachIgnoreSize)")
 	}
 	e := newEnv(t, "/bin/sh")
 	script := filepath.Join(t.TempDir(), "prog.sh")

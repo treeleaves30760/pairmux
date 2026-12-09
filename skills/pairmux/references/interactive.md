@@ -83,7 +83,10 @@ expansion by pairmux; the receiving shell/REPL still interprets the text you sub
 - `--text S` sends **literal** text (via `send-keys -l` on tmux), so `$HOME`, `;`, and quotes are
   not interpreted.
 - `--key K` sends a named key. Repeatable. Valid keys: `Enter Escape Tab Space Up Down Left Right
-  Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`.
+  Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, and (v1.11.0+)
+  `WheelUp WheelDown`: one mouse-wheel notch at the centre of the screen, encoded the way the program
+  asked for mouse reports. Refused with nothing sent (`E_BAD_ARGS`) when the program has not enabled
+  mouse reporting; the hint says to use `--key PPage`/`NPage` instead.
 - `--enter` appends a final Enter.
 
 ```bash
@@ -156,13 +159,27 @@ pairmux send tui --key Down --key Enter
 pairmux send tui --key Escape
 ```
 
+`--screen` folds every run of 6 or more blank rows into one `… N blank rows …` line (v1.11.0+), so a
+tall, mostly empty screen costs a line, not a hundred. A program on the **alternate screen** (vim,
+less, htop, every agent UI) has no scrollback: what scrolled off is only inside the program. Scroll it
+back and look again — `peek --screen`'s `next` says how for the program shown:
+
+```bash
+pairmux send tui --key WheelUp --key WheelUp --key WheelUp   # mouse-aware programs (agent UIs)
+pairmux send tui --key PPage                                 # programs without mouse reporting
+pairmux peek tui --screen
+pairmux send tui --key WheelDown                             # or NPage, or just type: back to the bottom
+```
+
 ## Driving another agent's UI: send → stable → diff
 
 *v1.8.0+.* A full-screen program, typically another coding agent's terminal UI, repaints, moves the
 cursor and refreshes its status line while nothing a reader would call a change happens, so
-`wait --idle` may never fire and `--pattern` matches redrawn frames. Work on the rendered screen:
+`wait --idle` may never fire and `--pattern` matches redrawn frames. Work on the rendered screen —
+and give it a tall one, so a whole turn fits (`--size`: v1.11.0+ on tmux, v1.9.0+ built-in):
 
 ```bash
+pairmux new --name agent --size 160x200 -- claude   # or codex, gemini, opencode, agy …
 pairmux send agent --text "Summarise the failing test" --enter
 pairmux wait agent --stable 1500 --timeout 30s   # screen text unchanged for 1.5s -> status stable
 pairmux peek agent --diff                         # only the rows that changed since your last --diff
@@ -178,6 +195,9 @@ pairmux peek agent --diff                         # only the rows that changed s
   later ones return only changed rows (`N|text`) and a one-line summary, or the full screen with the
   reason when a comparison would mislead (resize, clear, mostly new). Follow the reply's `next`
   (`send`, `wait --stable 1500`, `peek --diff`).
+- **To read a whole answer**, `peek agent --screen` on the tall screen; the empty rows above the
+  agent's input box fold into one `… N blank rows …` line. For turns that scrolled off, `send agent
+  --key WheelUp` (repeat) and `peek --screen` again; `WheelDown` or typing returns to the bottom.
 - For an exact turn boundary, still prefer the agent running `pairmux report` and `wait --note`
   (see [hierarchy.md](hierarchy.md)); `--stable` is for watching a UI that does not report.
 - On a pre-1.8 CLI the flags are unknown (`E_BAD_ARGS`): use `peek --screen` and a future `--pattern`.

@@ -5,6 +5,7 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -144,24 +145,17 @@ func TestProgramArgvRefusals(t *testing.T) {
 	}
 }
 
+// sizeReporter is a program that prints its terminal's size at start and on
+// every SIGWINCH.
+var sizeReporter = []string{"/bin/sh", "-c", `trap 'echo "size $(stty size)"' WINCH; echo "size $(stty size)"; while :; do sleep 0.1; done`}
+
 // TestProgramSize: --size is the size the program starts at and the one the
-// terminal returns to when the human who attached detaches. The tmux backend
-// refuses it and creates nothing.
+// terminal returns to when the human who attached detaches, on both backends.
 func TestProgramSize(t *testing.T) {
 	unixPrograms(t)
 	e := newEnv(t, "")
-	newArgs := []string{"new", "--name", "sized", "--size", "100x30", "--",
-		"/bin/sh", "-c", `trap 'echo "size $(stty size)"' WINCH; echo "size $(stty size)"; while :; do sleep 0.1; done`}
+	newArgs := append([]string{"new", "--name", "sized", "--size", "100x30", "--"}, sizeReporter...)
 	env, code := pmx(t, e, newArgs...)
-	if !builtinIT() {
-		if code != 1 || env.Error == nil || env.Error.Code != output.CodeBadArgs || !strings.Contains(env.Error.Message, "--size") {
-			t.Fatalf("tmux new --size: code=%d env=%+v, want E_BAD_ARGS", code, env)
-		}
-		if ls := pmx1(t, e, "ls"); len(ls.Terminals) != 0 {
-			t.Fatalf("a refused --size left terminals: %+v", ls.Terminals)
-		}
-		return
-	}
 	if code != 0 || env.Cols != 100 || env.Rows != 30 || env.Pid == 0 {
 		t.Fatalf("new --size: code=%d env=%+v", code, env)
 	}
@@ -171,7 +165,9 @@ func TestProgramSize(t *testing.T) {
 	}
 
 	// A person attaches at 150x45, then detaches (Ctrl-b d).
-	p, err := pty.Start(pty.Options{Argv: []string{binPath, "attach", "sized"}, Env: humanEnv(e), Cols: 150, Rows: 45})
+	// tmux attach refuses a client without a usable TERM, which CI does not set.
+	attachEnv := append(humanEnv(e), "TERM=xterm-256color")
+	p, err := pty.Start(pty.Options{Argv: []string{binPath, "attach", "sized"}, Env: attachEnv, Cols: 150, Rows: 45})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +187,13 @@ func TestProgramSize(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	waitSize(150, 45)
-	waitPeekContains(t, e, "sized", "size 45 150", 5*time.Second)
+	// tmux's status line takes a row of the client's.
+	attachedRows := 45
+	if !builtinIT() {
+		attachedRows = 44
+	}
+	waitSize(150, attachedRows)
+	waitPeekContains(t, e, "sized", fmt.Sprintf("size %d 150", attachedRows), 5*time.Second)
 	if _, err := p.Write([]byte{0x02, 'd'}); err != nil {
 		t.Fatal(err)
 	}

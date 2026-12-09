@@ -122,10 +122,14 @@ with `ok:true`, like `running`: test `status`, never the exit code, to know whet
 
 ### new — create a terminal
 ```text
-pairmux new [--name N] [--cwd D] [--cmd "..."]
+pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--cmd "..."]
 ```
 - `--name N` — name matching `^[a-z0-9][a-z0-9_-]{0,31}$`; auto-generated if omitted.
 - `--cwd D` — working directory (defaults to the current directory).
+- `--size COLSxROWS` — the terminal's own size (default 220x50): the program starts at it and the
+  terminal returns to it whenever nobody attached is sizing it (a human who attaches gets their own
+  terminal's size). Use a tall one such as `160x200` for another coding agent's UI so `peek --screen`
+  shows a whole turn. v1.9.0+ on the built-in backend, v1.11.0+ on tmux (older: `E_BAD_ARGS`, drop it).
 - `--cmd "..."` — launch a known REPL/TUI/server instead of a shell terminal. Returns `running` or
   `dead`, not `created`; initial output is read with `peek`/`log`. Drive it with `send`/`peek`, idle
   waits, future pattern waits, or explicit notes. `run` and `wait --done` reject program terminals
@@ -290,7 +294,10 @@ pairmux peek <name> [--screen | --diff [--as ID] | --tail N]
   sets the line count, default 60). If an earlier byte prefix was skipped, `omitted_bytes` reports
   its size and `get_full` is the executable `pairmux log NAME --range 1:end` recovery command.
 - `--screen`: a live render of the current viewport (tmux `capture-pane -p`, or the built-in virtual
-  screen with the same semantics) — useful for full-screen TUIs.
+  screen with the same semantics) — useful for full-screen TUIs. Trailing blank rows are dropped, and
+  (v1.11.0+) each run of 6 or more blank rows becomes one `… N blank rows …` line. For a program on the
+  alternate screen (no scrollback) `next` adds how to see older output: `send <name> --key WheelUp`
+  (or `--key PPage`), then `peek --screen` again.
 - `--diff` (v1.8.0+): capture the screen like `--screen` but return only the rows that changed since
   **your** previous `--diff` of this terminal, as `N|text` lines under a one-line summary (a scroll is
   reported as one). The first look, a resized/cleared or mostly new screen, or a look over 30 minutes
@@ -315,8 +322,10 @@ so when one is attached and looking at that window the reply's `next` says you a
 input line.
 - `--text S` — literal text (`send-keys -l` on tmux; no shell expansion, no key interpretation).
 - `--key K` — a named key, repeatable. Valid: `Enter Escape Tab Space Up Down Left Right Home End
-  PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`. A plain letter like `--key q` is
-  **rejected** — use `--text q` to type the character.
+  PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, and (v1.11.0+) `WheelUp WheelDown`
+  — one mouse-wheel notch at the screen's centre in the program's own mouse encoding; `E_BAD_ARGS`
+  with nothing sent if the program has not enabled mouse reporting (use `PPage`/`NPage`). A plain
+  letter like `--key q` is **rejected** — use `--text q` to type the character.
 - `--enter` — append a final Enter. At least one of `--text`/`--key`/`--enter` is required.
 - v1.8.0+: `--text` is matched against the human's approval policy like a `run` command and can return
   `pending-approval` (nothing sent). Never switch to `--key` or another route to get a held input through.

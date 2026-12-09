@@ -36,7 +36,7 @@ const (
 	optFitPID = "@pairmux_fit_pid"
 )
 
-const screenFormat = "#{window_width} #{window_height} #{alternate_on} #{cursor_flag} #{mouse_any_flag} #{session_attached} #{pane_dead} #{" + optFit + "}"
+const screenFormat = "#{window_width} #{window_height} #{alternate_on} #{cursor_flag} #{mouse_any_flag} #{session_attached} #{pane_dead} #{mouse_sgr_flag} #{mouse_utf8_flag} #{" + optFit + "}"
 
 // PaneScreen reports the pane's window size, its screen modes and whether a
 // fit is in effect. Attached counts the clients on the whole session: one
@@ -52,7 +52,7 @@ func (c *Client) PaneScreen(paneID string) (mux.ScreenInfo, error) {
 
 func parseScreen(out string) (mux.ScreenInfo, error) {
 	f := strings.Fields(strings.TrimSpace(out))
-	if len(f) < 7 {
+	if len(f) < 9 {
 		return mux.ScreenInfo{}, fmt.Errorf("tmux: unexpected pane screen %q", out)
 	}
 	cols, err1 := strconv.Atoi(f[0])
@@ -64,13 +64,21 @@ func parseScreen(out string) (mux.ScreenInfo, error) {
 	if f[6] == "1" {
 		return mux.ScreenInfo{}, errors.New("tmux: pane is dead")
 	}
+	enc := mux.MouseX10 // tmux does not implement 1015
+	switch {
+	case f[7] == "1":
+		enc = mux.MouseSGR
+	case f[8] == "1":
+		enc = mux.MouseUTF8
+	}
 	return mux.ScreenInfo{
 		Cols: cols, Rows: rows,
-		AltScreen:    f[2] == "1",
-		CursorHidden: f[3] == "0",
-		Mouse:        f[4] == "1",
-		Attached:     att,
-		Fitted:       len(f) > 7 && f[7] != "",
+		AltScreen:     f[2] == "1",
+		CursorHidden:  f[3] == "0",
+		Mouse:         f[4] == "1",
+		Attached:      att,
+		Fitted:        len(f) > 9 && f[9] != "",
+		MouseEncoding: enc,
 	}, nil
 }
 
@@ -108,19 +116,26 @@ func (c *Client) FitPane(paneID string, cols, rows int) error {
 
 // UnfitPane undoes a fit: the window gets its recorded size back — unless a
 // client is attached, whose size it then simply follows — and window-size is
-// unset so the next attach sizes it to the human's terminal.
+// unset so the next attach sizes it to the human's terminal. The recorded
+// size is the window's own (@pairmux_size, new --size) when it has one: that
+// is the size it returns to whenever nobody attached sizes it, whatever size
+// it happened to have when the first fit began.
 func (c *Client) UnfitPane(paneID string) error {
-	out, err := c.displayPane(paneID, "#{session_attached} #{"+optFit+"}")
+	out, err := c.displayPane(paneID, "#{session_attached}|#{"+optFit+"}|#{"+optSize+"}")
 	if err != nil {
 		return err
 	}
-	f := strings.Fields(strings.TrimSpace(out))
-	if len(f) < 2 {
+	f := strings.Split(strings.TrimSpace(out), "|")
+	if len(f) < 2 || f[1] == "" {
 		return nil // not fitted
+	}
+	back := f[1]
+	if len(f) > 2 && f[2] != "" {
+		back = f[2]
 	}
 	var args []string
 	if f[0] == "0" {
-		if w, h, ok := parseSize(f[1]); ok {
+		if w, h, ok := parseSize(back); ok {
 			args = append(args, "resize-window", "-t", paneID, "-x", strconv.Itoa(w), "-y", strconv.Itoa(h), ";")
 		}
 	}

@@ -98,17 +98,6 @@ func selectGroups(pids []int, q procQuery) []int {
 	return out
 }
 
-// parsePIDs reads one pid per line (a list-panes -F '#{pane_pid}' answer).
-func parsePIDs(out string) []int {
-	var pids []int
-	for _, f := range strings.Fields(out) {
-		if pid, err := strconv.Atoi(f); err == nil && pid > 0 {
-			pids = append(pids, pid)
-		}
-	}
-	return pids
-}
-
 // serverPanesFormat is what KillServer reads before it kills: the server's
 // pid and socket path (on every line) and each pane's pid.
 const serverPanesFormat = "#{pid} #{pane_pid} #{socket_path}"
@@ -134,20 +123,6 @@ func parseServerPanes(out string) (serverPID int, panePIDs []int, socket string)
 		}
 	}
 	return serverPID, panePIDs, socket
-}
-
-// paneGroups lists the process groups of the panes list-panes args selects,
-// before they are killed. Errors are ignored: the kill that follows reports
-// them.
-func (c *Client) paneGroups(args ...string) []int {
-	if c.procs == nil {
-		return nil
-	}
-	out, err := c.run(append(append([]string{"list-panes"}, args...), "-F", "#{pane_pid}")...)
-	if err != nil {
-		return nil
-	}
-	return c.procs.groups(parsePIDs(out))
 }
 
 func (c *Client) hangUp(groups []int) {

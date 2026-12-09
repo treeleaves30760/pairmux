@@ -28,9 +28,9 @@ Never unset or rewrite `PAIRMUX_SCOPE`, `PAIRMUX_SOCKET` or `--socket` to escape
 ## Starting sub-agents (coordinator side)
 
 ```bash
-pairmux new --name api --cmd "codex" --cwd ./services/api      # one terminal per worker
-pairmux new --name web --cmd "claude" --cwd ./web
-pairmux peek api                                               # verify it started; read its first screen
+pairmux new --name api --size 160x200 --cmd "codex" --cwd ./services/api   # one tall terminal per worker
+pairmux new --name web --size 160x200 --cmd "claude" --cwd ./web
+pairmux peek api --screen                                      # verify it started; read its first screen
 pairmux send api --text "Implement GET /users with tests. When done run: pairmux report \"<summary>\"" --enter
 ```
 
@@ -41,6 +41,17 @@ pairmux send api --text "Implement GET /users with tests. When done run: pairmux
 - Before sending, `peek` to confirm the agent is at its input prompt (startup screens, trust dialogs,
   login prompts). Answer non-secret dialogs once; hand credentials/logins to the human
   (`wait <name> --human --notify`).
+- **Give an agent CLI a tall screen** (`--size 160x200`; v1.11.0+ on tmux, v1.9.0+ on the built-in
+  backend — an older tmux CLI refuses it with `E_BAD_ARGS`: drop it). Agent UIs (Claude Code, Codex,
+  Gemini CLI, OpenCode, agy, …) run on the alternate screen with no scrollback: what scrolls off is
+  gone from `peek --screen`. At 200 rows the recent exchange fits, and `peek <name> --screen` shows it
+  whole; the empty rows above the pinned input box fold into one `… N blank rows …` line. The size
+  stays while nobody is attached; a human who attaches gets their own terminal's size, and the
+  terminal returns to 160x200 when they leave.
+- **Older turns** live only inside the agent's UI: `pairmux send <name> --key WheelUp` (repeat it;
+  `--key PPage` if the program has no mouse reporting — the reply says so), then `peek <name> --screen`
+  again. `--key WheelDown`/`NPage` or typing brings it back to the bottom. `peek --screen`'s `next`
+  repeats this whenever a program on the alternate screen is shown.
 
 ## Waiting on workers
 
@@ -146,17 +157,18 @@ through `report`; control flows only down (`E_SCOPE` above or beside).
 
 ```bash
 # 1. One terminal per child, with the model and flags stated explicitly (never rely on inheritance).
-pairmux new --name api --cwd ./services/api --cmd "claude --model <model-id>"
-pairmux new --name web --cwd ./web --cmd "codex --model <model-id>"
+#    Tall (--size 160x200) so peek --screen shows a whole turn; drop --size if an older CLI refuses it.
+pairmux new --name api --cwd ./services/api --size 160x200 --cmd "claude --model <model-id>"
+pairmux new --name web --cwd ./web --size 160x200 --cmd "codex --model <model-id>"
 # 2. Verify startup: at its input prompt, banner shows the intended model, no trust/login dialog left.
-pairmux peek api
+pairmux peek api --screen
 # 3. Hand over the task, the completion signal, and permission to recurse — one line.
 pairmux send api --text "Implement GET /users with tests. You are a pairmux sub-agent: when done run pairmux report \"<outcome; evidence; next step>\" and stop. If a part is big, start your own sub-agents the same way (pairmux new --name <n> --cmd \"<agent> --model <id>\"), wait for their reports and fold them into yours." --enter
 # 4. Block on reports instead of sleeping or polling peek.
 pairmux wait api,web --note --timeout 1800s
 pairmux events --tree --wait --status awaiting-input,dead --timeout 30m   # who needs attention, at any depth
 # 5. Read the report (notes) and check the evidence it names before trusting it.
-pairmux peek api
+pairmux peek api --screen                 # older turns: pairmux send api --key WheelUp, then peek again
 # 6. Close finished children; kill also ends their subtree.
 pairmux kill api
 ```
@@ -173,7 +185,7 @@ the whole tree and can read any node by path, but leave driving to its owner:
 
 ```bash
 # inside api's terminal
-pairmux new --name tests --cmd "claude --model <model-id>"
+pairmux new --name tests --size 160x200 --cmd "claude --model <model-id>"
 pairmux wait tests --note --timeout 1800s
 pairmux report "GET /users done; tests (via api/tests) pass; see services/api/users.py"
 # at the top

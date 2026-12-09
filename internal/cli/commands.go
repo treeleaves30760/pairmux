@@ -861,7 +861,7 @@ func (c *Ctx) cmdPeek(args []string) int {
 		status, prompt = detect.Classify(j, status, term.Mode, term.Meta.Tty)
 	}
 
-	var body string
+	var body, altNext string
 	var trunc *output.TruncInfo
 	if diff && term.Alive {
 		out, err := c.Mux.CapturePane(term.PaneID, 0)
@@ -874,7 +874,10 @@ func (c *Ctx) cmdPeek(args []string) int {
 		if err != nil {
 			return c.muxErr(err)
 		}
-		body = trimTrailingBlank(shape.StripBoundary(out))
+		body = collapseBlankRuns(trimTrailingBlank(shape.StripBoundary(out)))
+		if s, err := c.Mux.PaneScreen(term.PaneID); err == nil && s.AltScreen {
+			altNext = altScreenNext(name, s.Mouse)
+		}
 	} else if !noLog {
 		raw, start, err := j.TailBytes(64 * 1024)
 		if err != nil {
@@ -899,6 +902,9 @@ func (c *Ctx) cmdPeek(args []string) int {
 		next = peekDiffNext(name, asS)
 	} else if noLog && !(screenFlag && term.Alive) {
 		next = noLogNext(name, term.Alive)
+	}
+	if altNext != "" {
+		next = append(next, altNext)
 	}
 	e := output.Envelope{
 		Status: string(status), Terminal: name, Mode: string(term.Mode),
@@ -1032,6 +1038,12 @@ func (c *Ctx) cmdSend(args []string) int {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
 	running := deriveTerminalStatus(j, term.Alive, term.Mode, term.Meta.Shell == "") == core.StatusRunning
+	// Wheel notches are encoded for the program's mouse mode before anything
+	// is sent, so a refusal sends nothing (see wheel.go).
+	wheel, rc, refused := c.wheelPayloads(name, term.PaneID, keys)
+	if refused {
+		return rc
+	}
 	// Only --text is matched: keys name keystrokes, not commands (see
 	// approval_gate.go for what the policy does not see).
 	if seen["text"] && text != "" {
@@ -1062,8 +1074,8 @@ func (c *Ctx) cmdSend(args []string) int {
 		}
 	}
 	if len(keys) > 0 {
-		if err := c.Mux.SendKeys(term.PaneID, keys...); err != nil {
-			return c.muxErr(err)
+		if rc, failed := c.sendKeySeq(term.PaneID, keys, wheel); failed {
+			return rc
 		}
 	}
 	if enter {
@@ -1424,7 +1436,7 @@ var (
 func validKey(k string) bool {
 	switch k {
 	case "Enter", "Escape", "Tab", "Space", "Up", "Down", "Left", "Right",
-		"Home", "End", "PPage", "NPage", "BSpace", "DC":
+		"Home", "End", "PPage", "NPage", "BSpace", "DC", keyWheelUp, keyWheelDown:
 		return true
 	}
 	return fKeyRe.MatchString(k) || ctrlRe.MatchString(k) || metaKey.MatchString(k)
@@ -1434,7 +1446,7 @@ func validKey(k string) bool {
 // mistake is passing a plain character (--key q) where --text belongs; lead
 // with that fix before listing the valid key names.
 func keyHint(k string) string {
-	const valid = "valid keys: Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC F1-F12 C-a..C-z M-a..M-z"
+	const valid = "valid keys: Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC F1-F12 C-a..C-z M-a..M-z WheelUp WheelDown"
 	if r := []rune(k); len(r) == 1 && unicode.IsPrint(r[0]) && r[0] != ' ' {
 		return fmt.Sprintf("use --text %s to type the character %s (then --enter if needed); %s", k, k, valid)
 	}
