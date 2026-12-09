@@ -155,7 +155,7 @@ pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no
 - `--cwd D` — working directory (defaults to the current directory).
 - `--cmd "..."` — run a shell command line instead of an interactive shell (`/bin/sh -lc` on Unix). Such a terminal is driven with `send`/`peek`, not `run`. On Windows the command runs through the terminal's shell: PowerShell `-EncodedCommand`, `cmd /s /c`, or `bash -lc` for Git Bash.
 - `-- <program> [args...]` — v1.9.0+: run this program with exactly these arguments, with no shell in between (see [Program terminals](#program-terminals)). Mutually exclusive with `--cmd`.
-- `--size COLSxROWS` — v1.9.0+: the terminal's own size (columns 10-1000, rows 2-1000), e.g. `120x40`.
+- `--size COLSxROWS` — v1.9.0+ (built-in), v1.11.0+ (tmux): the terminal's own size (columns 10-1000, rows 2-1000), e.g. `120x40`.
 - `--env-stdin` — v1.9.0+: read the program's environment from stdin instead of inheriting this command's.
 - `--bare` — v1.9.0+: add none of pairmux's own variables to the program's environment. Program terminals only.
 - `--no-log` — v1.9.0+: keep no output history on disk. Program terminals only.
@@ -207,9 +207,28 @@ pairmux --json new --name argv --size 120x40 -- /bin/sh -c 'printf "<%s>\n" "$@"
 
 **`--size COLSxROWS`.** The terminal starts at this size — the program's first look at its terminal
 sees it — and returns to it whenever nobody attached is sizing it: after the last `attach`
-detaches, and when a TUI preview's fit ends. Without it that size is 220x50. Built-in backend only:
-tmux sizes every window of its session from the client that attached last and cannot return a
-window to a size of its own, so on tmux `--size` fails with `E_BAD_ARGS` and creates nothing.
+detaches, and when a TUI preview's fit ends. Without it that size is 220x50. While a human is
+attached their terminal sizes it, as for any other terminal.
+
+On tmux (v1.11.0+; earlier versions refuse `--size` with `E_BAD_ARGS`) the window is resized before
+the program starts, the size is recorded in the window option `@pairmux_size`, and a
+`client-detached` hook on the `pairmux` session puts it back once no client is left — after a
+detach and after a client that was killed. Each sized window has its own entry in the hook array,
+`client-detached[1000+N]` for window `@N`; `kill` removes it, and entries of windows that ended on
+their own are dropped the next time a sized terminal is created. With tmux, an `--ignore-size`
+client attached alone sizes the window like any client (see [attach](#attach)).
+
+A tall size suits another coding agent's terminal UI (Claude Code, Codex, Gemini CLI, OpenCode, …),
+which runs on the alternate screen with no scrollback: at `--size 160x200` the recent exchange stays
+on the screen, and `peek --screen` shows it whole.
+
+```bash
+pairmux new --name worker --size 160x200 -- claude
+pairmux send worker --text "Review the diff in src/" --enter
+pairmux wait worker --stable 1500 --timeout 600s
+pairmux peek worker --screen      # the whole turn; blank rows above the input box fold into one line
+pairmux send worker --key WheelUp --key WheelUp   # older turns, then peek --screen again
+```
 
 **`--env-stdin`.** The program's base environment is read from stdin as NUL-separated `KEY=VALUE`
 records (a trailing NUL is allowed; empty input is an empty environment; a later record for a key
@@ -376,7 +395,7 @@ pairmux peek <name> [--screen | --diff [--as ID] | --tail N]
 - (default) — read at most the final 64 KiB of the raw journal, shape it, and return its tail.
   `--tail N` sets how many lines (default 60). A skipped byte prefix is reported as
   `truncated.omitted_bytes`, with `pairmux log NAME --range 1:end` as the recovery command.
-- `--screen` — a live render of the current viewport (useful for full-screen TUIs): tmux `capture-pane -p` on the tmux backend, and the built-in virtual screen with the same semantics on the built-in backend.
+- `--screen` — a live render of the current viewport (useful for full-screen TUIs): tmux `capture-pane -p` on the tmux backend, and the built-in virtual screen with the same semantics on the built-in backend. Trailing blank rows are dropped. v1.11.0+: each run of 6 or more blank (empty or whitespace-only) rows, leading ones included, is replaced by one line `… N blank rows …`, in the text and in JSON `output` alike (`--diff` is unchanged and keeps its row numbers). When the program is on the alternate screen, which keeps no scrollback, `next` adds how to see older output: `pairmux send NAME --key WheelUp` (if the program enabled mouse reporting; else `--key PPage`), then `peek --screen` again; `WheelDown`/`NPage` or typing returns to the bottom.
 - v1.9.0+: a live terminal's reply carries `pid`, `cols` and `rows`; a dead one's carries `exit`
   when its end was recorded (see [Program terminals](#program-terminals)). A terminal created with
   `--no-log` has no output tail: `output` is empty and `next` points at `--screen`.
@@ -574,7 +593,16 @@ pairmux send <name> --hex HEX...
 - `--text S` — text delivered literally (via `send-keys -l` on the tmux backend); pairmux does no
   further shell expansion or key interpretation. The shell launching pairmux still expands its own arguments, so
   quote them when necessary (for example, `--text '$HOME'` sends the six literal characters).
-- `--key K` — a named key; repeatable. Allowed: `Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`.
+- `--key K` — a named key; repeatable. Allowed: `Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, and v1.11.0+ `WheelUp` `WheelDown`.
+- `--key WheelUp` / `--key WheelDown` — v1.11.0+: one mouse-wheel notch at the centre of the screen,
+  for a program that enabled mouse reporting — how an agent's terminal UI on the alternate screen is
+  scrolled back. The event is encoded as the program asked: SGR (`ESC[<64;X;YM`, 65 for down) with
+  mode 1006, URXVT with 1015, UTF-8 coordinates with 1005, else X10 (`ESC[M` and three bytes, a
+  coordinate past 223 clamped to 223, still inside the screen). A built-in server started by an
+  older pairmux does not report the encoding; SGR is assumed there, as every current full-screen
+  program that enables mouse reports asks for it. It is sent as exact bytes, in order with the other
+  keys. A program that has not enabled mouse reporting would read the event as typed text, so the
+  send fails with `E_BAD_ARGS`, sends nothing, and the hint points at `--key PPage`/`NPage`.
 - `--enter` — append a final Enter.
 - `--hex HEX...` — v1.9.0+: deliver exact bytes instead. Every argument after `--hex`, up to the next flag, is
   an even-length hex string (upper or lower case), and their bytes are sent concatenated in order:
@@ -818,7 +846,8 @@ pairmux attach [name] [--ignore-size | --stream] [--quiet]
 window first; the pairmux process is replaced with tmux. Detach with tmux's configured binding
 (default `Ctrl-b d`). Refuses when already inside tmux: a human already in tmux must detach to an
 outer shell or use another terminal, because `switch-client` cannot cross from another tmux server
-to pairmux's named socket.
+to pairmux's named socket. While attached, windows follow the human's terminal size; a terminal
+created with `new --size` (v1.11.0+) returns to its own size once the last client has left.
 
 **Built-in backend.** Attaches *this* terminal straight to the pane — no session or window list, no
 status bar — on the alternate screen, so the human's own scrollback is preserved.

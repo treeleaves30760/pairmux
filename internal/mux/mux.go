@@ -76,7 +76,7 @@ type NewWindowReq struct {
 	// Cols x Rows, when set, is the size the pane starts at — its program's
 	// first look at its terminal sees it — and returns to whenever nobody
 	// attached is sizing it. 0 picks the backend's default. A backend that
-	// cannot do this returns ErrSizeUnsupported (tmux).
+	// cannot do this returns ErrSizeUnsupported.
 	Cols, Rows int
 	// BaseEnv, when non-nil, replaces the calling process's environment as the
 	// one Env is added to; an empty non-nil slice is an empty environment.
@@ -170,7 +170,20 @@ type ScreenInfo struct {
 	Mouse        bool // the program asked for mouse reports
 	Attached     int  // humans attached (tmux: clients on the session)
 	Fitted       bool // a FitPane is in effect
+	// MouseEncoding is how the program asked for mouse reports to be
+	// encoded: MouseSGR (1006), MouseUTF8 (1005), MouseURXVT (1015) or
+	// MouseX10 (none of those). "" means unknown: a built-in server started
+	// by an older pairmux, which does not report it.
+	MouseEncoding string `json:",omitempty"`
 }
+
+// Mouse report encodings (ScreenInfo.MouseEncoding).
+const (
+	MouseX10   = "x10"
+	MouseUTF8  = "utf8"
+	MouseSGR   = "sgr"
+	MouseURXVT = "urxvt"
+)
 
 // FitLease is how long a built-in fit lasts without being renewed. A TUI
 // renews the fit of the pane it previews well within it.

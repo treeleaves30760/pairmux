@@ -19,7 +19,8 @@ than attach/detach itself, is the explicit hand-back signal.
   - **tmux:** a tmux client focused on `name`; detach with tmux's configured binding (default
     `Ctrl-b d`). It refuses to nest inside tmux: if already inside tmux, detach to the outer shell or
     use another terminal before running `attach`, because `switch-client` cannot cross to pairmux's
-    separate named socket.
+    separate named socket. A terminal created with `new --size` (v1.11.0+ on tmux) goes back to its
+    own size once the last client has left.
   - **built-in:** your terminal attaches straight to the pane, with no session or window list and no
     status bar, on the alternate screen so your own scrollback survives. `Ctrl-b d` detaches,
     `Ctrl-b Ctrl-b` sends a literal `Ctrl-b`, and other keys after `Ctrl-b` are dropped. With no

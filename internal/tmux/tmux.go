@@ -170,20 +170,38 @@ type NewWindowReq = mux.NewWindowReq
 // the helper (a library user or a test binary) falls back to passing r.Env
 // with -e over the server's environment.
 //
-// A size of the pane's own (r.Cols/Rows) is refused with ErrSizeUnsupported:
-// one tmux session holds every terminal and sizes its windows from whichever
-// client attached last, so a size could be given at start but not returned to
-// once a human detaches. r.ExitFile is ignored: tmux removes a pane whose
-// program exits, and with it how the program ended. r.HoldOutput is refused
-// with ErrHoldOutputUnsupported: tmux reads a pane's output from its start.
+// A size of the pane's own (r.Cols/Rows) is pinned on its window before this
+// returns, so a gated program's first look already sees it (see size.go).
+// r.ExitFile is ignored: tmux removes a pane whose program exits, and with it
+// how the program ended. r.HoldOutput is refused with
+// ErrHoldOutputUnsupported: tmux reads a pane's output from its start.
 func (c *Client) NewWindow(r NewWindowReq) (string, error) {
-	if r.Cols != 0 || r.Rows != 0 {
-		return "", fmt.Errorf("tmux: new-window: %w", mux.ErrSizeUnsupported)
-	}
 	if r.HoldOutput {
 		return "", fmt.Errorf("tmux: new-window: %w", mux.ErrHoldOutputUnsupported)
 	}
-	args := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", core.SessionName + ":", "-n", r.Name}
+	sized := r.Cols > 0 || r.Rows > 0
+	if sized && (r.Cols <= 0 || r.Rows <= 0) {
+		return "", fmt.Errorf("tmux: new-window: bad size %dx%d", r.Cols, r.Rows)
+	}
+	format := "#{pane_id}"
+	if sized {
+		format = "#{pane_id} #{window_id}"
+	}
+	out, err := c.newWindow(r, format)
+	if err != nil || !sized {
+		return out, err
+	}
+	paneID, windowID, _ := strings.Cut(out, " ")
+	if err := c.pinSize(paneID, windowID, r.Cols, r.Rows); err != nil {
+		_ = c.KillWindowOf(paneID)
+		return "", err
+	}
+	return paneID, nil
+}
+
+// newWindow runs new-window, printing format (trimmed) for the new pane.
+func (c *Client) newWindow(r NewWindowReq, format string) (string, error) {
+	args := []string{"new-window", "-d", "-P", "-F", format, "-t", core.SessionName + ":", "-n", r.Name}
 	if r.Dir != "" {
 		args = append(args, "-c", r.Dir)
 	}
@@ -369,15 +387,50 @@ func (c *Client) ListManaged() ([]PaneInfo, error) {
 	return infos, nil
 }
 
+// killFormat lists a window's panes before KillWindowOf kills it: each
+// pane's program (for the hang-up, see procs.go), and the window's id and
+// pinned size (for its detach hook, see size.go).
+const killFormat = "#{pane_pid} #{window_id} #{" + optSize + "}"
+
 // KillWindowOf kills the window containing the given pane, and then the
-// process group of each of its panes' programs (see procs.go).
+// process group of each of its panes' programs (see procs.go). A window
+// with a size of its own loses its detach hook first.
 func (c *Client) KillWindowOf(paneID string) error {
-	groups := c.paneGroups("-t", paneID)
-	if _, err := c.run("kill-window", "-t", paneID); err != nil {
+	var groups []int
+	args := []string{"kill-window", "-t", paneID}
+	if out, err := c.run("list-panes", "-t", paneID, "-F", killFormat); err == nil {
+		pids, windowID, pinned := parseKillPanes(out)
+		if c.procs != nil {
+			groups = c.procs.groups(pids)
+		}
+		if pinned {
+			if hook, ok := sizeHook(windowID); ok {
+				args = append([]string{"set-hook", "-u", "-t", core.SessionName, hook, ";"}, args...)
+			}
+		}
+	}
+	if _, err := c.run(args...); err != nil {
 		return err
 	}
 	c.hangUp(groups)
 	return nil
+}
+
+// parseKillPanes reads killFormat lines: every pane's pid, the window's id,
+// and whether the window has a size of its own.
+func parseKillPanes(out string) (pids []int, windowID string, pinned bool) {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		if pid, err := strconv.Atoi(f[0]); err == nil && pid > 0 {
+			pids = append(pids, pid)
+		}
+		windowID = f[1]
+		pinned = pinned || len(f) > 2
+	}
+	return pids, windowID, pinned
 }
 
 // AttachArgv returns the argv a caller would exec to attach interactively.

@@ -18,26 +18,26 @@ import (
 
 // TestNewWindowOwnSize — NewWindowReq.Cols/Rows.
 //
-// Contract: a backend either starts the pane at that size — its program's
-// first look at the terminal sees it, and the pane is listed at it — or
-// refuses with ErrSizeUnsupported and creates nothing (deviation
-// size-of-its-own: tmux refuses).
+// Contract: the pane starts at that size — its program's first look at the
+// terminal sees it, and the pane is listed at it — and returns to it after a
+// fit ends. Both backends agree.
 func TestNewWindowOwnSize(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *endpoint) {
 		dump := filepath.Join(e.dir, "env.json")
-		p, err := e.tryCreate(t, "sized", fixture("env", dump), func(o *createOpts) { o.cols, o.rows = 120, 40 })
-		differ(t, e, "size-of-its-own", "NewWindow with a size", errClass(err), "ErrSizeUnsupported", "nil")
-		if err != nil {
-			panes, lerr := e.m.ListManaged()
-			same(t, e, "panes after a refused size", fmt.Sprint(len(panes), lerr), "0 <nil>")
-			return
-		}
+		p := e.create(t, "sized", fixture("env", dump), func(o *createOpts) { o.cols, o.rows = 120, 40 })
 		d := readEnvDump(t, dump)
 		same(t, e, "size the program started at", [2]int{d.Cols, d.Rows}, [2]int{120, 40})
 		info, _ := e.listed(t, p.id)
 		same(t, e, "listed size", [2]int{info.Cols, info.Rows}, [2]int{120, 40})
 		s, err := e.m.PaneScreen(p.id)
 		same(t, e, "PaneScreen size", fmt.Sprint(s.Cols, s.Rows, err), "120 40 <nil>")
+
+		same(t, e, "fit", fmt.Sprint(e.m.FitPane(p.id, 80, 24)), "<nil>")
+		s, err = e.m.PaneScreen(p.id)
+		same(t, e, "fitted size", fmt.Sprint(s.Cols, s.Rows, err), "80 24 <nil>")
+		same(t, e, "unfit", fmt.Sprint(e.m.UnfitPane(p.id)), "<nil>")
+		s, err = e.m.PaneScreen(p.id)
+		same(t, e, "size after the fit", fmt.Sprint(s.Cols, s.Rows, err), "120 40 <nil>")
 	})
 }
 

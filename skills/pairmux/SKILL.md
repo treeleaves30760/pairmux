@@ -39,8 +39,8 @@ tool. A long **non-interactive** build/test needing no live state or human often
 Use the installed CLI: `pairmux version`, then `pairmux doctor` (first line: backend). Auto uses tmux
 3.2+ on Unix when available, else built-in PTYs (a running built-in endpoint stays built-in unless tmux
 runs there too); Windows uses built-in ConPTY (10 1809+). Details: [commands.md](references/commands.md).
-**v1.8.0+** adds `wait --stable`, `peek --diff`, approval holds and off-desk `--notify`. If an older CLI
-rejects the flag (`E_BAD_ARGS`), fall back: `--stable` → `--idle`/future `--pattern`; `peek --diff` → `peek --screen`.
+**v1.8.0+** adds `wait --stable`, `peek --diff`, approval holds, off-desk `--notify`; **v1.11.0+** `new --size` on tmux, `send --key WheelUp`.
+If an older CLI rejects the flag (`E_BAD_ARGS`), fall back: `--stable` → `--idle`/future `--pattern`; `peek --diff` → `peek --screen`; drop `--size`; `WheelUp` → `PPage`.
 
 If missing, recommend `uv tool install pairmux` (Python 3.9+). `pairmux update` (v0.6.0+, only with
 explicit user authorization) updates a verified persistent uv install; others refuse with `E_UPDATE`
@@ -60,7 +60,7 @@ key-by-key readers (OpenSSH, `getpass`) are detected by wording only: a quiet cr
 |------|--------|--------------|
 | **Shell** — sequential commands sharing state | `pairmux new --name build` | `run`; `wait --done` for command completion |
 | **Program** — known REPL/TUI/server | `pairmux new --name repl --cmd "python3"` | `send` + `peek`; `wait --idle`, future `--pattern`, or explicit `--note` |
-| **Full-screen program** — another agent's UI, TUI | `pairmux new --name ui --cmd "codex"` | `send`; `wait --stable 1500`; `peek --diff` (changed rows only) |
+| **Full-screen program** — another agent's UI, TUI | `pairmux new --name ui --size 160x200 --cmd "codex"` | `send`; `wait --stable 1500`; `peek --diff` (changed rows only); older turns: `send --key WheelUp`, `peek --screen` |
 
 `run` and `wait --done` are **shell-only**: a `--cmd` terminal reports `mode:"sentinel"` but has no shell
 completion marks. Program exit is `dead`, not `done`; an idle/prompt observation is not a completed REPL turn.
@@ -144,7 +144,7 @@ you stand you may drive your layer and everything below it, addressed by path (`
 anything above or beside it** — such calls fail with `E_SCOPE` by design; never unset
 `PAIRMUX_SCOPE` or swap `--socket`/`PAIRMUX_SOCKET` to get around it. The one upward channel is
 `pairmux report "<outcome>"`, a note on your own row your creator reads or waits on with
-`wait <name> --note`. Agent CLIs are program terminals: `new --cmd "codex"`, check startup with `peek`,
+`wait <name> --note`. Agent CLIs are program terminals: `new --size 160x200 --cmd "codex"` (tall, so `peek --screen` shows whole turns), check startup with `peek`,
 `send` the task (include "run `pairmux report` when done"), then `wait a,b --note` — or watch the
 whole subtree with `events --tree --wait` instead of polling. Mid-turn, `wait a --stable 1500 --timeout 600s`
 returns once its screen stops changing (a spinner means still working; mask rows that change while idle
@@ -198,7 +198,7 @@ pairmux peek repl
 
 | command | purpose |
 |---------|---------|
-| `new [--name N] [--cwd D] [--cmd "..."]` | shell, or known program entrypoint |
+| `new [--name N] [--cwd D] [--size COLSxROWS] [--cmd "..."]` | shell, or known program entrypoint (tall `--size` for agent UIs) |
 | `run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]` | shell command; block until done/input/timeout |
 | `wait <name>[,<name>...] [--done] [--idle MS] [--stable MS] [--pattern RE] [--note] [--human] [--notify] [--timeout 300s]` | race only requested conditions |
 | `peek <name> [--screen \| --diff \| --tail N]` | recent output/current screen/changed rows + derived state |

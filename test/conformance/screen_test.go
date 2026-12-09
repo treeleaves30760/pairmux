@@ -140,16 +140,17 @@ func TestCaptureAltScreenAndClear(t *testing.T) {
 // TestPaneScreen — PaneScreen.
 //
 // Contract: a new pane is 220x50, on the main screen, cursor visible, no
-// mouse reporting, nobody attached, not fitted; the mode flags follow what
-// the program sets (?1049 alternate screen, ?25 cursor, ?1000 mouse). A
-// pane that has gone is an error.
+// mouse reporting (the default X10 encoding), nobody attached, not fitted;
+// the mode flags follow what the program sets (?1049 alternate screen, ?25
+// cursor, ?1000 mouse, ?1006 SGR mouse encoding). A pane that has gone is an
+// error.
 func TestPaneScreen(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *endpoint) {
-		p, next := e.steps(t, "modes", "MODES-READY", "\x1b[?25l\x1b[?1000h\x1b[?1049hSET", "\x1b[?25h\x1b[?1000l\x1b[?1049lUNSET")
+		p, next := e.steps(t, "modes", "MODES-READY", "\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?1049hSET", "\x1b[?25h\x1b[?1000l\x1b[?1006l\x1b[?1049lUNSET")
 		e.waitScreen(t, p, "MODES-READY")
 		info, err := e.m.PaneScreen(p.id)
 		same(t, e, "PaneScreen error", err, error(nil))
-		same(t, e, "initial PaneScreen", info, mux.ScreenInfo{Cols: 220, Rows: 50})
+		same(t, e, "initial PaneScreen", info, mux.ScreenInfo{Cols: 220, Rows: 50, MouseEncoding: mux.MouseX10})
 		if runtime.GOOS != "windows" { // ConPTY decides which modes reach the host
 			checkModes(t, e, p, next)
 		}
@@ -166,11 +167,11 @@ func checkModes(t *testing.T, e *endpoint, p *pane, next func()) {
 	next()
 	e.waitScreen(t, p, "SET")
 	info, _ := e.m.PaneScreen(p.id)
-	same(t, e, "PaneScreen after setting modes", info, mux.ScreenInfo{Cols: 220, Rows: 50, AltScreen: true, CursorHidden: true, Mouse: true})
+	same(t, e, "PaneScreen after setting modes", info, mux.ScreenInfo{Cols: 220, Rows: 50, AltScreen: true, CursorHidden: true, Mouse: true, MouseEncoding: mux.MouseSGR})
 	next()
 	e.waitScreen(t, p, "UNSET")
 	info, _ = e.m.PaneScreen(p.id)
-	same(t, e, "PaneScreen after resetting modes", info, mux.ScreenInfo{Cols: 220, Rows: 50})
+	same(t, e, "PaneScreen after resetting modes", info, mux.ScreenInfo{Cols: 220, Rows: 50, MouseEncoding: mux.MouseX10})
 }
 
 // TestFit — FitPane, UnfitPane, and resize as the program sees it.
@@ -196,20 +197,20 @@ func TestFit(t *testing.T) {
 			return info
 		}
 		same(t, e, "FitPane(80, 24)", e.m.FitPane(p.id, 80, 24), error(nil))
-		same(t, e, "PaneScreen after fit", scr(), mux.ScreenInfo{Cols: 80, Rows: 24, Fitted: true})
+		same(t, e, "PaneScreen after fit", scr(), mux.ScreenInfo{Cols: 80, Rows: 24, Fitted: true, MouseEncoding: mux.MouseX10})
 		e.waitScreen(t, p, "SIZE 80x24")
 		got, _ := e.m.CapturePane(p.id, 0)
 		same(t, e, "rows captured after fit", len(lines(got)), 24)
 
 		same(t, e, "FitPane(100, 30)", e.m.FitPane(p.id, 100, 30), error(nil))
-		same(t, e, "PaneScreen after refit", scr(), mux.ScreenInfo{Cols: 100, Rows: 30, Fitted: true})
+		same(t, e, "PaneScreen after refit", scr(), mux.ScreenInfo{Cols: 100, Rows: 30, Fitted: true, MouseEncoding: mux.MouseX10})
 		e.waitScreen(t, p, "SIZE 100x30")
 
 		same(t, e, "UnfitPane()", e.m.UnfitPane(p.id), error(nil))
-		same(t, e, "PaneScreen after unfit", scr(), mux.ScreenInfo{Cols: 220, Rows: 50})
+		same(t, e, "PaneScreen after unfit", scr(), mux.ScreenInfo{Cols: 220, Rows: 50, MouseEncoding: mux.MouseX10})
 		e.waitScreen(t, p, "SIZE 220x50")
 		same(t, e, "UnfitPane() when not fitted", e.m.UnfitPane(p.id), error(nil))
-		same(t, e, "PaneScreen after a no-op unfit", scr(), mux.ScreenInfo{Cols: 220, Rows: 50})
+		same(t, e, "PaneScreen after a no-op unfit", scr(), mux.ScreenInfo{Cols: 220, Rows: 50, MouseEncoding: mux.MouseX10})
 
 		same(t, e, "FitPane(0, 10) error class", errClass(e.m.FitPane(p.id, 0, 10)), "error")
 		same(t, e, "FitPane(10, -1) error class", errClass(e.m.FitPane(p.id, 10, -1)), "error")

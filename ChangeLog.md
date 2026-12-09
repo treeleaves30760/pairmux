@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-09
+
+pairmux 1.11.0 is for agents that drive another coding agent's terminal UI. `new --size` now works
+on tmux too, so a Claude Code or Codex started with `--size 160x200` keeps a whole recent exchange
+on its screen, and `peek --screen` folds the long empty stretch such a screen has into one
+`… N blank rows …` line. `send --key WheelUp`/`WheelDown` scroll a full-screen program back to
+turns that scrolled off, and `peek --screen` says how when it looks at an alternate screen.
+
+### Added
+
+- **`new --size COLSxROWS` works on tmux.** It was refused there with `E_BAD_ARGS`; it now has the
+  built-in backend's meaning on both: the program starts at that size and the terminal returns to it
+  whenever nobody attached is sizing it. On tmux the window is resized before the program is let
+  start (so its first look sees the size) and let follow its clients again, the size is recorded in
+  the window option `@pairmux_size`, and a `client-detached` hook on the session restores it once no
+  client is left — after `Ctrl-b d` and after a client whose process was killed. Each sized window
+  has its own hook entry, `client-detached[1000+N]` for window `@N`, which `kill` removes; entries
+  of windows that ended on their own are dropped when the next sized terminal is created. A TUI
+  preview fit that ends returns such a window to its own size, not to the size it had when the fit
+  began. Meant above all for driving another coding agent: `pairmux new --name worker --size
+  160x200 -- claude` keeps a whole recent exchange on its alternate screen, which has no scrollback.
+- **`send --key WheelUp` / `--key WheelDown` scroll a program with the mouse wheel.** One notch at
+  the centre of the screen per key, repeatable and in order with the other keys, encoded the way
+  the program asked for mouse reports: SGR (1006), URXVT (1015), UTF-8 (1005) or X10, whose
+  coordinates past 223 are clamped (still inside the screen). This is how a coding agent's terminal
+  UI shows turns that scrolled off. A program that has not enabled mouse reporting would read the
+  event as typed text, so the send fails with `E_BAD_ARGS`, sends nothing, and points at
+  `--key PPage`/`NPage`. A built-in server started by an older pairmux does not report the
+  encoding, so SGR is assumed; one too old to report the screen at all fails with `E_TMUX`.
+  `mux.ScreenInfo` gains `MouseEncoding` (the built-in server's `screen` reply carries it).
+- **`peek --screen` tells how to see older output of a full-screen program.** When the program is on
+  the alternate screen, which keeps no scrollback, `next` gains one line: `pairmux send NAME --key
+  WheelUp` (or `--key PPage` without mouse reporting), then `peek --screen` again; `WheelDown`,
+  `NPage` or typing returns to the bottom.
+
+### Changed
+
+- **`peek --screen` folds long runs of blank rows.** Each run of 6 or more blank (empty or
+  whitespace-only) rows, leading ones included, is replaced by one line `… N blank rows …`, in the
+  text and in JSON `output` alike. A coding agent's UI on a tall screen pins its input box to the
+  bottom, which left a hundred empty rows between the conversation and the box. Trailing blank rows
+  are still dropped; `peek --diff` is unchanged and keeps its row numbers.
+- **The embedded skill teaches tall terminals for other agents.** `skills/pairmux/` is synced from
+  pairmux-skills: start an agent CLI with `--size 160x200`, read whole turns with `peek --screen`,
+  and scroll back with `send --key WheelUp` (or `PPage`).
+
 ## [1.10.0] - 2026-12-02
 
 pairmux 1.10.0 is for programs that embed pairmux and process what a terminal prints.
@@ -1520,7 +1566,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.11.0...HEAD
+[1.11.0]: https://github.com/treeleaves30760/pairmux/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/treeleaves30760/pairmux/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/treeleaves30760/pairmux/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/treeleaves30760/pairmux/compare/v1.7.0...v1.8.0

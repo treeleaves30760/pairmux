@@ -29,10 +29,10 @@ sub-agents. An agent switches to a pairmux tree only when you ask for it explici
 ## The parent's loop
 
 ```bash
-# One terminal per child, model stated explicitly
-pairmux new --name api --cwd ./services/api --cmd "claude --model <model-id>"
-pairmux new --name web --cwd ./web --cmd "codex --model <model-id>"
-pairmux peek api            # at its prompt, intended model in the banner, no dialog left
+# One tall terminal per child (v1.11.0+ on tmux), model stated explicitly
+pairmux new --name api --cwd ./services/api --size 160x200 --cmd "claude --model <model-id>"
+pairmux new --name web --cwd ./web --size 160x200 --cmd "codex --model <model-id>"
+pairmux peek api --screen   # at its prompt, intended model in the banner, no dialog left
 
 # Task + completion signal + permission to recurse, in one line
 pairmux send api --text "Implement GET /users with tests. When done run pairmux report \"<outcome; evidence; next step>\" and stop. If a part is big, start your own sub-agents the same way and fold their reports into yours." --enter
@@ -41,7 +41,8 @@ pairmux send api --text "Implement GET /users with tests. When done run pairmux 
 pairmux wait api,web --note --timeout 1800s
 pairmux events --tree --wait --status awaiting-input,dead --timeout 30m
 
-pairmux peek api            # read the report in notes, then check the evidence it names
+pairmux peek api --screen   # read the report in notes, then check the evidence it names
+                            # older turns: pairmux send api --key WheelUp, then peek --screen again
 pairmux kill api            # done: ends api and everything below it
 ```
 

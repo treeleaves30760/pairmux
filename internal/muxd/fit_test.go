@@ -198,3 +198,11 @@ func TestScreenReportsModes(t *testing.T) {
 		return err == nil && s.AltScreen && s.CursorHidden && s.Mouse
 	})
 }
+
+func TestMouseEncoding(t *testing.T) {
+	for mode, want := range map[int]string{0: mux.MouseX10, 1005: mux.MouseUTF8, 1006: mux.MouseSGR, 1015: mux.MouseURXVT, 1016: mux.MouseSGR} {
+		if got := mouseEncoding(mode); got != want {
+			t.Errorf("mouseEncoding(%d) = %q, want %q", mode, got, want)
+		}
+	}
+}

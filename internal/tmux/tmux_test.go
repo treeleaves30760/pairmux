@@ -98,11 +98,6 @@ func TestArgv(t *testing.T) {
 			call: func(c *Client) error { return c.SetPaneOption("%5", core.PaneOptName, "t1") },
 			want: []string{"tmux", "-L", "pairmux", "set-option", "-p", "-t", "%5", "@pairmux_name", "t1"},
 		},
-		{
-			name: "KillWindowOf",
-			call: func(c *Client) error { return c.KillWindowOf("%6") },
-			want: []string{"tmux", "-L", "pairmux", "kill-window", "-t", "%6"},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

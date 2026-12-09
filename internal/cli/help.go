@@ -88,7 +88,7 @@ var commandHelp = map[string]*cmdHelp{
 			hf("name", "N", "terminal name ([a-z0-9][a-z0-9_-]*, max 32 chars; default auto), or a\npath such as worker/lint to create it in that layer"),
 			hf("cwd", "D", "working directory (default: the current one)"),
 			hf("cmd", `"..."`, "run this shell command line instead of an interactive shell"),
-			hf("size", "COLSxROWS", "start at this size, and return to it when nobody attached sizes it\n(built-in backend only; e.g. 120x40)"),
+			hf("size", "COLSxROWS", "start at this size, and return to it when nobody attached sizes it\n(e.g. 120x40; 160x200 lets peek --screen show a coding agent's whole recent turn)"),
 			hf("env-stdin", "", "the program's environment is read from stdin as NUL-separated\nKEY=VALUE records, instead of inheriting this command's"),
 			hf("bare", "", "add none of pairmux's own variables (PAIRMUX_*, TERM, TMUX) to the\nprogram's environment: it is not told it runs in a pairmux terminal"),
 			hf("no-log", "", "keep no output history on disk (peek --screen, send, attach still work)"),
@@ -104,7 +104,7 @@ var commandHelp = map[string]*cmdHelp{
 	"peek": {usage: peekUsage,
 		about: "Show recent output and the derived status. Read-only: no lock, nothing recorded.",
 		flags: []helpFlag{
-			hf("screen", "", "the rendered screen (for full-screen programs) instead of the output tail"),
+			hf("screen", "", "the rendered screen (for full-screen programs) instead of the output tail;\n6+ blank rows in a row show as one \"… N blank rows …\" line"),
 			hf("diff", "", "the screen rows that changed since this caller's previous --diff"),
 			hf("as", "ID", "with --diff: whose previous look to compare with (default $PAIRMUX_PEEK_AS,\nthe pairmux terminal you run in, else default)"),
 			hf("tail", "N", "output lines to show (default 60)"),
@@ -127,7 +127,7 @@ var commandHelp = map[string]*cmdHelp{
 		about: "Deliver input to the program in a terminal: text, then keys, then Enter. No lock, so it\ncan answer a running program. At least one flag is required.",
 		flags: []helpFlag{
 			hf("text", "S", "literal text (no key names interpreted)"),
-			hf("key", "K", "a named key, repeatable: Enter Escape Tab Space Up Down Left Right Home End\nPPage NPage BSpace DC F1-F12 C-a..C-z M-a..M-z"),
+			hf("key", "K", "a named key, repeatable: Enter Escape Tab Space Up Down Left Right Home End\nPPage NPage BSpace DC F1-F12 C-a..C-z M-a..M-z; WheelUp WheelDown: one mouse\nwheel notch, for a program that enabled mouse reports (scrolls agents' TUIs back)"),
 			hf("enter", "", "press Enter last"),
 			hf("hex", "HEX...", "exact bytes instead: every argument up to the next flag is an even-length\nhex string (e.g. --hex 02 3a ff), sent concatenated with no key names, no newline\ntranslation and no UTF-8 check; not combined with the flags above"),
 		}},

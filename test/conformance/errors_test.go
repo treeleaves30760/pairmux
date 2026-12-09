@@ -146,8 +146,8 @@ func fakeTmuxDir(t *testing.T, e *endpoint) string {
 case "$3" in
 display)
 	case "$*" in
-	*window_width*) echo "%0|220 50 0 1 0 0 0" ;;
-	*) echo "%0|0 80x24" ;;
+	*window_width*) echo "%0|220 50 0 1 0 0 0 0 0" ;;
+	*) echo "%0|0|80x24|" ;;
 	esac ;;
 *) echo "unknown command: $3" >&2; exit 1 ;;
 esac
