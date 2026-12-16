@@ -288,6 +288,13 @@ func TestBareAgentHooks(t *testing.T) {
 	if row := lsRow(t, e, "host"); row.Agent == nil || row.Agent.State != "idle" {
 		t.Errorf("ls row agent = %+v, want idle", row.Agent)
 	}
+	// A host that polls its one terminal with peek reads the same there.
+	if env, code := pmx(t, e, "peek", "host"); code != 0 || env.Agent == nil || env.Agent.Tool != "claude" || env.Agent.Hooks != "active" || env.Agent.State != "idle" {
+		t.Errorf("peek: code=%d agent=%+v, want claude, active, idle", code, env.Agent)
+	}
+	if env, _ := pmx(t, e, "peek", "asis"); env.Agent == nil || env.Agent.Hooks != "none" || env.Agent.State != "" {
+		t.Errorf("peek without hooks: agent=%+v", env.Agent)
+	}
 	for _, ev := range readEvents(t, e, "host") {
 		if strings.Contains(ev.Text, "SECRET-WORDS") || ev.File != "" {
 			t.Errorf("a --no-log terminal kept the agent's words: %+v", ev)

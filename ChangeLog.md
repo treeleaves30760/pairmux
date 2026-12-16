@@ -45,7 +45,8 @@ CLI rather than guessed from the screen.
   message in `<terminal dir>/turns/`. Nothing is written outside the terminal's state directory,
   and the user's own hooks keep running. The reply carries
   `"agent":{"tool":…,"hooks":"active"|"none"}`; `ls` shows `[claude working]`, `[codex idle]`,
-  `[agy blocked]` and its JSON rows carry `agent.state`. `--no-agent-hooks` and
+  `[agy blocked]` and its JSON rows carry `agent.state`; `peek --json` carries the same `agent`
+  object, for a host that polls one terminal. `--no-agent-hooks` and
   `PAIRMUX_AGENT_HOOKS=0` start the program exactly as given. So does `--bare`, unless the host
   adds `--agent-hooks`: each hook command names its terminal's state directory, so the hooks
   need nothing in the program's environment. On a `--no-log` terminal they record that a turn

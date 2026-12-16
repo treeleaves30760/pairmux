@@ -949,6 +949,9 @@ func (c *Ctx) cmdPeek(args []string) int {
 		Status: string(status), Terminal: name, Mode: string(term.Mode),
 		Output: body, Truncated: trunc, Notes: readUnseenNotes(j),
 		Next: appendGuard(next, j, name),
+		// What ls says of the terminal's agent, for a caller that watches
+		// one terminal and has no use for the list.
+		Agent: agentInfo(term.Meta, term.Alive, j),
 	}
 	describeTerminal(&e, term)
 	return c.emit(e)

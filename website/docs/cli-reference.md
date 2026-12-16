@@ -203,6 +203,8 @@ pairmux peek worker --screen
 For example, `"agent":{"tool":"claude","hooks":"active"}` means that `new` configured this
 run to report turns. This field is independent of `mode:"sentinel"`, which describes shell
 completion. When `agent.hooks` is `none`, `next` explains why while the terminal is live.
+`ls` rows and `peek` carry the same object, with `agent.state` (`working`, `idle`, `blocked`)
+once the CLI has reported: a host that polls one terminal with `peek` needs no second call.
 An unrecognised program has no `agent` field.
 
 - **Direct launch.** Pairmux recognises the program basename `claude`, `codex` or `agy`,

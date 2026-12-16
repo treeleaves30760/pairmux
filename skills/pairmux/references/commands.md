@@ -142,7 +142,7 @@ pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--no-agent-hooks] [--cmd ".
   On Unix, `--cmd` must be one command of literal words. It can start with assignments, `exec`
   or `env -u NAME KEY=value`. Expansions, pipes, redirects and chained commands run unchanged
   without an `agent` field. On Windows only Codex gets hooks, started as `-- codex`.
-- Inspect `agent.hooks` on `new` or `ls`. `active` means pairmux added hooks for that run only.
+- Inspect `agent.hooks` on `new`, `ls` or `peek`. `active` means pairmux added hooks for that run only.
   The user's config stays untouched. `none` means the CLI was recognised but hooks were
   disabled or could not be installed. Read `next` for the reason. `--no-agent-hooks` (program
   terminals only) and `PAIRMUX_AGENT_HOOKS=0` disable them. A `--bare` program is started as given and gets
