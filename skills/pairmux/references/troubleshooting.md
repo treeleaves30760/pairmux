@@ -5,7 +5,10 @@ usually tells you the fix — read it first.
 
 ## E_BUSY — the terminal is taken
 
-Two causes, same code:
+**`tell` or `ask` found a busy agent** (v1.12.0+). Check `pairmux peek worker --screen`.
+For a turn in progress, use `pairmux wait worker --turn`. For a permission prompt, resolve it
+first. Use `--steer` only for deliberate input into the current turn. Claude Code can interpret
+text at a permission prompt as a refusal with feedback. Other causes of `E_BUSY` follow.
 
 **A command is still running** — you tried a second `run` (or `run` while a prior command is going):
 ```json
@@ -26,9 +29,31 @@ stopped; every `run`/`send --text` there is refused until a human decides:
 Follow `next`: block on the handoff wait. Do not retry, and do not run the held command in another
 terminal or your own shell. See [collaboration.md](collaboration.md#approval-holds).
 
-`E_BUSY` returns **immediately** — pairmux never queues. Inspect `ls`/`peek`/`log`, then use an
+Pairmux does not queue tasks on `E_BUSY`. Inspect `ls`/`peek`/`log`, then use an
 appropriate blocking wait (`--done --idle 800` for the current shell command) or another terminal.
 Do not build a sleep/retry polling loop. `ls` shows the holder pid inline.
+
+## `pasted` — Enter was withheld (v1.12.0+)
+
+`tell` or `ask` could not see the paste appear. Run `pairmux peek worker --screen`. If the
+message is waiting in the input box, use `pairmux send worker --enter` once, then
+`pairmux wait worker --turn`. Otherwise check for a startup menu or dialog before retrying.
+
+## `blocked` — the worker needs a decision (v1.12.0+)
+
+Check `output` if present and `pairmux peek worker --screen`. Answer only an authorised prompt or use
+`pairmux wait worker --human --notify`. Resume `wait worker --turn` after the decision. If a
+human refused a Claude Code request in the pane, the block can outlive the prompt. Confirm
+the composer is ready before sending the next task with `tell worker --steer "…"`. Codex
+does not report permission prompts. Check its screen on `timeout`.
+
+## `hooks: none` — no turn events (v1.12.0+)
+
+Read `new`'s `next`. Check `--no-agent-hooks`, `PAIRMUX_AGENT_HOOKS=0`, `--bare` without `--agent-hooks`, and conflicting
+settings such as a per-run Codex `notify` or agy `statusLine`. With no `agent` field, try a direct
+`new --name worker -- claude` launch in a fresh terminal. For the current terminal, `wait --turn`
+uses 2 s of screen stability. Inspect `peek worker --diff` or tune `wait worker --stable 1500`.
+A quiet screen alone cannot establish success.
 
 ## A hung / stuck command
 
@@ -136,9 +161,10 @@ journal secrecy. Never put credentials in notes. See [collaboration.md](collabor
 
 ## A note from inside a pane says E_NO_TERMINAL or wakes the wrong waiter
 
-`PAIRMUX_SOCKET` inside the pane is its child layer, not its owner. Use `pairmux report "turn complete"`,
-which writes to the pane's own row in the owner's layer; its coordinator waits with
-`pairmux wait worker --note`. See [the runnable recipe](collaboration.md#reporting-from-inside-a-pane).
+Inside the pane, `PAIRMUX_SOCKET` points to its child layer. For an unsolicited update, use
+`pairmux report "The API schema changed"`. It leaves a note on the worker's row in the owner's
+layer. The owner uses `pairmux wait worker --note` for that update and `wait worker --turn` for
+the agent's answer. See [the runnable recipe](collaboration.md#reporting-from-inside-a-pane).
 
 ## E_SCOPE — a layer outside your scope
 
@@ -262,8 +288,9 @@ shows total retained bytes and the largest terminals.
 ## Sentinel mode / `--cmd` terminals
 
 A terminal created with `--cmd` reports `mode:"sentinel"` but is a **program**, not a shell:
-`run` and `wait --done` return `E_BAD_ARGS`. Use `send`/`peek`, `--idle`, future `--pattern`, or a
-`--note` the program leaves with `pairmux report`. Its exit is `dead`, not `done`.
+`run` and `wait --done` return `E_BAD_ARGS`. For a coding agent use `ask` or `tell` and `wait --turn`
+(v1.12.0+). For other programs use `send`/`peek`, `--idle`, a future `--pattern` or an explicit
+`report` with `wait --note`. Program exit gives `dead`.
 
 An unknown interactive **shell**, or a shell whose OSC 133 probe failed, can also report `sentinel`.
 There, injected markers still support `run`/`--done`: POSIX-like shells carry `$?`, Fish uses `$status`,

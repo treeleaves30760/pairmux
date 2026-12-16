@@ -39,6 +39,9 @@ type Ctx struct {
 	// reporting marks a note sent upward by report, whose reply is for the
 	// reporter rather than the owner.
 	reporting bool
+	// asking marks the wait that ask runs after delivering its message: a
+	// reply judged by the screen carries the screen.
+	asking bool
 }
 
 // Main is the process entry point behind cmd/pairmux. It resolves global flags
@@ -97,7 +100,7 @@ func Main(args []string) int {
 // noTerminalCommand reports commands that work without a multiplexer.
 func noTerminalCommand(cmd string) bool {
 	switch cmd {
-	case "help", "--help", "-h", "version", "--version", "doctor", "skill", "setup", "update", "notify", "policy":
+	case "help", "--help", "-h", "version", "--version", "doctor", "skill", "setup", "update", "notify", "policy", "hook":
 		return true
 	}
 	return false
@@ -127,6 +130,12 @@ func (c *Ctx) dispatch(rest []string) int {
 		return c.cmdWait(args)
 	case "send":
 		return c.cmdSend(args)
+	case "tell":
+		return c.cmdTell(args, false)
+	case "ask":
+		return c.cmdTell(args, true)
+	case "hook":
+		return c.cmdHook(args)
 	case "log":
 		return c.cmdLog(args)
 	case "export":
@@ -319,8 +328,9 @@ agent commands:
   new   [--name N] [--cwd D] [--cmd "..." | -- PROG ARGS]  create a terminal   e.g. pairmux new --name build
   run   <name> "<cmd>" [--timeout 60s] [--head N] [--tail N]  run and wait      e.g. pairmux run build "make -j4"
   peek  <name> [--screen | --diff | --tail N]      recent output + status       e.g. pairmux peek build
-  wait  <name>[,<name>] [--idle MS] [--stable MS] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout D]  e.g. pairmux wait build --done
+  wait  <name>[,<name>] [--turn] [--idle MS] [--stable MS] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout D]  e.g. pairmux wait build --done
   send  <name> [--text S] [--key K] [--enter]      send input to a program      e.g. pairmux send build --text y --enter
+  ask   <name> <text...> | --file F                message a coding agent, wait, get its final message (tell: no wait)  e.g. pairmux ask worker "run the tests"
   log   <name> [--cmd N|--grep RE|--range A:B|A:end] bounded tail or selection  e.g. pairmux log build --cmd 2
   ls    [--tree] [--plain]                         list terminals + status      e.g. pairmux ls --tree
                            (list is an alias; at a human's terminal a bare ls opens the tui)

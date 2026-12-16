@@ -295,9 +295,9 @@ func TestHelpText(t *testing.T) {
 		t.Errorf("help should mention --json")
 	}
 	// 40, raised by one for each new command line since (notify: 41;
-	// approve/deny and policy: 43; export: 44).
-	if lines := strings.Count(s, "\n"); lines > 44 {
-		t.Errorf("help has %d lines, want <= 44", lines)
+	// approve/deny and policy: 43; export: 44; ask and tell: 45).
+	if lines := strings.Count(s, "\n"); lines > 45 {
+		t.Errorf("help has %d lines, want <= 45", lines)
 	}
 }
 

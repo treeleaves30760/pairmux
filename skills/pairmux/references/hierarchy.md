@@ -1,4 +1,4 @@
-# Driving other agents: layers, paths, scope and report
+# Driving other agents: turns, layers, paths, scope and report
 
 Read this when you start other coding agents (Claude Code, Codex, Gemini CLI, OpenCode, …) in
 pairmux terminals, when you were started in one yourself, or when a reply says `E_SCOPE`.
@@ -19,7 +19,8 @@ human (no scope) ── layer L0: lead
   layer L0. Such a call fails with `E_SCOPE`; that is the design, not a bug to work around.
 - **The top belongs to the human.** If you run in the human's own terminal (no `PAIRMUX_SCOPE`), you
   are the top: nothing else may drive you, and you may drive the whole tree.
-- **`report` is the only upward channel.** It leaves a note on your own row in your owner's layer.
+- **`report` is the only upward command.** It leaves a note on your own row in your owner's layer.
+  When your owner asks a question, the CLI can return your final message automatically.
 
 Check where you stand: inside a pairmux terminal `PAIRMUX_NAME` is your own name,
 `PAIRMUX_SCOPE` the highest layer you may address, and `PAIRMUX_OWNER_SOCKET` where `report` writes.
@@ -27,20 +28,24 @@ Never unset or rewrite `PAIRMUX_SCOPE`, `PAIRMUX_SOCKET` or `--socket` to escape
 
 ## Starting sub-agents (coordinator side)
 
+v1.12.0+. Start each worker in the directory it owns. Inspect `agent.hooks` in the `new`
+reply and check the screen before giving it work.
+
 ```bash
-pairmux new --name api --size 160x200 --cmd "codex" --cwd ./services/api   # one tall terminal per worker
-pairmux new --name web --size 160x200 --cmd "claude" --cwd ./web
-pairmux peek api --screen                                      # verify it started; read its first screen
-pairmux send api --text "Implement GET /users with tests. When done run: pairmux report \"<summary>\"" --enter
+pairmux --json new --name api --size 160x200 --cwd ./services/api -- codex
+pairmux --json new --name web --size 160x200 --cwd ./web -- claude
+pairmux peek api --screen
+pairmux peek web --screen
+pairmux ask api "Which tests cover GET /users? Give file names and missing cases."
 ```
 
-- Give each worker a precise task, its working directory, and how to signal completion — tell it to
-  run `pairmux report "<summary>"` (or put that in its stop hook). A quiet TUI is not a finished turn.
-- An agent CLI is a **program terminal**: drive it with `send`/`peek`/`wait --idle|--note|--pattern`
-  (v1.8.0+: `--stable`), never `run` or `wait --done`.
-- Before sending, `peek` to confirm the agent is at its input prompt (startup screens, trust dialogs,
-  login prompts). Answer non-secret dialogs once; hand credentials/logins to the human
-  (`wait <name> --human --notify`).
+- `ask` sends the task and waits for one turn. With active hooks, read the worker's final
+  message in `output`. The first message asks it to start with `DONE`, `BLOCKED` or `QUESTION`.
+  Check the evidence even if it says `DONE`. Use `--file brief.md` for a longer task.
+- An agent CLI is a **program terminal**. Use `ask`, `tell`, `peek` and `wait --turn`.
+  `run` and `wait --done` are for shells. Reserve `send` for keys and dialog answers.
+- Confirm the intended model and a ready input box. Answer a trust dialog only when authorised.
+  Hand credentials and login prompts to the human (`wait <name> --human --notify`).
 - **Give an agent CLI a tall screen** (`--size 160x200`; v1.11.0+ on tmux, v1.9.0+ on the built-in
   backend — an older tmux CLI refuses it with `E_BAD_ARGS`: drop it). Agent UIs (Claude Code, Codex,
   Gemini CLI, OpenCode, agy, …) run on the alternate screen with no scrollback: what scrolls off is
@@ -48,20 +53,32 @@ pairmux send api --text "Implement GET /users with tests. When done run: pairmux
   whole; the empty rows above the pinned input box fold into one `… N blank rows …` line. The size
   stays while nobody is attached; a human who attaches gets their own terminal's size, and the
   terminal returns to 160x200 when they leave.
-- **Older turns** live only inside the agent's UI: `pairmux send <name> --key WheelUp` (repeat it;
+- **Older screen content.** Use `pairmux send <name> --key WheelUp` (repeat it or use
   `--key PPage` if the program has no mouse reporting — the reply says so), then `peek <name> --screen`
   again. `--key WheelDown`/`NPage` or typing brings it back to the bottom. `peek --screen`'s `next`
   repeats this whenever a program on the alternate screen is shown.
 
 ## Waiting on workers
 
+Give independent tasks to workers in the same layer with `tell`, then collect the first answer.
+
 ```bash
-pairmux wait api,web --note --timeout 1800s     # first worker to report ends the wait; reply names it
-pairmux peek api                                # read its report in notes + its screen
+pairmux tell api "Add tests for the missing GET /users cases. Run them and give the results."
+pairmux tell web "Check how the users view handles an empty list. List affected files."
+pairmux wait api,web --turn --timeout 30m
 ```
 
-With several workers, do not loop over `peek`: one call blocks until anything in your subtree needs
-you, says which terminal, and what to run next:
+- Check each delivery. `delivered` confirms a turn. `sent` means pairmux pressed Enter
+  without confirmation. On `pasted` pairmux withheld Enter. Inspect `peek NAME --screen`.
+- `terminal` names the worker. On `turn-end` read `output`. On `turn-failed` inspect the error.
+  Follow `next` to wait for the others. Waiting again on the same name repeats the answer
+  until the next input. On `timeout` inspect the pane, then resume the wait without resending.
+- On `blocked` inspect the actual decision with `peek NAME --screen`. Hand it to the human if
+  needed. After the decision, resume `wait NAME --turn`. Codex reports only turn ends, so
+  check its screen on timeout. Never use `--steer` to dismiss a permission prompt blindly.
+- For a result a worker pushes up unasked with `pairmux report "…"`, use
+  `pairmux wait api,web --note`. For changes anywhere in the fleet use `events --tree --wait`.
+  Add `--status awaiting-input,dead` to focus on terminal prompts and exits.
 
 ```bash
 pairmux events --tree --wait --status awaiting-input,dead --timeout 30m
@@ -70,10 +87,11 @@ pairmux events --tree --wait --status awaiting-input,dead --timeout 30m
 
 Without `--status` the first change of any kind returns (a worker starting or finishing a command
 too); `--max N` collects N changes; on `timeout` repeat it with the longer deadline from `next`. Over
-MCP it is the `pairmux_events` tool. Keep `wait --note` for "this worker said it is done".
+MCP it is the `pairmux_events` tool. Omit the status filter to catch agent state changes too.
 
-To look at a worker's UI mid-turn without re-reading it whole (v1.8.0+), wait for its screen to
-settle, then read only what changed since your last look:
+**Without hooks.** With `agent.hooks` set to `none` or no `agent` field, `wait --turn` falls back to two
+seconds of screen stability. A paused tool can look idle. Inspect the result with `peek --diff`,
+or choose your own settling interval (v1.8.0+).
 
 ```bash
 pairmux wait web --stable 1500 --timeout 600s   # a spinner/timer keeps it waiting: still working
@@ -81,10 +99,9 @@ pairmux peek web --diff                         # first call: full screen; later
 ```
 
 Mask rows that change while the worker is idle (`--ignore-rows -1`, `--ignore '[0-9]+'`) or `--stable`
-never fires. `stable` is not a report: the worker's `pairmux report` (`wait --note`) remains the
-"done" signal. Your diffs are kept per caller, so another agent's `peek --diff` does not consume them;
-agents outside pairmux terminals that share one pass distinct `--as ID`. See
-[interactive.md](interactive.md#driving-another-agents-ui-send--stable--diff).
+never fires. Check the answer on screen. Diffs are per caller, so another agent's `peek --diff`
+does not consume yours. Agents outside pairmux terminals that share one pass distinct `--as ID`.
+See [interactive.md](interactive.md#driving-another-agents-ui).
 
 A worker's command can be held by the human's approval policy: its pane then shows the worker blocked
 on `wait --human`, and `ls --tree` flags the row with `approval`. You cannot approve it (`E_HUMAN_ONLY`):
@@ -116,13 +133,16 @@ of a single layer only (`wait api/tests,api/lint`).
 ```bash
 pairmux new --name tests                  # your own helper terminals: your layer
 pairmux run tests "pytest -q" --timeout 30s
-pairmux report "GET /users done; 6 tests pass; see services/api/users.py"
+# Push an early finding if the parent needs it before your final answer.
+pairmux report "The fixtures lack an empty list. I am adding one in tests/users.py."
 ```
 
-- `report` text is read by the agent that created you. Keep it to outcome, evidence, next step.
+- Answer the task in your final message. Give the outcome, the checks you ran and any open
+  question. Use `report` for a separate update your owner should see while the turn is running.
   Never put secrets in it.
-- You cannot attach, note, send or kill anything above you. If you need your coordinator, `report`
-  and stop; if you need a human, use a human handoff on your own terminal's prompt.
+- You cannot attach, note, send or kill anything above you. If you need the coordinator's
+  decision, end your turn with `QUESTION`. For a human decision, use a human handoff on
+  your own terminal's prompt.
 
 ## Ending work
 
@@ -150,33 +170,41 @@ pairmux", or 「使用 pairmux 來構建階層式的管理 Subagents」. Do not 
 
 Why users ask for it: native sub-agents are usually one level deep (a sub-agent cannot start its
 own). Here every node is a full agent CLI in its own terminal, so any node can open the next layer —
-a tree of arbitrary depth. The human can `attach` to any node and take over; results flow up only
-through `report`; control flows only down (`E_SCOPE` above or beside).
+a tree of arbitrary depth. The human can `attach` to any node and take over. The parent collects
+each final answer with `ask` or `wait --turn`. Only `report` can initiate a message upward, and
+control flows only down (`E_SCOPE` above or beside).
 
 ### Parent loop
 
+Replace `<model-id>` with a model the user chose for that worker.
+
 ```bash
-# 1. One terminal per child, with the model and flags stated explicitly (never rely on inheritance).
-#    Tall (--size 160x200) so peek --screen shows a whole turn; drop --size if an older CLI refuses it.
+# 1. Use separate directories and tall screens. Drop --size if an older CLI refuses it.
 pairmux new --name api --cwd ./services/api --size 160x200 --cmd "claude --model <model-id>"
 pairmux new --name web --cwd ./web --size 160x200 --cmd "codex --model <model-id>"
-# 2. Verify startup: at its input prompt, banner shows the intended model, no trust/login dialog left.
+# 2. Check each banner, model and input box.
 pairmux peek api --screen
-# 3. Hand over the task, the completion signal, and permission to recurse — one line.
-pairmux send api --text "Implement GET /users with tests. You are a pairmux sub-agent: when done run pairmux report \"<outcome; evidence; next step>\" and stop. If a part is big, start your own sub-agents the same way (pairmux new --name <n> --cmd \"<agent> --model <id>\"), wait for their reports and fold them into yours." --enter
-# 4. Block on reports instead of sleeping or polling peek.
-pairmux wait api,web --note --timeout 1800s
-pairmux events --tree --wait --status awaiting-input,dead --timeout 30m   # who needs attention, at any depth
-# 5. Read the report (notes) and check the evidence it names before trusting it.
-pairmux peek api --screen                 # older turns: pairmux send api --key WheelUp, then peek again
-# 6. Close finished children; kill also ends their subtree.
+pairmux peek web --screen
+# 3. Say whether the child may delegate further.
+pairmux tell api "Implement GET /users. You may ask a pairmux child to test it. Verify its results."
+pairmux tell web "Add the users view and test the empty state. Change only files under web."
+# 4. Check both delivery statuses and wait for the first result.
+pairmux wait api,web --turn --timeout 30m
+# 5. If api answered first, check its evidence and wait for web.
+pairmux wait web --turn --timeout 30m
+# 6. Once api and all its helpers are finished, close its subtree.
 pairmux kill api
 ```
 
-- A child's permission or trust prompt shows as `awaiting-input`: answer it only within what the
-  user authorized; otherwise hand it to the human (`wait <name> --human --notify`).
+- **A child whose CLI reports no turns** (`agent.hooks` is `none`, or pairmux does not know the CLI:
+  Gemini CLI, OpenCode, …): `wait --turn` only sees its screen settle. Put the report in its task —
+  "when done run `pairmux report "<outcome; evidence; next step>"` and stop" — and collect it with
+  `pairmux wait api,web --note --timeout 1800s`. A child may also `report` unasked, mid-turn.
+- For fleet changes at any depth, use `pairmux events --tree --wait --timeout 30m`.
+- A permission or trust prompt may appear as `blocked` or `awaiting-input`. Answer only within
+  the user's authorisation. Otherwise hand it to the human (`wait <name> --human --notify`).
 - Give each child a distinct `--cwd` or file set so siblings do not edit the same files.
-- Kill a child only after its report (or with the user's consent): mid-turn work is lost.
+- Kill a child only after checking that it finished or with the user's consent. Mid-turn work is lost.
 
 ### Grandchildren
 
@@ -186,8 +214,10 @@ the whole tree and can read any node by path, but leave driving to its owner:
 ```bash
 # inside api's terminal
 pairmux new --name tests --size 160x200 --cmd "claude --model <model-id>"
-pairmux wait tests --note --timeout 1800s
-pairmux report "GET /users done; tests (via api/tests) pass; see services/api/users.py"
+pairmux peek tests --screen
+pairmux ask tests "Test GET /users. Give the exact command and any failing case." --timeout 30m
+# Check the result and include the evidence in api's own final answer.
+
 # at the top
 pairmux ls --tree                          # api, api/tests, web …
 pairmux peek api/tests

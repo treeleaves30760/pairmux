@@ -17,9 +17,9 @@ import (
 // --help prints it; the constants that predate this file (peekUsage,
 // eventsUsage, exportUsage, notifyUsage, setupUsage) live with their commands.
 const (
-	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--hold-output] [--cmd "..." | -- <program> [args...]]`
+	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--hold-output] [--no-agent-hooks | --agent-hooks] [--cmd "..." | -- <program> [args...]]`
 	runUsage     = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
-	waitUsage    = `pairmux wait <name>[,<name>...] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
+	waitUsage    = `pairmux wait <name>[,<name>...] [--turn] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
 	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter] | --hex HEX..."
 	logUsage     = "pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]"
 	lsUsage      = "pairmux ls [--tree] [--plain]"
@@ -76,6 +76,13 @@ func hf(names, arg, desc string) helpFlag {
 	return helpFlag{names: strings.Split(names, ","), arg: arg, desc: desc}
 }
 
+// tellFlags are tell's flags, which ask shares.
+var tellFlags = []helpFlag{
+	hf("file", "F", "read the message from file F (- for stdin) instead of the arguments"),
+	hf("steer", "", "send even while the agent is mid-turn or stopped at a prompt: the text goes\ninto what it is doing, and there may be no separate turn to answer it"),
+	hf("no-brief", "", "do not prepend the first-message brief"),
+}
+
 var intervalFlag = func(def string) helpFlag {
 	return hf("interval", "D", "refresh period (Go duration; default "+def+")")
 }
@@ -93,6 +100,8 @@ var commandHelp = map[string]*cmdHelp{
 			hf("bare", "", "add none of pairmux's own variables (PAIRMUX_*, TERM, TMUX) to the\nprogram's environment: it is not told it runs in a pairmux terminal"),
 			hf("no-log", "", "keep no output history on disk (peek --screen, send, attach still work)"),
 			hf("hold-output", "", "do not read the program's output until the first attach that sizes the\nterminal (attach or attach --stream), or until it exits; program terminals\nonly, built-in backend only"),
+			hf("no-agent-hooks", "", "start claude, codex or agy (also behind alc) exactly as given: without it\nnew adds, for this run only, the flags that make the CLI report its turns\n(wait --turn, ask); "+AgentHooksEnv+"=0 does the same for every new"),
+			hf("agent-hooks", "", "with --bare: add those flags anyway. The hooks name their terminal themselves,\nso nothing enters the program's environment; with --no-log they record that a\nturn began, ended or stopped at a prompt, and none of its words"),
 		}},
 	"run": {usage: runUsage, command: true,
 		about: "Type one command into a shell terminal and block until it finishes, a prompt appears, or\nthe timeout passes (status running: not an error). The command is ONE quoted argument.",
@@ -112,6 +121,7 @@ var commandHelp = map[string]*cmdHelp{
 	"wait": {usage: waitUsage,
 		about: "Block until a condition holds on any of the named terminals; the first one wins. Without a\ncondition flag it waits for idle. A timeout is an outcome: its next hint is the retry.",
 		flags: []helpFlag{
+			hf("turn", "", "the agent in the terminal ends its turn (returns its final message), or\nstops at a permission prompt (status blocked); without hooks on that\nterminal, its screen holding still for 2s"),
 			hf("idle", "MS", "output quiet for MS milliseconds and the shell idle (default 800)"),
 			hf("stable", "MS", "the rendered screen unchanged for MS milliseconds (full-screen programs)"),
 			hf("ignore-rows", "ROWS", "with --stable: rows left out (1-based, negative from the bottom, A..B)"),
@@ -131,6 +141,14 @@ var commandHelp = map[string]*cmdHelp{
 			hf("enter", "", "press Enter last"),
 			hf("hex", "HEX...", "exact bytes instead: every argument up to the next flag is an even-length\nhex string (e.g. --hex 02 3a ff), sent concatenated with no key names, no newline\ntranslation and no UTF-8 check; not combined with the flags above"),
 		}},
+	"tell": {usage: tellUsage,
+		about: "Send a message to the coding agent in a terminal so that it arrives: as one paste, with\nEnter pressed only once the agent's input box shows it. send --text --enter types key by\nkey, which agents' UIs often keep unsent. Status: delivered (the agent's CLI confirmed),\nsent, or pasted (not shown in an input box, so Enter was NOT pressed). The first message\nto a terminal starts with a short brief telling the agent who is talking to it.",
+		flags: tellFlags},
+	"ask": {usage: askUsage,
+		about: "tell, then wait --turn: one call that returns the agent's own final message (status\nturn-end), blocked when it stops at a permission prompt, or timeout (the hint resumes the\nwait without sending again). Without hooks on the terminal it returns the settled screen.",
+		flags: append(append([]helpFlag{}, tellFlags...), hf("timeout", "D", "how long to wait for the turn to end (Go duration; default 300s)"))},
+	"hook": {usage: hookUsage,
+		about: "What the hooks new installs for an agent CLI run. Not typed by hand: it reads the CLI's\nhook payload, records the turn event on the terminal it runs in, prints nothing, exits 0."},
 	"log": {usage: logUsage,
 		about: "Read retained output. With no flag: a bounded recent view (last 500 lines). The selectors\nare complete and mutually exclusive.",
 		flags: []helpFlag{

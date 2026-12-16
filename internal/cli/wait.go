@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math/rand"
 	"regexp"
 	"strconv"
 	"strings"
@@ -20,6 +21,12 @@ import (
 
 const (
 	waitPoll = 200 * time.Millisecond
+
+	// turnFallbackStable is how long the screen must hold still to stand in
+	// for a turn end on a terminal whose agent reports none. An agent's UI
+	// animates while it works, so two seconds of nothing is a turn over or
+	// a question on screen.
+	turnFallbackStable = 2 * time.Second
 
 	// answeredSettle is how long a handoff terminal must keep looking like it has
 	// moved past its prompt before --human calls the human done. A rejected answer
@@ -74,6 +81,11 @@ type waitTarget struct {
 	// stable: --stable's per-terminal sampling state (nil when not armed).
 	stable *stableState
 
+	// turn: --turn is armed and the terminal's agent reports its turns.
+	// turnByScreen: it reports none, and the screen holding still stands in.
+	turn         bool
+	turnByScreen bool
+
 	// approved is the decision note of an approved run the wait is now
 	// following to completion (see onNote); "" until one arrives.
 	approved string
@@ -105,10 +117,10 @@ func (c *Ctx) cmdWait(args []string) int {
 	const usageLine = waitUsage
 
 	var idleS, patternS, timeoutS, stableS, ignoreRowsS, ignoreS string
-	var human, notifyHuman, doneFlag, noteFlag bool
+	var human, notifyHuman, doneFlag, noteFlag, turnFlag bool
 	seen := map[string]bool{}
 	pos, err := parseFlags(args, flagSpec{
-		bools: map[string]*bool{"human": &human, "notify": &notifyHuman, "done": &doneFlag, "note": &noteFlag},
+		bools: map[string]*bool{"human": &human, "notify": &notifyHuman, "done": &doneFlag, "note": &noteFlag, "turn": &turnFlag},
 		vals: map[string]*string{"idle": &idleS, "pattern": &patternS, "timeout": &timeoutS,
 			"stable": &stableS, "ignore-rows": &ignoreRowsS, "ignore": &ignoreS},
 		seen: seen,
@@ -164,10 +176,12 @@ func (c *Ctx) cmdWait(args []string) int {
 	// on the idle terminal it is subscribing to. Nor must --note, whose whole
 	// point is to block until something signals.
 	// --stable is a condition of its own in the same way.
-	waitIdle := (!seen["pattern"] && !seen["human"] && !seen["done"] && !seen["note"] && !seen["stable"]) || seen["idle"]
+	// --turn is a condition of its own too: it waits for the agent's word.
+	waitIdle := (!seen["pattern"] && !seen["human"] && !seen["done"] && !seen["note"] && !seen["stable"] && !seen["turn"]) || seen["idle"]
 	// The note condition itself. --human arms it too, alongside its extras.
 	waitNote := human || noteFlag
 
+	var turnFallback *stableSpec
 	targets := make([]*waitTarget, 0, len(names))
 	for _, name := range names {
 		t, rc, failed := c.armWaitTarget(name, human, doneFlag, noteFlag)
@@ -184,10 +198,50 @@ func (c *Ctx) cmdWait(args []string) int {
 		}
 		targets = append(targets, t)
 	}
+	// --turn ends on what the agent's own CLI reports. A terminal whose
+	// agent reports nothing (no hooks on its run, or not an agent pairmux
+	// knows) has only its screen to go by: for those, and only when the
+	// caller gave no --stable of their own, the screen holding still stands
+	// in, and the reply says that is what it was.
+	if turnFlag {
+		for _, t := range targets {
+			t.turn = t.term.Meta.AgentHooks == hooksActive
+			if !t.turn && stable == nil {
+				if turnFallback == nil {
+					turnFallback = &stableSpec{window: turnFallbackStable, rnd: rand.New(rand.NewSource(time.Now().UnixNano()))}
+				}
+				t.stable = &stableState{}
+				t.turnByScreen = true
+			}
+		}
+	}
 
+	retry := retryFlags(seen, idleS, patternS, human, doneFlag, noteFlag, notifyHuman)
+	if turnFlag {
+		retry = append([]string{"--turn"}, retry...)
+	}
 	var extraNext []string
 	var summoned *summons
 	finish := func(t *waitTarget, e output.Envelope) int {
+		if t.turnByScreen && e.Status == "stable" {
+			e.Next = append([]string{t.name + " reports no turns, so this is its screen holding still, not the agent saying it is done"}, e.Next...)
+			if c.asking && e.Output == "" {
+				e.Output = c.askScreen(t.term.PaneID)
+			}
+		}
+		// One of several agents answered: the wait for the rest is this
+		// one's name dropped, which is otherwise the caller's to work out
+		// (the turn it just read stays unanswered until it sends again, so
+		// the same wait would hand it straight back).
+		if turnFlag && len(names) > 1 && (e.Status == "turn-end" || e.Status == "turn-failed" || e.Status == "blocked") {
+			var rest []string
+			for _, n := range names {
+				if n != t.name {
+					rest = append(rest, n)
+				}
+			}
+			e.Next = append(e.Next, waitRetryHint(rest, retry, timeout)+"   # the others")
+		}
 		e.Terminal = t.name
 		e.Mode = string(t.term.Mode)
 		if summoned != nil {
@@ -207,7 +261,7 @@ func (c *Ctx) cmdWait(args []string) int {
 	// it from the parsed flags: a hint that dropped --human turned the retry into
 	// a plain idle wait, which at the handoff prompt returns instantly and puts
 	// the agent straight back where it started.
-	retryHint := waitRetryHint(names, append(retryFlags(seen, idleS, patternS, human, doneFlag, noteFlag, notifyHuman),
+	retryHint := waitRetryHint(names, append(retry,
 		stableRetryFlags(seen, stableS, ignoreRowsS, ignoreS)...), retryTimeout(timeout, human)) +
 		retryNote(human, notifyHuman)
 
@@ -224,6 +278,17 @@ func (c *Ctx) cmdWait(args []string) int {
 						return finish(t, env)
 					}
 				}
+			}
+		}
+	}
+
+	// A turn that already ended and has not been acted on is the answer, as
+	// an unseen note is: the natural order is "send, then wait", and a fast
+	// agent finishes in between. So is an agent already stopped at a prompt.
+	if turnFlag {
+		for _, t := range targets {
+			if env, done := t.pollTurn(); done {
+				return finish(t, env)
 			}
 		}
 	}
@@ -247,6 +312,10 @@ func (c *Ctx) cmdWait(args []string) int {
 			waitIdle:  waitIdle,
 			idleFor:   idleFor,
 			stable:    stable,
+			turn:      turnFlag,
+		}
+		if spec.stable == nil {
+			spec.stable = turnFallback
 		}
 		// Read every completion watch before any terminal's quiet is judged: a
 		// completion held on one terminal holds the quiet verdicts of all of
@@ -287,6 +356,13 @@ func (c *Ctx) cmdWait(args []string) int {
 				// A handoff that times out means the human has not come yet — the one
 				// thing the agent must not conclude is that it should act instead.
 				next = []string{"the human has not answered yet — do NOT type the secret", retryHint, targets[0].peekHint}
+			} else if turnFlag {
+				// The same wait again is safe: a turn that ends in between
+				// is still there for it (see unansweredTurn).
+				next = []string{
+					"no turn has ended yet: the agent is still working, or is stopped at something its CLI does not report",
+					fmt.Sprintf("pairmux peek %s --screen", targets[0].name), retryHint,
+				}
 			}
 			return finish(targets[0], output.Envelope{Status: "timeout", Next: next})
 		}
@@ -447,6 +523,7 @@ type waitPollSpec struct {
 	waitIdle  bool
 	idleFor   time.Duration
 	stable    *stableSpec
+	turn      bool
 	// completionHeld: some target of this wait holds a completion it has not
 	// yet accepted, so no target may answer from quiet this round.
 	completionHeld bool
@@ -500,6 +577,11 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 			if hit, ok := matchShapedPattern(data, spec.patternRE); ok {
 				return output.Envelope{Status: "pattern-found", Output: hit, Next: []string{t.peekHint}}, true, 0, false
 			}
+		}
+	}
+	if spec.turn && t.turn {
+		if env, done := t.pollTurn(); done {
+			return env, true, 0, false
 		}
 	}
 	if spec.waitNote {
@@ -637,6 +719,25 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 		}
 	}
 	return output.Envelope{}, false, 0, false
+}
+
+// pollTurn checks the turn condition: the turn that answers the last send
+// has ended, or the agent is stopped at a prompt of its own.
+func (t *waitTarget) pollTurn() (output.Envelope, bool) {
+	if !t.turn {
+		return output.Envelope{}, false
+	}
+	evs, err := t.j.Events()
+	if err != nil {
+		return output.Envelope{}, false
+	}
+	if end, started, ok := unansweredTurn(evs); ok {
+		return turnEndEnvelope(t, end, started), true
+	}
+	if ev, ok := blockedNow(evs); ok {
+		return blockedEnvelope(t, ev), true
+	}
+	return output.Envelope{}, false
 }
 
 // noteEnvelope renders the note condition firing. --human calls it "human-done"

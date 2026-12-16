@@ -112,7 +112,7 @@ func TestToolSchemas(t *testing.T) {
 		t.Fatalf("tools = %#v", result["tools"])
 	}
 	wantNames := []string{
-		"pairmux_new", "pairmux_run", "pairmux_peek", "pairmux_wait", "pairmux_send",
+		"pairmux_new", "pairmux_run", "pairmux_peek", "pairmux_wait", "pairmux_send", "pairmux_ask",
 		"pairmux_log", "pairmux_ls", "pairmux_events", "pairmux_kill", "pairmux_note", "pairmux_report", "pairmux_doctor",
 	}
 	if len(listed) != len(wantNames) {
@@ -144,7 +144,7 @@ func TestToolSchemas(t *testing.T) {
 	if got := peekProperties["tail"].(map[string]any)["minimum"]; got != float64(1) {
 		t.Errorf("peek tail minimum = %v, want 1", got)
 	}
-	logProperties := listed[5].(map[string]any)["inputSchema"].(map[string]any)["properties"].(map[string]any)
+	logProperties := listed[6].(map[string]any)["inputSchema"].(map[string]any)["properties"].(map[string]any)
 	rangeSchema := logProperties["range"].(map[string]any)
 	if got := rangeSchema["pattern"]; got != `^[1-9][0-9]*:(?:[1-9][0-9]*|end)$` {
 		t.Errorf("log range pattern = %v", got)
@@ -174,6 +174,9 @@ func TestToolCallsBuildExactArgv(t *testing.T) {
 		{"pairmux_wait", map[string]any{"terminal": "build", "idle_ms": 900, "pattern": "ready|done", "human": true, "notify": true, "timeout": "2m"}, []string{"wait", "build", "--idle", "900", "--pattern", "ready|done", "--human", "--notify", "--timeout", "2m"}},
 		{"pairmux_send", map[string]any{"terminal": "build", "text": "", "keys": []string{"C-c", "Enter"}, "enter": true}, []string{"send", "build", "--text", "", "--key", "C-c", "--key", "Enter", "--enter"}},
 		{"pairmux_send", map[string]any{"terminal": "build", "hex": "023aFF"}, []string{"send", "build", "--hex", "023aFF"}},
+		{"pairmux_wait", map[string]any{"terminal": "worker,review", "turn": true, "timeout": "10m"}, []string{"wait", "worker,review", "--turn", "--timeout", "10m"}},
+		{"pairmux_ask", map[string]any{"terminal": "worker", "message": "--fix the tests\nthen report", "timeout": "10m"}, []string{"ask", "worker", "--timeout", "10m", "--", "--fix the tests\nthen report"}},
+		{"pairmux_ask", map[string]any{"terminal": "worker/lint", "message": "stop", "wait": false, "steer": true}, []string{"tell", "worker/lint", "--steer", "--", "stop"}},
 		{"pairmux_log", map[string]any{"terminal": "build", "command_id": 7}, []string{"log", "build", "--cmd", "7"}},
 		{"pairmux_ls", map[string]any{}, []string{"ls"}},
 		{"pairmux_ls", map[string]any{"tree": true}, []string{"ls", "--tree"}},

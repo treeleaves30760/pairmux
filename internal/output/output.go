@@ -62,6 +62,33 @@ type Approval struct {
 	CmdID int `json:"cmd_id,omitempty"`
 }
 
+// AgentInfo describes the coding agent a terminal was started on (new
+// recognised claude, codex or agy in its argv).
+type AgentInfo struct {
+	// Tool is the agent CLI: claude, codex or agy.
+	Tool string `json:"tool"`
+	// Hooks is active when this run reports its turns to pairmux (wait
+	// --turn and ask then end on the agent's own word), none when it does
+	// not and they fall back to the screen holding still.
+	Hooks string `json:"hooks"`
+	// State is working, idle or blocked (waiting for a permission), from
+	// what the agent's CLI last said; omitted before it has said anything,
+	// without hooks, and for a dead terminal.
+	State string `json:"state,omitempty"`
+}
+
+// Label is the agent as one word group for a listing: "claude working",
+// "codex" before it has reported, "agy, no hooks".
+func (a *AgentInfo) Label() string {
+	switch {
+	case a.State != "":
+		return a.Tool + " " + a.State
+	case a.Hooks != "active":
+		return a.Tool + ", no hooks"
+	}
+	return a.Tool
+}
+
 // TruncInfo describes an output that Render truncated and how to fetch the rest.
 type TruncInfo struct {
 	OmittedLines int    `json:"omitted_lines"`
@@ -95,6 +122,8 @@ type TerminalRow struct {
 	// Held: a live terminal created with new --hold-output whose output is
 	// still held (omitted otherwise).
 	Held bool `json:"held,omitempty"`
+	// Agent is the coding agent the terminal was started on, if any.
+	Agent *AgentInfo `json:"agent,omitempty"`
 }
 
 // EventsSchemaID names the line format of `pairmux events`. It is versioned
@@ -119,7 +148,7 @@ type Event struct {
 	// Terminals is the full listing, on snapshot only.
 	Terminals []TerminalRow `json:"terminals,omitempty"`
 	// Changes names the fields that changed, on changed only: status,
-	// current_cmd, lock_holder, notes, child_socket, mode, approval.
+	// current_cmd, lock_holder, notes, child_socket, mode, approval, agent.
 	Changes []string `json:"changes,omitempty"`
 	// From is the previous status, on changed when status is among Changes.
 	From string `json:"from,omitempty"`
@@ -203,6 +232,9 @@ type Envelope struct {
 	// Server is what kill --all --server did to the endpoint's multiplexer
 	// server: "stopped" (it is gone) or "not_running" (there was none).
 	Server string `json:"server,omitempty"`
+	// Agent is the coding agent the terminal was started on, if any (new,
+	// tell, ask).
+	Agent *AgentInfo `json:"agent,omitempty"`
 }
 
 // Emit writes e to w. In JSON mode it writes one line of compact JSON followed by
@@ -504,6 +536,9 @@ func writeTerminals(b *strings.Builder, rows []TerminalRow) {
 		}
 		if r.Held {
 			cmd += "  [held]"
+		}
+		if r.Agent != nil {
+			cmd += "  [" + r.Agent.Label() + "]"
 		}
 		if r.Approval != nil {
 			cmd += "  [approval: " + r.Approval.Command

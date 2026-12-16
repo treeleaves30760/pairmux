@@ -60,6 +60,8 @@ type response struct {
 	Attached int             `json:"attached,omitempty"`
 	Active   bool            `json:"active,omitempty"`
 	Screen   *mux.ScreenInfo `json:"screen,omitempty"`
+	// Bracketed: a "send-paste" went between the bracketed-paste markers.
+	Bracketed bool `json:"bracketed,omitempty"`
 }
 
 // Operations added after protoVersion 1 was fixed. They are additions, not

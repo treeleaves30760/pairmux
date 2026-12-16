@@ -100,6 +100,7 @@ func tools() []tool {
 				Description: "Block until the configured completion, idle, screen-stable, output-pattern, note, or human-handoff condition is met, a terminal dies, or the timeout expires. Give several terminals to wait on all of them at once: the first to satisfy a condition ends the wait and the result names it. Default and explicit idle waits also return when the program needs input. Any number of agents may wait on one terminal at once, so done is a broadcast every subscriber wakes on. Setting notify summons the human: a desktop notification plus any off-desk targets they configured (pairmux notify), with each outcome reported in notified.",
 				InputSchema: objectSchema(map[string]any{
 					"terminal":    stringProperty(terminalRef + " Several of one layer may be given separated by commas, in which case the wait ends on whichever satisfies a condition first."),
+					"turn":        booleanProperty("Wait for the coding agent in the terminal to end its turn, as its own CLI reports it (Claude Code, Codex and agy started by pairmux_new report turns; the pairmux_new result says hooks active). Returns turn-end with the agent's final message as output, turn-failed, or blocked when the agent stopped to ask for permission. A turn that already ended since your last input returns at once. With no hooks it falls back to the screen going quiet and says so."),
 					"note":        booleanProperty("Wait for a note event on the terminal and nothing else. This is the signal a program in the pane leaves with `pairmux note` — an agent's own stop hook, or a human — so it is the way to wait for another agent's turn to end without guessing from the screen."),
 					"idle_ms":     integerProperty("Required output-quiescence interval in milliseconds.", 1),
 					"stable_ms":   integerProperty("Wait until the rendered screen text has been unchanged for this many milliseconds. Use it for full-screen programs (another agent's terminal UI) that keep writing bytes while nothing visibly changes, where idle_ms may never fire. A visible spinner or timer counts as change; exclude rows that change while idle with ignore_rows or ignore. Cursor movement and colour never count.", 1),
@@ -139,6 +140,22 @@ func tools() []tool {
 				Annotations: annotations{DestructiveHint: true, OpenWorldHint: true},
 			},
 			build: buildSend,
+		},
+		{
+			definition: toolDefinition{
+				Name:        "pairmux_ask",
+				Title:       "Message a coding agent",
+				Description: "Send a message to the coding agent (Claude Code, Codex, agy) running in a terminal and block until its turn ends, returning its final message as output: status turn-end, turn-failed, or blocked when it stopped to ask for permission (answer with pairmux_send, or hand off to the human; never approve what you were not asked to). The message is delivered as one paste and submitted, so multi-line text arrives whole; pairmux_send with enter is not reliable for an agent's input box. The first message to a terminal is prefixed with one paragraph telling the agent where it is and to end with DONE, BLOCKED or QUESTION. Refused with E_BUSY while the agent is mid-turn or at a permission prompt, where the text would be taken as an answer: wait with pairmux_wait (turn=true), or set steer to interrupt on purpose. Set wait to false to return as soon as the message is delivered, and collect the answer later with pairmux_wait (turn=true) — the way to start several agents at once. A turn ending is not the task being done: read the final message. Text matching the user's approval policy is held back like any other input.",
+				InputSchema: objectSchema(map[string]any{
+					"terminal": stringProperty(terminalRef),
+					"message":  stringProperty("The message, as you would type it to the agent. Line breaks are kept."),
+					"wait":     booleanProperty("Block until the agent's turn ends (default true). False returns once the message is delivered."),
+					"steer":    booleanProperty("Deliver even though the agent is mid-turn or at a prompt. Most CLIs take it as steering for the turn in progress; at a permission prompt it is taken as a refusal with feedback."),
+					"timeout":  stringProperty("With wait: overall deadline as a Go duration, for example 10m."),
+				}, "terminal", "message"),
+				Annotations: annotations{DestructiveHint: true, OpenWorldHint: true},
+			},
+			build: buildAsk,
 		},
 		{
 			definition: toolDefinition{
@@ -345,7 +362,7 @@ func buildPeek(a arguments) ([]string, error) {
 }
 
 func buildWait(a arguments) ([]string, error) {
-	if err := a.allow("terminal", "idle_ms", "stable_ms", "ignore_rows", "ignore", "pattern", "note", "human", "done", "notify", "timeout"); err != nil {
+	if err := a.allow("terminal", "idle_ms", "stable_ms", "ignore_rows", "ignore", "pattern", "note", "turn", "human", "done", "notify", "timeout"); err != nil {
 		return nil, err
 	}
 	terminal, err := a.terminalRef()
@@ -382,7 +399,7 @@ func buildWait(a arguments) ([]string, error) {
 	} else if present {
 		argv = append(argv, "--pattern", pattern)
 	}
-	for _, field := range []struct{ property, flag string }{{"note", "--note"}, {"human", "--human"}, {"done", "--done"}, {"notify", "--notify"}} {
+	for _, field := range []struct{ property, flag string }{{"note", "--note"}, {"turn", "--turn"}, {"human", "--human"}, {"done", "--done"}, {"notify", "--notify"}} {
 		if value, _, err := a.optionalBool(field.property); err != nil {
 			return nil, err
 		} else if value {
@@ -527,6 +544,41 @@ func buildKill(a arguments) ([]string, error) {
 		return []string{"kill", "--all"}, nil
 	}
 	return []string{"kill", terminal}, nil
+}
+
+func buildAsk(a arguments) ([]string, error) {
+	if err := a.allow("terminal", "message", "wait", "steer", "timeout"); err != nil {
+		return nil, err
+	}
+	terminal, err := a.terminalRef()
+	if err != nil {
+		return nil, err
+	}
+	message, err := a.requiredString("message")
+	if err != nil {
+		return nil, err
+	}
+	verb := "ask"
+	if wait, present, err := a.optionalBool("wait"); err != nil {
+		return nil, err
+	} else if present && !wait {
+		verb = "tell"
+	}
+	argv := []string{verb, terminal}
+	if steer, _, err := a.optionalBool("steer"); err != nil {
+		return nil, err
+	} else if steer {
+		argv = append(argv, "--steer")
+	}
+	if timeout, present, err := a.optionalString("timeout"); err != nil {
+		return nil, err
+	} else if present {
+		if verb == "tell" {
+			return nil, fmt.Errorf("timeout applies only when wait is true")
+		}
+		argv = append(argv, "--timeout", timeout)
+	}
+	return append(argv, "--", message), nil
 }
 
 func buildNote(a arguments) ([]string, error) {

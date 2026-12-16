@@ -29,6 +29,8 @@ type treeNode struct {
 	Last     bool // last sibling in its layer (for tree drawing)
 	// Exit is how a dead terminal's program ended, when that was recorded.
 	Exit *core.Exit
+	// Agent is the coding agent the terminal was started on, or nil.
+	Agent *output.AgentInfo
 }
 
 // walkTree lists the terminals of this invocation's endpoint and, when
@@ -53,6 +55,7 @@ func (c *Ctx) walkLayer(m mux.Mux, prefix string, depth int, recurse bool, out *
 			Socket: m.SocketName(), Path: prefix + t.Name, Depth: depth, Term: t, Status: st,
 			Lock: lockHolderPID(t.Dir), Notes: len(readUnseenNotes(j)), Last: i == len(terms)-1,
 			Approval: pendingInfo(t.Dir),
+			Agent:    agentInfo(t.Meta, t.Alive, j),
 		}
 		if st == core.StatusRunning || st == core.StatusAwaitingInput {
 			if pending, ok, err := j.PendingCmd(); err == nil && ok {
@@ -83,7 +86,7 @@ func (n treeNode) row(withPath bool) output.TerminalRow {
 	r := output.TerminalRow{
 		Name: n.Term.Name, Status: string(n.Status), Mode: string(n.Term.Mode),
 		CurrentCmd: n.Pending, LockHolder: n.Lock, Notes: n.Notes, ChildSocket: n.Child,
-		Approval: n.Approval, Exit: n.Exit,
+		Approval: n.Approval, Exit: n.Exit, Agent: n.Agent,
 	}
 	if n.Term.Alive {
 		r.Pid, r.Cols, r.Rows, r.Held = n.Term.Pid, n.Term.Cols, n.Term.Rows, n.Term.Held

@@ -171,18 +171,42 @@ pairmux peek tui --screen
 pairmux send tui --key WheelDown                             # or NPage, or just type: back to the bottom
 ```
 
-## Driving another agent's UI: send → stable → diff
+## Driving another agent's UI
 
-*v1.8.0+.* A full-screen program, typically another coding agent's terminal UI, repaints, moves the
-cursor and refreshes its status line while nothing a reader would call a change happens, so
-`wait --idle` may never fire and `--pattern` matches redrawn frames. Work on the rendered screen —
-and give it a tall one, so a whole turn fits (`--size`: v1.11.0+ on tmux, v1.9.0+ built-in):
+**v1.12.0+.** Use `ask` to get one answer. For work you want to start now and collect later,
+use `tell` followed by `wait --turn`. First check the model, login and input box. A tall screen
+keeps more of the conversation visible (`--size` v1.11.0+ on tmux, v1.9.0+ built-in).
 
 ```bash
-pairmux new --name agent --size 160x200 -- claude   # or codex, gemini, opencode, agy …
-pairmux send agent --text "Summarise the failing test" --enter
-pairmux wait agent --stable 1500 --timeout 30s   # screen text unchanged for 1.5s -> status stable
-pairmux peek agent --diff                         # only the rows that changed since your last --diff
+pairmux new --name agent --size 160x200 -- claude   # also codex or agy
+pairmux peek agent --screen
+pairmux ask agent "Which test is failing and why?"
+# After reviewing the answer, give it a follow-up.
+pairmux tell agent "Fix just that case and run the affected tests."
+pairmux wait agent --turn --timeout 10m
+```
+
+An agent UI may treat a burst from `send --text … --enter` as a paste and keep the Enter
+inside the composer. Codex left the message unsent in testing. Claude Code can do the same
+for long or multi-line text. With bracketed paste enabled, `tell` and `ask` paste once and
+look for the text or a new `[Pasted …]` marker before pressing Enter. Otherwise they type the
+text and press Enter without that check. Keep `send --key` for individual keys.
+
+- `pasted` means pairmux withheld Enter. Look at `peek agent --screen` before taking action.
+- On `turn-end` read `output` and verify the result. On `blocked` inspect the prompt and hand
+  decisions outside your authority to the human. Codex reports only turn ends. On `timeout`
+  inspect the screen, then continue `wait agent --turn` without sending a duplicate.
+- Use `report` and `wait --note` for updates a worker pushes up independently of its answer.
+
+### When the CLI reports no turns
+
+If `agent.hooks` is `none` or the agent is unrecognised, `ask` returns the settled screen. `wait --turn`
+returns `stable` after 2 s without a visible change. To tune the interval or inspect a UI mid-turn,
+use the rendered screen (v1.8.0+). A UI can repaint constantly, keeping `--idle` from firing.
+
+```bash
+pairmux wait agent --stable 1500 --timeout 30s
+pairmux peek agent --diff
 ```
 
 - **`stable` means the screen stopped changing**, not that the turn is done or correct: read the diff.
@@ -198,6 +222,5 @@ pairmux peek agent --diff                         # only the rows that changed s
 - **To read a whole answer**, `peek agent --screen` on the tall screen; the empty rows above the
   agent's input box fold into one `… N blank rows …` line. For turns that scrolled off, `send agent
   --key WheelUp` (repeat) and `peek --screen` again; `WheelDown` or typing returns to the bottom.
-- For an exact turn boundary, still prefer the agent running `pairmux report` and `wait --note`
-  (see [hierarchy.md](hierarchy.md)); `--stable` is for watching a UI that does not report.
+- See [hierarchy.md](hierarchy.md) to collect answers from several workers.
 - On a pre-1.8 CLI the flags are unknown (`E_BAD_ARGS`): use `peek --screen` and a future `--pattern`.

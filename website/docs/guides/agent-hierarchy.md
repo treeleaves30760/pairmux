@@ -1,6 +1,6 @@
 ---
 title: Agent hierarchy
-description: "Run a coordinator agent that opens its own sub-agents with pairmux: reach them by path, collect their reports, and use scopes so control only flows down."
+description: "Start workers in their own layers, give them tasks with ask or tell, collect their answers with wait --turn, and follow the whole tree."
 ---
 
 # Agent hierarchy
@@ -62,14 +62,41 @@ addresses `api/tests`, so following them stays on the right layer. A single `wai
 terminals of **one** layer (`wait api/tests,api/lint`); terminals of different layers need separate
 waits.
 
+## Talking to a worker
+
+In v1.12.0+, try `pairmux ask api "Which tests cover GET /users?"` once the worker is at its
+input prompt. With `agent.hooks` set to `active`, [`ask`](../cli-reference.md#ask) returns the
+worker's own final message in `output`. The first message asks the worker to begin with
+`DONE`, `BLOCKED` or `QUESTION`. Check the evidence it gives before relying on the answer.
+
+For three agents, let the coordinator give independent tasks to workers `a` and `b` in its layer.
+[`tell`](../cli-reference.md#tell) returns after delivery, so both can work at once.
+
+```bash
+pairmux tell a "Find callers that assume GET /users always returns a row."
+pairmux tell b "Find tests that exercise GET /users with no rows."
+pairmux wait a,b --turn --timeout 30m
+```
+
+Check both deliveries before waiting. On `pasted`, pairmux withheld Enter. Inspect that
+worker's screen. Once both messages are submitted, `wait` names the first worker to finish or
+need a decision in `terminal`. After a `turn-end` from `a`, use `pairmux wait b --turn` for the
+other answer. Reading an answer leaves it available until the next input. On `timeout`, inspect
+the screen and repeat the wait.
+
+`blocked` means the agent CLI needs a decision. Read `output` and `peek NAME --screen`.
+Only answer prompts you have authority to handle. Use `wait NAME --human --notify` for
+a human handoff, then resume `wait NAME --turn`. Codex reports turn ends only, so a
+permission prompt can look like a timeout.
+
 ## Report upward
 
-A sub-agent tells its creator something with `report`. It leaves a note on the reporter's own row in
-the layer that owns it:
+Use `report` for an update a worker sends without being asked, even while it is still working.
+It leaves a note on the reporter's own row in the layer that owns it.
 
 ```bash
 # inside api's pane
-pairmux report "API complete; ready for review"
+pairmux report "The API schema changed. Please alert the web worker."
 ```
 
 The coordinator receives it in the `notes` of its next `run`/`peek` on `api`, or blocks for it:
@@ -79,9 +106,8 @@ The coordinator receives it in the `notes` of its next `run`/`peek` on `api`, or
 pairmux wait api,web --note --timeout 1800s
 ```
 
-`report` is the only command that addresses anything above the caller's layer, and all it can do is
-talk about the caller. For agents with stop hooks, `pairmux report "turn complete"` in the hook is
-the reliable turn boundary.
+`report` is the only command that addresses anything above the caller's layer. A normal
+answer goes back automatically when the parent uses `ask` or `wait --turn` with hooks active.
 
 ## Supervise without polling: `events --wait`
 
@@ -98,8 +124,9 @@ pairmux events --tree --wait --status awaiting-input,dead --timeout 30m
 `--status` keeps only the events that leave a terminal in one of the given states (`running`,
 `idle`, `awaiting-input`, `dead`); without it, the first change of any kind returns. `--max N` waits
 for N changes before it returns. On `timeout`, the reply's `next` repeats the call with a longer
-deadline. Over MCP, the same call is the `pairmux_events` tool. `wait --note` is still the right
-call when you are waiting for a specific worker to `report`.
+deadline. Over MCP, use `pairmux_events`. A worker's `agent.state` can change while the
+terminal's `status` stays `running`. Omit `--status` to see those changes too. Use `wait --turn`
+to collect an answer and `wait --note` for a specific worker's `report`.
 
 ## The environment each terminal carries
 
@@ -126,25 +153,39 @@ map, the mouse controls, and a tour of each view.
 ## A coordinator recipe
 
 ```bash
-# You, in your own terminal: start the lead agent and watch the tree
-pairmux new --name lead --cmd "claude"
-pairmux tui
+# From your own terminal, give the lead a task and permission to use pairmux workers.
+pairmux new --name lead --size 160x200 -- claude
+pairmux peek lead --screen
+pairmux ask lead "Use pairmux workers for the /users API and web view. Verify both changes." --timeout 30m
+```
 
-# lead (inside its pane): open workers in its own layer
-pairmux new --name api --cmd "codex"
-pairmux new --name web --cmd "claude"
-pairmux send api --text "Implement the /users endpoint; run pairmux report when done" --enter
-pairmux wait api,web --note --timeout 1800s
+Inside `lead`, start one worker per directory and check both screens. You can watch from a
+second terminal with `pairmux tui`.
 
-# api (inside its pane): its own helper terminal, then report up
+```bash
+pairmux new --name api --cwd ./services/api --size 160x200 -- codex
+pairmux new --name web --cwd ./web --size 160x200 -- claude
+pairmux peek api --screen
+pairmux peek web --screen
+pairmux tell api "Implement GET /users and test it. Include the commands and results."
+pairmux tell web "Build the /users view. Include a test for an empty response."
+pairmux wait api,web --turn --timeout 30m
+```
+
+The `api` worker can use its own shell terminal for tests. It includes the result in its
+final message to `lead`. The lead can check the helper directly with `pairmux peek api/tests`.
+
+```bash
+# Inside api
 pairmux new --name tests
 pairmux run tests "go test ./..." --timeout 30s
-pairmux report "API done; tests green"
+```
 
-# lead can also reach api's helper directly
-pairmux peek api/tests
+If `web` has `hooks: none` or no `agent` field, `wait --turn` falls back to a screen unchanged
+for two seconds. Check it, since a worker waiting for input can also be quiet. To adjust
+the interval and see what changed, run the following inside `lead`.
 
-# lead (v1.8.0+): look at a worker's terminal UI mid-turn without re-reading all of it
+```bash
 pairmux wait web --stable 1500 --timeout 600s
 pairmux peek web --diff
 ```

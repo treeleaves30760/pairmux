@@ -49,7 +49,7 @@ The tmux backend requires
 3.2 or newer; the built\-in backend needs no external multiplexer.
 .SH COMMANDS
 .TP
-.BR new " [\fB\-\-name\fR \fIN\fR] [\fB\-\-cwd\fR \fID\fR] [\fB\-\-size\fR \fICOLS\fBx\fIROWS\fR] [\fB\-\-env\-stdin\fR] [\fB\-\-bare\fR] [\fB\-\-no\-log\fR] [\fB\-\-cmd\fR \fICMD\fR | \fB\-\-\fR \fIPROGRAM\fR [\fIARG\fR.\|.\|.]]"
+.BR new " [\fB\-\-name\fR \fIN\fR] [\fB\-\-cwd\fR \fID\fR] [\fB\-\-size\fR \fICOLS\fBx\fIROWS\fR] [\fB\-\-env\-stdin\fR] [\fB\-\-bare\fR] [\fB\-\-no\-log\fR] [\fB\-\-no\-agent\-hooks\fR | \fB\-\-agent\-hooks\fR] [\fB\-\-cmd\fR \fICMD\fR | \fB\-\-\fR \fIPROGRAM\fR [\fIARG\fR.\|.\|.]]"
 Create a managed terminal (a pane with journaling and, for supported
 shells, completion integration) and print its name. An interactive shell reports
 .IR created ;
@@ -57,11 +57,13 @@ a program terminal \(em a shell command line given with
 .BR \-\-cmd ,
 or a program and its arguments after
 .BR \-\- ,
-started with no shell in between and with its arguments exactly as given \(em
-reports its derived live state and is driven with
-.BR send " and " peek ,
-not
-.BR run .
+started with no shell in between \(em reports its derived live state.
+Use
+.BR peek " and " send
+to inspect and drive it, or
+.BR ask " and " tell
+to give a coding agent a task. Direct arguments are passed as given
+except for the agent hook settings below.
 A program that cannot be found in the
 .B PATH
 of its own environment, or is not executable, fails with
@@ -70,9 +72,8 @@ and leaves no terminal behind.
 .RS
 .TP
 .BI \-\-size " COLS" x ROWS
-The terminal starts at this size and returns to it when nobody attached sizes
-it (built\-in backend only; tmux refuses it with
-.BR E_BAD_ARGS ).
+The terminal starts at this size and returns to it when nobody attached
+sizes it. Both backends support this option.
 .TP
 .B \-\-env\-stdin
 The program's environment is read from standard input as NUL\-separated
@@ -92,8 +93,60 @@ With
 .BR \-\-env\-stdin ,
 its environment is exactly the records read. Program terminals only.
 .TP
+.B \-\-agent\-hooks
+With
+.BR \-\-bare ,
+add the per\-run settings for a coding agent anyway
+(v1.12.0+). A bare program is otherwise started exactly as given. The hooks
+name their terminal's state directory themselves, so nothing enters the
+program's environment. With
 .B \-\-no\-log
-Write nothing the program prints to disk. The screen,
+they record that a turn began, ended or stopped at a prompt, and none of its
+words. Mutually exclusive with
+.BR \-\-no\-agent\-hooks .
+.TP
+.B \-\-no\-agent\-hooks
+Skip the per\-run settings for a coding agent
+(v1.12.0+, program terminals only).
+By default pairmux recognises
+.BR claude ,
+.B codex
+and
+.B agy
+by program name, including after
+.B alc
+and its options. On Unix,
+.B \-\-cmd
+also recognises a single command of literal words, including leading
+assignments,
+.B exec
+and
+.BR env .
+On Windows use the direct program form.
+Pairmux leaves the agent's own configuration files alone.
+The reply and
+.B ls
+rows give the program in
+.I agent.tool
+and report
+.I agent.hooks
+as
+.I active
+or
+.IR none .
+With hooks, the optional
+.I agent.state
+is
+.IR working ,
+.I idle
+or
+.IR blocked .
+.B \-\-bare
+also disables hooks.
+.TP
+.B \-\-no\-log
+Keep no raw output journal. Agent hooks record turn events without
+prompt or answer text and write no turn files. The screen,
 .BR send ,
 .BR attach ,
 .B kill
@@ -155,13 +208,40 @@ else the pairmux terminal the caller runs in, else
 .IR default ;
 agents sharing a terminal from outside pairmux terminals need distinct IDs.
 .TP
-.BR wait " \fINAME\fR[,\fINAME\fR.\|.\|.] [\fB\-\-idle\fR \fIMS\fR] [\fB\-\-stable\fR \fIMS\fR [\fB\-\-ignore\-rows\fR \fIROWS\fR] [\fB\-\-ignore\fR \fIRE\fR]] [\fB\-\-pattern\fR \fIRE\fR] [\fB\-\-note\fR] [\fB\-\-done\fR] [\fB\-\-human\fR] [\fB\-\-notify\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
+.BR wait " \fINAME\fR[,\fINAME\fR.\|.\|.] [\fB\-\-turn\fR] [\fB\-\-idle\fR \fIMS\fR] [\fB\-\-stable\fR \fIMS\fR [\fB\-\-ignore\-rows\fR \fIROWS\fR] [\fB\-\-ignore\fR \fIRE\fR]] [\fB\-\-pattern\fR \fIRE\fR] [\fB\-\-note\fR] [\fB\-\-done\fR] [\fB\-\-human\fR] [\fB\-\-notify\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
 Block until a condition is met. Several terminals of one layer may be named,
 separated by spaces or commas; the first to satisfy a condition ends the
 wait. The default idle condition waits for output
 silence, refreshes liveness and completion state, and returns only when the
 shell is truly idle; a quiet running command keeps waiting. A pattern examines
 only output appended after this wait starts, never existing journal content.
+The turn condition
+.RB ( \-\-turn ,
+v1.12.0+) returns the first turn end since the last input, even if
+it already happened. Repeating the wait returns the same answer until
+more input is sent. For several workers, follow
+.I next
+to wait for the others.
+.I turn\-end
+gives the agent's final message in
+.I output
+when available, and
+.I duration_ms
+when the start was reported. Check the work the agent claims.
+For a saved answer over 24 KiB the middle is omitted.
+Read the file named in
+.IR truncated.get_full .
+.I turn\-failed
+means the agent reported a failure.
+.I blocked
+means the agent needs a decision. Inspect the prompt with
+.BR "peek NAME \-\-screen" .
+Codex reports only turn ends, so check the screen on
+.I timeout
+and resume the wait without sending the task again.
+Without active hooks the turn condition falls back to
+.B "\-\-stable 2000"
+unless a different stable interval was given.
 The stable condition samples the rendered screen and returns
 .I stable
 once its text has been identical for
@@ -229,6 +309,52 @@ The envelope that ends the wait lists each delivery in
 .I notified
 with the target redacted to its kind, scheme and host. A failed push never fails
 the wait.
+.TP
+.BR ask " \fINAME\fR (\fITEXT\fR.\|.\|. | \fB\-\-file\fR \fIF\fR) [\fB\-\-steer\fR] [\fB\-\-no\-brief\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
+Send a message as for
+.B tell
+and collect the answer with
+.B "wait \-\-turn"
+(v1.12.0+). The wait defaults to 300 seconds.
+With no hooks,
+.I stable
+includes the settled screen.
+No wait starts on
+.I pasted
+or
+.IR pending\-approval .
+.TP
+.BR tell " \fINAME\fR (\fITEXT\fR.\|.\|. | \fB\-\-file\fR \fIF\fR) [\fB\-\-steer\fR] [\fB\-\-no\-brief\fR]"
+Give an agent a task without waiting for the answer (v1.12.0+).
+Supply text or a file of up to 1 MiB.
+.B \-\-file \-
+reads standard input. Unless
+.B \-\-no\-brief
+is given, the first message names the terminal and asks the worker to
+begin its answer with DONE, BLOCKED or QUESTION.
+If the program requested bracketed paste, pairmux sends one paste and
+looks for the text or a paste marker on screen before pressing Enter.
+Without bracketed paste it types the text and presses Enter without
+this check.
+.I pasted
+means pairmux withheld Enter. Inspect the screen before sending more.
+.I delivered
+means the agent reported a turn start or end.
+.I sent
+means Enter was pressed without confirmation.
+A reported prompt or a turn in progress can cause
+.BR E_BUSY .
+Use
+.B \-\-steer
+only to address the current turn deliberately or after checking that
+a reported prompt has gone. The approval policy for
+.B send
+still applies to both commands.
+.TP
+.BR hook " \fITOOL\fR \fIEVENT\fR"
+Record an agent's turn signal (v1.12.0+). The agent CLI calls this
+command automatically. It prints nothing and exits zero even if it
+cannot record the event.
 .TP
 .BR send " \fINAME\fR [\fB\-\-text\fR \fIS\fR] [\fB\-\-key\fR \fIK\fR] [\fB\-\-enter\fR] | \fB\-\-hex\fR \fIHEX\fR..."
 Send raw input to an interactive program (REPL, TUI, or confirmation prompt).
@@ -710,10 +836,13 @@ or
 regexps are RE2.
 .B run
 matches its command and
+matches its command,
 .B "send \-\-text"
-its text; an
+its text, and
+.BR tell " and " ask
+the message before pairmux adds the brief. A policy action of
 .B ask
-match types nothing, returns status
+types nothing and returns status
 .IR pending\-approval ,
 and the agent blocks with
 .BR "wait \-\-human" ,
@@ -722,7 +851,11 @@ which wakes with
 or follows an approved run to
 .IR done .
 While a request is pending, other
-.BR run " and " "send \-\-text"
+.BR run ,
+.BR "send \-\-text" ,
+.B tell
+and
+.B ask
 calls on that terminal fail with
 .BR E_BUSY .
 .B "new \-\-cmd"
@@ -774,6 +907,10 @@ returns
 .IR awaiting-input ,
 .IR pattern-found ,
 .IR stable ,
+.IR turn\-end ,
+.IR turn\-failed ,
+.I blocked
+.RB ( \-\-turn ),
 .I note
 .RB ( \-\-note ),
 .I human\-done
@@ -1120,6 +1257,11 @@ flag). Socket labels are validated before the backend runs.
 .B PAIRMUX_SCOPE
 Set inside every terminal: the highest endpoint its processes may address.
 .TP
+.B PAIRMUX_AGENT_HOOKS
+Set to 0 to disable agent hooks for subsequent
+.B new
+commands (v1.12.0+). Existing terminals keep their settings.
+.TP
 .B PAIRMUX_PEEK_AS
 The caller identity
 .B "peek \-\-diff"
@@ -1246,8 +1388,16 @@ hash covers the canonical tmux socket root, uid, and socket label; built\-in
 endpoints hash a separate identity.
 .TP
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/index.jsonl
-Structured index of creation, command boundaries, aborted dispatches, and
-notes. Native tmux attachment is deliberately not an event.
+Structured index of creation, command boundaries, aborted dispatches,
+notes and agent events
+.RI ( turn_start ", " turn_end ", " turn_blocked ).
+Native tmux attachment is deliberately not an event.
+.TP
+.I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/turns/<UTC-timestamp>.md
+A turn's final message, when provided (mode 0600).
+The turn end in the index keeps up to 400 bytes and the file name.
+.B \-\-no\-log
+suppresses both the preview and the file.
 .TP
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/raw.timing
 Built\-in backend only: when each chunk of

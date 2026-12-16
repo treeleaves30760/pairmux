@@ -46,6 +46,7 @@ Other environment variables:
 - `PAIRMUX_SCOPE` (set inside every pane): the highest layer its processes may address — its own
   child layer. Anything above or beside it is `E_SCOPE`. `PAIRMUX_OWNER_SOCKET`: the owner's layer,
   where `report` writes. See [hierarchy.md](hierarchy.md).
+- `PAIRMUX_AGENT_HOOKS=0` (v1.12.0+) — disable turn hooks for new program terminals.
 - `PAIRMUX_NO_TUI`: non-empty keeps a bare `ls` a listing even at an interactive terminal.
 - `PAIRMUX_STATE_DIR`: journal root; otherwise `$XDG_STATE_HOME/pairmux`, then `~/.local/state/pairmux`.
 - `PAIRMUX_TMPDIR`: built-in runtime directory (socket, lock and `<socket>.log`); see troubleshooting.
@@ -66,12 +67,13 @@ fields are omitted, but zero `exit_code`/`duration_ms` values are meaningful).
 | `status` | string | result state (see below) |
 | `terminal` | string | the terminal acted on |
 | `mode` | string | `hooks` or `sentinel`; program terminals also report `sentinel`, without shell completion support |
+| `agent` | object | v1.12.0+ on recognised programs. `tool` is `claude`, `codex` or `agy`, `hooks` is `active` or `none`, optional `state` is `idle`, `working` or `blocked` |
 | `exit_code` | int | shell command's exit code on `done` (`run` / completion wait), not pairmux's process exit code |
-| `duration_ms` | int | command duration when its start is known; can be absent for a subscriber |
-| `output` | string | command-specific text: shaped terminal output, a report, or note text; not always terminal data |
+| `duration_ms` | int | command or turn duration when the start is known |
+| `output` | string | command-specific text, including a turn's final message, a report or a prompt |
 | `truncated` | object | present when `output` was elided: `{omitted_lines, omitted_bytes?, get_full}` |
 | `terminals` | array | the `ls` listing (one object per terminal) |
-| `notes` | array of string | unseen messages from a human/agent via `note`; read and follow within task authorization |
+| `notes` | array of string | unseen messages from a human/agent via `note` or `report`. Read and follow within task authorization |
 | `next` | array of string | optional ordered hints: prose/safety, placeholders, and applicable commands |
 | `approval` | object | v1.8.0+, on `pending-approval`: the held `command`, `rule`, `reason`, `source` (file:line), `id`, `requester` |
 | `notified` | array | v1.8.0+, on a `wait --notify` reply: per target `{target, status, detail?}`; `status` is `sent`, `failed`, `skipped` (same terminal pushed <60s ago) or `cancelled` (the wait ended first) |
@@ -82,11 +84,13 @@ fields are omitted, but zero `exit_code`/`duration_ms` values are meaningful).
 | command / context | statuses |
 |-------------------|----------|
 | `new` shell | `created` |
-| `new --cmd` program | `running` or `dead` (not `created`; inspect with `peek`) |
+| `new` program (`--cmd` or `--`) | `running` or `dead`. Inspect with `peek --screen` |
 | `run` | `done`, `running`, `awaiting-input`, v1.8.0+ `pending-approval` (held; nothing was typed) |
 | `peek` | derived terminal status: `idle`, `running`, `awaiting-input`, `dead` (not generic `ok`) |
 | `ls` | top-level `ok`; each terminal row has its derived state |
 | `wait` | requested-condition outcomes: `idle`, `awaiting-input`, `done`, `running`, `pattern-found`, `note`, `human-done`, `dead`, `timeout`; v1.8.0+ `stable`, and on a held command's decision `denied`, `withdrawn`, or `approved` (an approved `send`; an approved `run` is followed to `done`) |
+| `tell` (v1.12.0+) | `delivered`, `sent`, `pasted` or `pending-approval` |
+| `ask` / `wait --turn` (v1.12.0+) | `turn-end`, `turn-failed`, `blocked`, `timeout`, `dead` or `stable` without hooks. `ask` can also stop at `pasted` or `pending-approval` |
 | `send` / `note` / `report` / `kill` | `sent` / `noted` / `reported` / `killed`; `send --text` can also return `pending-approval` |
 | `log` / `version --json` | `ok` |
 | `doctor` | `ok` or `issues`, both with `ok:true`; read the failed checks and fixes |
@@ -105,7 +109,7 @@ with `ok:true`, like `running`: test `status`, never the exit code, to know whet
 |------|------|
 | `E_NO_TERMINAL` | the named terminal does not exist (message lists the ones that do) |
 | `E_EXISTS` | `new` asked for a name already in use |
-| `E_BUSY` | another writer holds the lock, a prior command is still running, or (v1.8.0+) an approval request is pending on the terminal |
+| `E_BUSY` | another writer, a running command, a pending approval, or (v1.12.0+) `tell`/`ask` found a worker mid-turn or at a prompt |
 | `E_DEAD` | the terminal's pane is gone |
 | `E_BAD_ARGS` | usage/flag error (invalid name/key, bad regex, wrong terminal kind, invalid `PAIRMUX_BACKEND`) |
 | `E_TMUX` | the terminal backend failed — tmux or the built-in server (historical name); see troubleshooting |
@@ -122,7 +126,7 @@ with `ok:true`, like `running`: test `status`, never the exit code, to know whet
 
 ### new — create a terminal
 ```text
-pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--cmd "..."]
+pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--no-agent-hooks] [--cmd "..." | -- <program> [args...]]
 ```
 - `--name N` — name matching `^[a-z0-9][a-z0-9_-]{0,31}$`; auto-generated if omitted.
 - `--cwd D` — working directory (defaults to the current directory).
@@ -130,11 +134,22 @@ pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--cmd "..."]
   terminal returns to it whenever nobody attached is sizing it (a human who attaches gets their own
   terminal's size). Use a tall one such as `160x200` for another coding agent's UI so `peek --screen`
   shows a whole turn. v1.9.0+ on the built-in backend, v1.11.0+ on tmux (older: `E_BAD_ARGS`, drop it).
-- `--cmd "..."` — launch a known REPL/TUI/server instead of a shell terminal. Returns `running` or
-  `dead`, not `created`; initial output is read with `peek`/`log`. Drive it with `send`/`peek`, idle
-  waits, future pattern waits, or explicit notes. `run` and `wait --done` reject program terminals
-  with `E_BAD_ARGS`, even though they report `mode:"sentinel"`.
-- Without `--cmd`, `new` creates a shell and returns `created`; sequential `run` calls share its state.
+- `--cmd "..."` or an argv after `--` — start a program terminal. Check `peek NAME --screen` for
+  startup dialogs. Use `ask` or `tell` for a coding agent and `send` for other programs.
+  `run` and `wait --done` reject program terminals with `E_BAD_ARGS`, even though they report
+  `mode:"sentinel"`.
+- v1.12.0+ recognises `claude`, `codex` and `agy` by program name, also as `alc [options] TOOL`.
+  On Unix, `--cmd` must be one command of literal words. It can start with assignments, `exec`
+  or `env -u NAME KEY=value`. Expansions, pipes, redirects and chained commands run unchanged
+  without an `agent` field. On Windows use `-- PROGRAM`.
+- Inspect `agent.hooks` on `new` or `ls`. `active` means pairmux added hooks for that run only.
+  The user's config stays untouched. `none` means the CLI was recognised but hooks were
+  disabled or could not be installed. Read `next` for the reason. `--no-agent-hooks` (program
+  terminals only) and `PAIRMUX_AGENT_HOOKS=0` disable them. A `--bare` program is started as given and gets
+  none unless the host adds `--agent-hooks` (the hooks name their terminal themselves; nothing enters the
+  program's environment). `--no-log` keeps turn events but omits prompt and answer text. Use
+  `peek NAME --screen` to read them.
+- Without a program, `new` creates a shell and returns `created`. Sequential `run` calls share its state.
 ```json
 {"schema":"pairmux.v1","ok":true,"status":"created","terminal":"build","mode":"hooks","next":["pairmux run build \"echo hello\""]}
 ```
@@ -185,14 +200,52 @@ Truncated (a 300-line command, default head/tail):
 {"schema":"pairmux.v1","ok":true,"status":"done","terminal":"build","mode":"hooks","exit_code":0,"duration_ms":101,"output":"1\n2\n…\n50\n…\n101\n…\n300","truncated":{"omitted_lines":50,"get_full":"pairmux log build --cmd 3"}}
 ```
 
+### ask — send a task and get the worker's answer
+
+```text
+pairmux ask <name> (<text...> | --file F) [--steer] [--no-brief] [--timeout 300s]
+```
+
+v1.12.0+. `pairmux ask api "Review the new route and name any missing tests"` does `tell`, then
+`wait --turn`. Read `output` on `turn-end` and verify the evidence. The agent may still have a
+question. On `timeout`, inspect `peek api --screen` and resume with `wait api --turn`. Repeating
+`ask` sends the task twice. With no hooks, `ask` returns the settled screen on `stable`.
+
+### tell — send now and collect the answer later
+
+```text
+pairmux tell <name> (<text...> | --file F) [--steer] [--no-brief]
+```
+
+v1.12.0+. Send one message per worker with `tell`, then `wait a,b --turn`. Both `tell` and `ask`
+accept text or a file (`--file -` reads stdin), up to 1 MiB. The first message names the terminal
+and asks for a final answer starting with `DONE`, `BLOCKED` or `QUESTION`. `--no-brief` skips that introduction.
+
+- With bracketed paste, pairmux waits for the message or a new `[Pasted …]` marker to appear
+  before Enter. `pasted` means it withheld Enter. Check `peek NAME --screen` before doing anything
+  else. Without bracketed paste it types the text and presses Enter without that check.
+- `delivered` means a turn was confirmed. `sent` means Enter was pressed without confirmation
+  (normal for Codex). Check the screen if in doubt.
+- `E_BUSY` can mean a turn is in progress or an agent prompt needs a decision. Inspect the
+  prompt first. `--steer` deliberately sends into the current turn or dialog and may get no
+  separate answer. The `send` approval policy still applies. On `pending-approval` follow `next`.
+
 ### wait — block until a condition
 ```text
-pairmux wait <name>[,<name>...] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--done] [--note] [--human] [--notify] [--timeout 300s]
+pairmux wait <name>[,<name>...] [--turn] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--done] [--note] [--human] [--notify] [--timeout 300s]
 ```
 Several terminals may be named, separated by spaces or commas. The wait then ends on the **first**
 of them to satisfy a condition, and `terminal` in the reply says which. This is the join for
 driving a fleet: one blocking call over five sub-agents instead of five processes each polling its
 own deadline, none of which can wake the others.
+- `--turn` — v1.12.0+. Wait for an agent's answer or a prompt. The first turn end since the last
+  input returns even if it happened before the wait. `turn-end` carries the final message in
+  `output` when available and `duration_ms` when the start is known. For answers over 24 KiB,
+  `truncated.get_full` names the file to read. `turn-failed` reports an error. On `blocked`
+  inspect the prompt with `peek NAME --screen`.
+  Codex reports only turn ends, so use a timeout and check for dialogs. The answer repeats
+  until you act on the terminal again. Drop that name from a multi-worker wait as `next` suggests.
+  Without hooks the fallback is `stable` after 2 s. Follow with `peek NAME --diff`.
 - `--idle MS` — after `MS` ms of output silence, refresh terminal state and resolve only when it is
   `idle`, `awaiting-input`, or `dead` (default condition, 800ms). A quiet running command keeps waiting.
 - `--stable MS` — v1.8.0+: resolve with `status:"stable"` once the **rendered screen text** has been
@@ -216,8 +269,8 @@ own deadline, none of which can wake the others.
   terminal, which emits no completion marks). This is how you subscribe to a terminal another agent
   is driving — you do not have to be the one who started the command.
 - `--note` — resolve on the next note (or an unseen note already waiting); unrelated completion or
-  idle does not satisfy it. Use this for an exact turn boundary in a long-lived program: its
-  hook/wrapper runs `pairmux report "..."` inside the pane. See [the recipe](collaboration.md#reporting-from-inside-a-pane).
+  idle does not satisfy it. Use it for a worker's unsolicited `pairmux report` or a human's note.
+  See [the recipe](collaboration.md#reporting-from-inside-a-pane).
 - `--human` — composite handoff: note → `human-done`; answered prompt and resumed execution →
   `running`; shell command completion → `done` plus `exit_code`; v1.8.0+ a held command's decision →
   `done` (approved `run`, followed to completion), `denied`, or `withdrawn`. A rejected answer that
@@ -239,7 +292,7 @@ own deadline, none of which can wake the others.
 With no condition flag, idle is armed by default. `--pattern` alone waits for a future pattern.
 A prompt does **not** end a `--pattern`- or `--done`-only wait, and never ends a `--human` wait —
 `awaiting-input` is the reason you handed off, not an outcome. Combine `--pattern`, `--done`,
-`--note`, `--human`, and an explicit `--idle` to race requested conditions; the first one satisfied wins. A
+`--turn`, `--note`, `--human` and an explicit `--idle`. The first condition satisfied wins. A
 pane that dies while any wait is in flight ends it as `dead`. **A `timeout` is not a failure**: the
 `next` repeats that exact wait — same condition flags — with double the deadline, and never under
 `300s` for a handoff; a handoff's retry also adds `--notify` if the first wait lacked it (the human has
@@ -263,7 +316,8 @@ from the 30s startup rule. If the shell/tool client interrupts, immediately repe
 On timeout, repeat the same conditions with the longer deadline in `next` (it adds `--notify` if that
 was missing), not an action that types the secret or reads its span.
 
-Read-only: records nothing, takes no writer lock; concurrent observers can wait on the same terminal.
+`wait` takes no writer lock. Concurrent observers can wait on the same terminal. Reading a turn
+leaves it available to later waits.
 ```json
 {"schema":"pairmux.v1","ok":true,"status":"idle","terminal":"build","mode":"hooks","next":["pairmux peek build","pairmux run build \"...\""]}
 ```
@@ -363,6 +417,10 @@ show inline. `[layer:…]` means that terminal is itself driving a nested pairmu
 running agents. `ls --tree` (`-r`) lists those layers too, each row with a `path` such as
 `worker/tests`.
 
+v1.12.0+ adds badges such as `[claude idle]`, `[codex working]` and `[agy blocked]`. The optional
+`agent.state` is separate from terminal `status` and absent until the CLI reports, on dead
+terminals, and without hooks.
+
 For a person, a bare `ls`/`list` at an interactive terminal opens `pairmux tui` instead. It prints
 whenever any flag or `--json` is given, output is captured or piped, or the caller runs inside a pane
 or an agent CLI's tool shell (`PAIRMUX_SCOPE`/`PAIRMUX_NAME`, `CLAUDECODE`, `CODEX_SANDBOX`, …). If
@@ -376,7 +434,7 @@ pairmux events [--tree] [--wait] [--status S,S] [--max N] [--timeout D] [--inter
 Without `--wait` it is an endless JSON-lines stream (`pairmux.events.v1`: `snapshot`, `added`,
 `changed`, `removed`, `end`) for front ends — never run that from an agent tool call. With `--wait`
 it blocks until a terminal appears, disappears or changes state (status, command, lock, unread
-notes, child layer) and returns one envelope: `status` `changed`, `timeout` (default 10m) or
+notes, child layer or agent state) and returns one envelope: `status` `changed`, `timeout` (default 10m) or
 `interrupted` (stopped by a signal first; rerun it, do not lengthen the timeout), the
 changes in `events` (`path`, `terminal` row, `changes`, previous status in `from`), and `next`.
 `--status awaiting-input,dead` keeps only terminals that appear in, or whose status changes into,
@@ -480,6 +538,6 @@ pairmux prune [name] [--older-than 7d] [--dry-run]
 emit no native marks degrade to a Fish-safe sentinel; unknown shells use a shell-compatible sentinel.
 These are **shell completion modes**, not terminal kinds. A `--cmd` program also reports `sentinel`
 but gets no injected per-command marker and supports neither `run` nor `wait --done`; observe it with
-`peek`, `--idle`, future `--pattern`, or `--note`. `doctor` reports finer probe tiers `hooks`,
+`ask`/`wait --turn` for agents, `peek`, `--idle`, future `--pattern`, or `--note`. `doctor` reports finer probe tiers `hooks`,
 `hooks-no-C` (notably bash 3.2 and PowerShell), `hooks-degraded->sentinel`, and `sentinel` as diagnostics,
 not additional envelope `mode` values.
