@@ -23,13 +23,16 @@ CLI rather than guessed from the screen.
   begins with one paragraph telling the agent which pairmux terminal it is in and to start its
   final message with `DONE`, `BLOCKED` or `QUESTION` (`--no-brief` omits it). A message for an
   agent that is mid-turn or stopped at a permission prompt is refused with `E_BUSY` — there the
-  text would be taken as the answer to the prompt — unless `--steer` sends it on purpose. Why not
+  text would be taken as the answer to the prompt — unless `--steer` sends it on purpose. A
+  message of a few letters (`ok`, `1`) counts as shown only at the end of a new line, the way an
+  input box shows it: a clock that moved on a dialog's screen is not it. Why not
   `send --text S --enter`: measured against the current CLIs, Codex never submits text typed that
   way and Claude Code swallows the Enter after long or multi-line text.
 - **`wait --turn` waits for an agent's turn to end.** It returns `turn-end` with the final message
   and `duration_ms`, `turn-failed`, or `blocked` with the prompt's text when the agent stopped to
-  ask for permission. A turn that already ended since the driver's last input returns at once.
-  Given several terminals it returns the first to finish and names the rest in `next`. A long
+  ask for permission. The latest turn that ended since the driver's last input returns at once;
+  when the agent has gone on into another turn by itself, the wait is for that one, and `next`
+  says how many earlier turns ended. Given several terminals it returns the first to finish and names the rest in `next`. A long
   message is cut in the middle and `truncated.get_full` names the file that holds all of it. On a
   terminal without hooks it falls back to the screen holding still for two seconds, and says so.
 - **`new` gives a coding agent's CLI hooks for that one run.** `claude`, `codex` and `agy` are
@@ -51,8 +54,10 @@ CLI rather than guessed from the screen.
   `wait` (false returns once the message is delivered), `steer` and `timeout`.
 - **`mux.Paster`.** Both backends can paste text as a bracketed paste when, and only when, the
   program in the pane asked for bracketed paste: the built-in server through a new `send-paste`
-  operation, tmux through `paste-buffer -p` after reading `#{bracket_paste_flag}`. An older
-  built-in server or tmux types the text as before.
+  operation, tmux through `paste-buffer -p` after reading `#{bracket_paste_flag}`. A tmux before
+  3.7 has no such format: there `paste-buffer -p` still adds the markers only for a program that
+  asked, and `tell` looks for the text on the screen before pressing Enter either way. An older
+  built-in server types the text as before.
 
 ### Changed
 
@@ -61,10 +66,18 @@ CLI rather than guessed from the screen.
 
 ### Known limits
 
-- Codex reports the end of a turn only: no start, and no permission prompts. `wait --turn` on a
-  Codex that stopped to ask returns on `--timeout`; look with `peek --screen`.
+- Codex reports the end of a turn only: no start, no permission prompts, and not its own
+  question dialog. `wait --turn` on a Codex that stopped to ask returns on `--timeout`; look with
+  `peek --screen`. `tell` takes a Codex as busy from one message until that turn's end is
+  reported, for as long as its screen keeps moving.
 - A Claude Code permission request that a human refuses in the pane ends the turn without an
   event: the terminal stays `blocked` until the next message (`tell --steer`).
+- Claude Code does not say which tool call a permission prompt belongs to. When it runs several
+  at once, another one finishing is taken as the prompt having been answered.
+- On Windows only Codex gets hooks (`new -- codex`). Claude Code and agy run a hook as a command
+  line through a shell; the ones pairmux writes are for `sh`, and have not been tried there.
+- A terminal keeps the final messages of its latest 200 turns as files; an older turn keeps the
+  first 400 bytes in its event.
 - Terminals created by `alc` are `--bare`, so they have no hooks until `alc` passes
   `--agent-hooks`.
 

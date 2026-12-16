@@ -207,7 +207,8 @@ An unrecognised program has no `agent` field.
 
 - **Direct launch.** Pairmux recognises the program basename `claude`, `codex` or `agy`,
   including Windows executable suffixes. It also recognises `alc [options] TOOL`, excluding
-  `alc share`. On Windows use `-- PROGRAM`.
+  `alc share`. On Windows only Codex gets hooks, started as `-- codex`: Claude Code and agy
+  run a hook as a command line through a shell, and the ones pairmux writes are for `sh`.
 - **Unix `--cmd`.** Pairmux can add hooks to one command of literal words, including leading
   assignments, `exec` and `env` with `-u NAME` or assignments. For example,
   `--cmd "env -u ANTHROPIC_MODEL claude"` gets hooks. With `-- env -u ANTHROPIC_MODEL claude`,
@@ -572,9 +573,13 @@ Block until the terminal satisfies a condition. It takes no lock and (v1.8.0+) r
 pairmux wait <name>[,<name>...] [--turn] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout 300s]
 ```
 
-- `--turn` — v1.12.0+. Wait for the first turn end since the driver's last input or a current
+- `--turn` — v1.12.0+. Wait for the latest turn end since the driver's last input or a current
   agent prompt. An answer already recorded returns at once and is available on repeated waits
-  until the next input. With several names, follow `next` to wait for the remaining workers.
+  until the next input. An agent that goes on by itself (a background job reporting in, a
+  steering message it takes as a turn of its own) ends more than one turn for one message:
+  while a newer turn is under way the wait is for that one, and `next` says how many earlier
+  turns ended and where their final messages are. With several names, follow `next` to wait
+  for the remaining workers.
   - `turn-end` returns the final message in `output` when provided and `duration_ms` when the
     start was reported. For a saved reply over 24 KiB the middle is omitted. Read the file
     named in `truncated.get_full`. If `output` is absent, use `peek NAME --screen`.

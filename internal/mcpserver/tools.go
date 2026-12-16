@@ -546,6 +546,9 @@ func buildKill(a arguments) ([]string, error) {
 	return []string{"kill", terminal}, nil
 }
 
+// maxAskMessage bounds the message pairmux_ask passes on.
+const maxAskMessage = 96 << 10
+
 func buildAsk(a arguments) ([]string, error) {
 	if err := a.allow("terminal", "message", "wait", "steer", "timeout"); err != nil {
 		return nil, err
@@ -557,6 +560,10 @@ func buildAsk(a arguments) ([]string, error) {
 	message, err := a.requiredString("message")
 	if err != nil {
 		return nil, err
+	}
+	// The message travels as one argument, and Linux takes none over 128 KiB.
+	if len(message) > maxAskMessage {
+		return nil, fmt.Errorf("message is over %d KiB: write it to a file the agent can read and send its path", maxAskMessage>>10)
 	}
 	verb := "ask"
 	if wait, present, err := a.optionalBool("wait"); err != nil {

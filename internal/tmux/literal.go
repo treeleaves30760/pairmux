@@ -111,9 +111,14 @@ func unknownPasteFlagS(err error) bool {
 }
 
 // SendPaste implements mux.Paster. tmux knows whether the pane's program
-// asked for bracketed paste and says so in bracket_paste_flag (a tmux without
-// that format expands it to nothing): only then is the text pasted with the
-// markers. Anything else is typed as SendLiteral types it.
+// asked for bracketed paste, and from 3.7 says so in bracket_paste_flag: 1
+// pastes the text with the markers, 0 types it as SendLiteral types it.
+//
+// An older tmux expands the format to nothing. It still knows: paste-buffer
+// -p adds the markers only for a program that asked. So the text is pasted
+// that way and reported as bracketed, which is the safe answer of the two —
+// a caller told "bracketed" looks for the text on the screen before it
+// presses Enter, and one told "typed" presses it unseen.
 func (c *Client) SendPaste(paneID, text string) (bool, error) {
 	if text == "" {
 		return false, nil
@@ -122,7 +127,7 @@ func (c *Client) SendPaste(paneID, text string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if strings.TrimSpace(flag) != "1" {
+	if strings.TrimSpace(flag) == "0" {
 		return false, c.SendLiteral(paneID, text)
 	}
 	return true, c.pasteBuffer(paneID, text, true)

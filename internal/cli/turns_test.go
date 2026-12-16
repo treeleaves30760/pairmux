@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,23 +45,32 @@ func TestUnansweredTurn(t *testing.T) {
 		sent, start, end, blocked, note = core.EvSent, core.EvTurnStart, core.EvTurnEnd, core.EvTurnBlocked, core.EvNote
 	)
 	for _, tc := range []struct {
-		name   string
-		events []core.Event
-		at     int // index of the turn end expected, -1 for none
-		dur    time.Duration
+		name    string
+		events  []core.Event
+		at      int // index of the turn end expected, -1 for none
+		dur     time.Duration
+		earlier int // turns that ended before it since the same send
 	}{
-		{"nothing yet", evs(core.EvCreated), -1, 0},
-		{"sent, still working", evs(sent, start), -1, 0},
-		{"answered", evs(sent, start, end), 2, time.Second},
-		{"the first end after the send, not a later one", evs(sent, start, end, start, end), 2, time.Second},
-		{"an old turn is not the answer to a new send", evs(sent, start, end, sent), -1, 0},
-		{"a new send, answered", evs(sent, start, end, sent, start, note, end), 6, 2 * time.Second},
-		{"an end with no start reported (Codex)", evs(sent, end), 1, 0},
-		{"a turn nobody sent for", evs(core.EvCreated, start, end), 2, time.Second},
-		{"blocked on the way", evs(sent, start, blocked, start, end), 4, 3 * time.Second},
+		{"nothing yet", evs(core.EvCreated), -1, 0, 0},
+		{"sent, still working", evs(sent, start), -1, 0, 0},
+		{"answered", evs(sent, start, end), 2, time.Second, 0},
+		{"the latest end after the send, when the agent went on by itself", evs(sent, start, end, start, end), 4, time.Second, 1},
+		{"a later end with no start reported", evs(sent, start, end, end), 3, 0, 1},
+		{"a newer turn is under way", evs(sent, start, end, start), -1, 0, 0},
+		{"a newer turn stopped at a prompt", evs(sent, start, end, blocked), -1, 0, 0},
+		{"steered: the turn it interrupted ended, its own has begun", evs(sent, start, sent, end, start), -1, 0, 0},
+		{"steered: its own turn ended", evs(sent, start, sent, end, start, end), 5, time.Second, 1},
+		{"an old turn is not the answer to a new send", evs(sent, start, end, sent), -1, 0, 0},
+		{"a new send, answered", evs(sent, start, end, sent, start, note, end), 6, 2 * time.Second, 0},
+		{"an end with no start reported (Codex)", evs(sent, end), 1, 0, 0},
+		{"a turn nobody sent for", evs(core.EvCreated, start, end), 2, time.Second, 0},
+		{"blocked on the way", evs(sent, start, blocked, start, end), 4, 3 * time.Second, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			end, started, ok := unansweredTurn(tc.events)
+			end, started, earlier, ok := unansweredTurn(tc.events)
+			if ok && earlier != tc.earlier {
+				t.Errorf("earlier = %d, want %d", earlier, tc.earlier)
+			}
 			if ok != (tc.at >= 0) {
 				t.Fatalf("ok = %v", ok)
 			}
@@ -152,7 +163,7 @@ func TestRecordTurn(t *testing.T) {
 	if msg != strings.TrimSpace(long) || path != filepath.Join(dir, end.File) {
 		t.Errorf("turnMessage = %d bytes at %q", len(msg), path)
 	}
-	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Errorf("turn file: %v %v", fi, err)
 	}
 	// Without its file a turn end still has the part the event kept.
@@ -177,6 +188,69 @@ func TestRecordTurnNeedsItsTerminal(t *testing.T) {
 	if _, err := os.Stat(gone); err == nil {
 		t.Error("a hook recreated a pruned terminal's directory")
 	}
+	// A directory that is no terminal's gets nothing from a hook that names
+	// it: no marker, no state file, no event.
+	stray := t.TempDir()
+	c := newTestCtx(&bytes.Buffer{}, false)
+	old := hookStdin
+	defer func() { hookStdin = old }()
+	for _, run := range [][]string{
+		{"claude", "Notification", "--dir", stray},
+		{"agy", "statusline", "--dir", stray},
+		{"codex", "notify", "--dir", stray, `{"type":"agent-turn-complete","last-assistant-message":"x"}`},
+	} {
+		hookStdin = func() io.Reader {
+			return strings.NewReader(`{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"m","agent_state":"working"}`)
+		}
+		if rc := c.cmdHook(run); rc != 0 {
+			t.Errorf("hook %v = %d", run, rc)
+		}
+	}
+	if left, _ := os.ReadDir(stray); len(left) != 0 {
+		t.Errorf("a hook wrote %d file(s) into a directory that is no terminal's", len(left))
+	}
+	// A terminal whose meta cannot be read may be one that keeps nothing its
+	// program says: nothing is written for it.
+	dir, j := turnDir(t)
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordTurn(dir, agents.Claude, agents.Signal{Kind: agents.TurnEnd, Message: "words"}); err == nil {
+		t.Error("a turn was recorded for a terminal whose meta cannot be read")
+	}
+	if all, _ := j.Events(); len(all) != 0 {
+		t.Errorf("events = %+v", all)
+	}
+}
+
+// Two turns ending in one tick of the clock each keep their message, and a
+// terminal keeps only its latest turns' files.
+func TestTurnFiles(t *testing.T) {
+	dir, _ := turnDir(t)
+	ts := time.Date(2026, 12, 17, 1, 2, 3, 4, time.UTC)
+	a, err := writeTurnFile(dir, ts, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := writeTurnFile(dir, ts, "two")
+	if err != nil || a == b {
+		t.Fatalf("second file in the same tick: %q, %q (%v)", a, b, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, b)); string(got) != "two\n" {
+		t.Errorf("second file = %q", got)
+	}
+	for i := 0; i < turnFilesKept+5; i++ {
+		if _, err := writeTurnFile(dir, ts.Add(time.Duration(i+1)*time.Second), "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left, _ := os.ReadDir(filepath.Join(dir, turnsDir))
+	if len(left) != turnFilesKept {
+		t.Fatalf("%d turn files kept, want %d", len(left), turnFilesKept)
+	}
+	if _, err := os.Stat(filepath.Join(dir, a)); err == nil {
+		t.Error("the oldest turn file is still there")
+	}
 }
 
 func TestTurnEndEnvelope(t *testing.T) {
@@ -187,7 +261,7 @@ func TestTurnEndEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	all, _ := j.Events()
-	e := turnEndEnvelope(target, all[0], all[0].TS.Add(-1500*time.Millisecond))
+	e := turnEndEnvelope(target, all[0], all[0].TS.Add(-1500*time.Millisecond), 0)
 	if e.Status != "turn-end" || e.DurationMS == nil || *e.DurationMS != 1500 {
 		t.Errorf("envelope = %+v", e)
 	}
@@ -197,11 +271,14 @@ func TestTurnEndEnvelope(t *testing.T) {
 	if !strings.HasPrefix(e.Output, "0123456789") || !strings.HasSuffix(e.Output, "0123456789") {
 		t.Errorf("the cut lost the message's start or end")
 	}
-	failed := turnEndEnvelope(target, core.Event{Type: core.EvTurnEnd, Reason: "error", Text: "rate limited"}, time.Time{})
+	failed := turnEndEnvelope(target, core.Event{Type: core.EvTurnEnd, Reason: "error", Text: "rate limited"}, time.Time{}, 0)
 	if failed.Status != "turn-failed" || failed.Output != "rate limited" || failed.DurationMS != nil {
 		t.Errorf("failed turn = %+v", failed)
 	}
-	silent := turnEndEnvelope(target, core.Event{Type: core.EvTurnEnd}, time.Time{})
+	silent := turnEndEnvelope(target, core.Event{Type: core.EvTurnEnd}, time.Time{}, 2)
+	if len(silent.Next) == 0 || !strings.Contains(silent.Next[len(silent.Next)-1], "2 earlier turn(s)") {
+		t.Errorf("earlier turns are not mentioned: %q", silent.Next)
+	}
 	if silent.Status != "turn-end" || !strings.Contains(strings.Join(silent.Next, "\n"), "peek w --screen") {
 		t.Errorf("a turn with no message = %+v", silent)
 	}
@@ -318,6 +395,44 @@ func TestAgyStatusline(t *testing.T) {
 	}
 	if msg, _ := turnMessage(dir, got[3]); msg != "the answer" {
 		t.Errorf("final message = %q", msg)
+	}
+}
+
+// agy starts its status-line command again before the last run has ended:
+// runs that overlap on one change of state report it once.
+func TestAgyStatuslineOverlapping(t *testing.T) {
+	dir, j := turnDir(t)
+	transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
+	if err := os.WriteFile(transcript, []byte(`{"type":"PLANNER_RESPONSE","source":"MODEL","content":"done"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status := func(state string) []byte {
+		b, _ := json.Marshal(map[string]any{"agent_state": state, "transcript_path": transcript})
+		return b
+	}
+	for round := 0; round < 5; round++ {
+		for _, state := range []string{"working", "idle"} {
+			var wg sync.WaitGroup
+			for i := 0; i < 8; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					agyStatusline(dir, status(state))
+				}()
+			}
+			wg.Wait()
+		}
+	}
+	got, _ := j.Events()
+	var kinds []string
+	for _, ev := range got {
+		kinds = append(kinds, string(ev.Type))
+	}
+	if want := strings.TrimSuffix(strings.Repeat("turn_start,turn_end,", 5), ","); strings.Join(kinds, ",") != want {
+		t.Fatalf("events = %s\nwant     %s", strings.Join(kinds, ","), want)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(left) != 0 {
+		t.Errorf("temporary files left behind: %q", left)
 	}
 }
 

@@ -1133,6 +1133,20 @@ func TestApprovalDecisionsAreNotTools(t *testing.T) {
 	}
 }
 
+// A message travels as one argument, which Linux caps at 128 KiB: a longer
+// one is refused with what to do instead, not left to fail in exec.
+func TestBuildAskMessageSize(t *testing.T) {
+	args := func(n int) arguments {
+		return arguments{"terminal": json.RawMessage(`"w"`), "message": json.RawMessage(`"` + strings.Repeat("x", n) + `"`)}
+	}
+	if argv, err := buildAsk(args(maxAskMessage)); err != nil || len(argv[len(argv)-1]) != maxAskMessage {
+		t.Fatalf("a message at the limit: %v", err)
+	}
+	if _, err := buildAsk(args(maxAskMessage + 1)); err == nil || !strings.Contains(err.Error(), "file") {
+		t.Fatalf("a message over the limit: %v", err)
+	}
+}
+
 func TestBuildSendHex(t *testing.T) {
 	long := strings.Repeat("ab", 40<<10) // 80 KiB of hex: three pieces
 	argv, err := buildSend(arguments{"terminal": json.RawMessage(`"t"`), "hex": json.RawMessage(`"` + long + `"`)})

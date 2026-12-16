@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/treeleaves30760/pairmux/internal/agents"
 	"github.com/treeleaves30760/pairmux/internal/approval"
@@ -153,15 +154,8 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 	// or queues it, depending on its CLI; either way the reply to it is no
 	// longer a turn of its own. Say so instead of doing it silently.
 	if hooks && !steer {
-		if ev, ok := blockedNow(evs); ok {
-			return c.fail(output.CodeBusy,
-				fmt.Sprintf("%s is stopped at a prompt of its own (%s): a message would be typed into it", name, firstLine(ev.Text)),
-				fmt.Sprintf("pairmux peek %s --screen   # see what it asks and answer that first; no question there any more? resend with --steer", name))
-		}
-		if turnInProgress(evs, j) {
-			return c.fail(output.CodeBusy,
-				fmt.Sprintf("%s is in the middle of a turn", name),
-				fmt.Sprintf("pairmux wait %s --turn   # then send; or add --steer to put this into the turn it is working on", name))
+		if rc, busy := c.tellBusy(name, term.Meta.Agent, evs, j); busy {
+			return rc
 		}
 	}
 	if rc, stop := c.gate(name, term, heldInput{kind: approval.KindSend, text: text, enter: true}); stop {
@@ -181,6 +175,19 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 		}
 	}
 	defer release()
+
+	// The checks above ran before this caller had the terminal to itself.
+	// What another caller sent meanwhile, and what the agent's CLI reported,
+	// is in the log now: a second message is not typed into the first one's
+	// turn, and the brief is not given twice.
+	if now, err := j.Events(); err == nil && len(now) != len(evs) {
+		evs = now
+		if hooks && !steer {
+			if rc, busy := c.tellBusy(name, term.Meta.Agent, evs, j); busy {
+				return rc
+			}
+		}
+	}
 
 	briefed := false
 	if !noBrief && !toldBefore(evs) {
@@ -247,6 +254,22 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 	return c.cmdWait(waitArgs)
 }
 
+// tellBusy refuses a message to an agent that would not take it as a turn
+// of its own: one stopped at a prompt, or in the middle of a turn.
+func (c *Ctx) tellBusy(name, tool string, evs []core.Event, j *journal.Journal) (int, bool) {
+	if ev, ok := blockedNow(evs); ok {
+		return c.fail(output.CodeBusy,
+			fmt.Sprintf("%s is stopped at a prompt of its own (%s): a message would be typed into it", name, firstLine(ev.Text)),
+			fmt.Sprintf("pairmux peek %s --screen   # see what it asks and answer that first; no question there any more? resend with --steer", name)), true
+	}
+	if turnInProgress(evs, j, tool) {
+		return c.fail(output.CodeBusy,
+			fmt.Sprintf("%s is in the middle of a turn", name),
+			fmt.Sprintf("pairmux wait %s --turn   # then send; or add --steer to put this into the turn it is working on", name)), true
+	}
+	return 0, false
+}
+
 // toldBefore reports whether the terminal's agent has already been sent a
 // message with tell or ask, and so has had the brief.
 func toldBefore(evs []core.Event) bool {
@@ -268,17 +291,31 @@ func reportsTurnStart(tool string) bool {
 // it reported is a turn starting, nothing has been sent to it since (a
 // driver that interrupts a turn sends a key, and no CLI reports an
 // interrupted turn), and its terminal is still printing.
-func turnInProgress(evs []core.Event, j *journal.Journal) bool {
+//
+// A CLI that never reports a turn starting (Codex) is working on the last
+// message it was told until it reports that turn's end, for as long as its
+// terminal is still printing.
+func turnInProgress(evs []core.Event, j *journal.Journal, tool string) bool {
 	for i := len(evs) - 1; i >= 0; i-- {
 		switch evs[i].Type {
-		case core.EvSent, core.EvTurnEnd, core.EvTurnBlocked:
+		case core.EvTurnEnd, core.EvTurnBlocked:
 			return false
+		case core.EvSent:
+			told := strings.HasPrefix(evs[i].Text, "tell") && !strings.HasSuffix(evs[i].Text, "+unsubmitted")
+			return told && tool != "" && !reportsTurnStart(tool) && stillPrinting(j)
 		case core.EvTurnStart:
-			mt, ok := j.LastModified()
-			return !ok || time.Since(mt) < busyQuiet
+			return stillPrinting(j)
 		}
 	}
 	return false
+}
+
+// stillPrinting reports a terminal whose program wrote something within
+// busyQuiet: an agent at work keeps a spinner or a clock moving. One with no
+// output history is taken at its CLI's word.
+func stillPrinting(j *journal.Journal) bool {
+	mt, ok := j.LastModified()
+	return !ok || time.Since(mt) < busyQuiet
 }
 
 // waitTurnStart waits for the agent's CLI to report a turn starting after
@@ -322,6 +359,11 @@ var pastePlaceholder = regexp.MustCompile(`(?i)\[pasted [^\]\n]{1,60}\]`)
 // pasteNeedle is how many characters of a message are looked for on screen.
 const pasteNeedle = 12
 
+// pasteNeedleMin is the shortest stretch of a message trusted to be the
+// message wherever on the screen it shows. A shorter message ("1", "ok") is
+// on any screen already, in a clock or a counter that moves by itself.
+const pasteNeedleMin = 6
+
 // pasteShown reports whether a paste of text became visible between two
 // captures of a screen: a paste placeholder appeared, or a stretch of the
 // text is on screen more often than it was. Only "more often" counts,
@@ -330,13 +372,49 @@ func pasteShown(before, after, text string) bool {
 	if len(pastePlaceholder.FindAllString(after, -1)) > len(pastePlaceholder.FindAllString(before, -1)) {
 		return true
 	}
+	needles := pasteNeedles(text)
+	if len(needles) == 1 && utf8.RuneCountInString(needles[0]) < pasteNeedleMin {
+		return shortPasteShown(before, after, text)
+	}
 	b, a := squash(before), squash(after)
-	for _, n := range pasteNeedles(text) {
+	for _, n := range needles {
 		if strings.Count(a, n) > strings.Count(b, n) {
 			return true
 		}
 	}
 	return false
+}
+
+// shortPasteShown is pasteShown for a message too short to be told from the
+// rest of a screen by its letters: it must end a line that was not there
+// before, as words of its own, the way an input box shows what was typed
+// into it. A dialog that took the paste shows no such line, and Enter is
+// not pressed into it.
+func shortPasteShown(before, after, text string) bool {
+	want := strings.Join(strings.Fields(text), " ")
+	had := map[string]int{}
+	for _, l := range strings.Split(before, "\n") {
+		had[boxLine(l)]++
+	}
+	for _, l := range strings.Split(after, "\n") {
+		l = boxLine(l)
+		if had[l] > 0 {
+			had[l]--
+			continue
+		}
+		if l == want || strings.HasSuffix(l, " "+want) {
+			return true
+		}
+	}
+	return false
+}
+
+// boxLine is a screen line as its words, without the frame an input box
+// draws around them.
+func boxLine(l string) string {
+	return strings.Join(strings.FieldsFunc(l, func(r rune) bool {
+		return unicode.IsSpace(r) || (r >= 0x2500 && r <= 0x257f)
+	}), " ")
 }
 
 // squash drops everything a wrapped input box puts between two characters

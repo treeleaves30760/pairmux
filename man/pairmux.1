@@ -122,7 +122,7 @@ assignments,
 .B exec
 and
 .BR env .
-On Windows use the direct program form.
+On Windows only Codex gets hooks, started in the direct program form.
 Pairmux leaves the agent's own configuration files alone.
 The reply and
 .B ls
@@ -217,9 +217,10 @@ shell is truly idle; a quiet running command keeps waiting. A pattern examines
 only output appended after this wait starts, never existing journal content.
 The turn condition
 .RB ( \-\-turn ,
-v1.12.0+) returns the first turn end since the last input, even if
+v1.12.0+) returns the latest turn end since the last input, even if
 it already happened. Repeating the wait returns the same answer until
-more input is sent. For several workers, follow
+more input is sent or the agent starts another turn by itself; while
+one is under way the wait is for it. For several workers, follow
 .I next
 to wait for the others.
 .I turn\-end

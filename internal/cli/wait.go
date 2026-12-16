@@ -731,8 +731,8 @@ func (t *waitTarget) pollTurn() (output.Envelope, bool) {
 	if err != nil {
 		return output.Envelope{}, false
 	}
-	if end, started, ok := unansweredTurn(evs); ok {
-		return turnEndEnvelope(t, end, started), true
+	if end, started, earlier, ok := unansweredTurn(evs); ok {
+		return turnEndEnvelope(t, end, started, earlier), true
 	}
 	if ev, ok := blockedNow(evs); ok {
 		return blockedEnvelope(t, ev), true

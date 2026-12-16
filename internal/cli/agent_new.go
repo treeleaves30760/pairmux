@@ -23,7 +23,7 @@ var agentExe = os.Executable
 
 // planAgentHooks recognises an agent CLI in argv and plans its hooks. The
 // argv it returns is argv itself whenever no hooks are installed.
-func (c *Ctx) planAgentHooks(argv []string, dir, cwd string, baseEnv []string, bare, off, force bool) agentPlan {
+func (c *Ctx) planAgentHooks(argv []string, dir, cwd string, baseEnv []string, edits []agents.EnvEdit, bare, off, force bool) agentPlan {
 	plan := agentPlan{argv: argv}
 	launch, ok := agents.Detect(argv)
 	if !ok {
@@ -52,7 +52,10 @@ func (c *Ctx) planAgentHooks(argv []string, dir, cwd string, baseEnv []string, b
 	if baseEnv != nil {
 		getenv = func(k string) string { v, _ := envLookup(baseEnv, k); return v }
 	}
-	p := agents.Install(argv, launch, agents.Options{Exe: exe, Dir: dir, Cwd: cwd, Getenv: getenv})
+	// A --cmd line can change the environment ahead of its program
+	// (CODEX_HOME=… codex): the user's configuration is where the program
+	// will look for it.
+	p := agents.Install(argv, launch, agents.Options{Exe: exe, Dir: dir, Cwd: cwd, Getenv: agents.ApplyEnv(getenv, edits)})
 	if !p.Hooks {
 		plan.why = p.Why
 		return plan

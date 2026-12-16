@@ -141,7 +141,7 @@ pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--no-agent-hooks] [--cmd ".
 - v1.12.0+ recognises `claude`, `codex` and `agy` by program name, also as `alc [options] TOOL`.
   On Unix, `--cmd` must be one command of literal words. It can start with assignments, `exec`
   or `env -u NAME KEY=value`. Expansions, pipes, redirects and chained commands run unchanged
-  without an `agent` field. On Windows use `-- PROGRAM`.
+  without an `agent` field. On Windows only Codex gets hooks, started as `-- codex`.
 - Inspect `agent.hooks` on `new` or `ls`. `active` means pairmux added hooks for that run only.
   The user's config stays untouched. `none` means the CLI was recognised but hooks were
   disabled or could not be installed. Read `next` for the reason. `--no-agent-hooks` (program
@@ -238,8 +238,9 @@ Several terminals may be named, separated by spaces or commas. The wait then end
 of them to satisfy a condition, and `terminal` in the reply says which. This is the join for
 driving a fleet: one blocking call over five sub-agents instead of five processes each polling its
 own deadline, none of which can wake the others.
-- `--turn` — v1.12.0+. Wait for an agent's answer or a prompt. The first turn end since the last
-  input returns even if it happened before the wait. `turn-end` carries the final message in
+- `--turn` — v1.12.0+. Wait for an agent's answer or a prompt. The latest turn end since the last
+  input returns even if it happened before the wait; while the agent has gone on into another turn
+  by itself, the wait is for that one. `turn-end` carries the final message in
   `output` when available and `duration_ms` when the start is known. For answers over 24 KiB,
   `truncated.get_full` names the file to read. `turn-failed` reports an error. On `blocked`
   inspect the prompt with `peek NAME --screen`.

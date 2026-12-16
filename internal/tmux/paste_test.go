@@ -27,18 +27,27 @@ func TestSendPasteBracketsOnlyWhenTheProgramAsked(t *testing.T) {
 		t.Errorf("stdin = %q", r.stdins[1])
 	}
 
-	// It did not, or this tmux cannot say (no bracket_paste_flag format, so
-	// it expands to nothing): the text is typed as SendLiteral types it.
-	for _, flag := range []string{"%3|0\n", "%3|\n"} {
-		r := &recRunner{outs: []string{flag}}
-		got, err := newClient(r).SendPaste("%3", "plain")
-		if err != nil || got {
-			t.Fatalf("flag %q: SendPaste = %v, %v", flag, got, err)
-		}
-		want := []string{"tmux", "-L", "pairmux", "send-keys", "-t", "%3", "-l", "--", "plain"}
-		if len(r.calls) != 2 || !reflect.DeepEqual(r.calls[1], want) {
-			t.Errorf("flag %q: calls = %q", flag, r.calls)
-		}
+	// It did not: the text is typed as SendLiteral types it.
+	r = &recRunner{outs: []string{"%3|0\n"}}
+	got, err = newClient(r).SendPaste("%3", "plain")
+	if err != nil || got {
+		t.Fatalf("flag 0: SendPaste = %v, %v", got, err)
+	}
+	want = []string{"tmux", "-L", "pairmux", "send-keys", "-t", "%3", "-l", "--", "plain"}
+	if len(r.calls) != 2 || !reflect.DeepEqual(r.calls[1], want) {
+		t.Errorf("flag 0: calls = %q", r.calls)
+	}
+
+	// A tmux before 3.7 cannot say (no bracket_paste_flag format: it expands
+	// to nothing), but adds the markers itself for a program that asked. The
+	// answer is "bracketed", so the caller checks the screen before Enter.
+	r = &recRunner{outs: []string{"%3|\n"}}
+	got, err = newClient(r).SendPaste("%3", "plain")
+	if err != nil || !got {
+		t.Fatalf("no flag: SendPaste = %v, %v", got, err)
+	}
+	if len(r.calls) != 2 || len(r.calls[1]) < 12 || r.calls[1][3] != "load-buffer" || r.calls[1][11] != "-p" {
+		t.Errorf("no flag: calls = %q", r.calls)
 	}
 
 	// Nothing to paste is nothing to do, and a pane that is gone is an error.

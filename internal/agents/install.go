@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -25,6 +26,8 @@ type Options struct {
 	Getenv func(string) string
 	// ReadFile reads a file of the user's; nil is os.ReadFile.
 	ReadFile func(string) ([]byte, error)
+	// GOOS is the system the program runs on; "" is this one.
+	GOOS string
 }
 
 // Plan is what Install decided for one launch.
@@ -61,7 +64,7 @@ const BlockedMarker = "agent.blocked"
 // resumeCommand runs a hook only when the blocked marker exists; either way
 // it exits 0.
 func resumeCommand(o Options, tool, event string) string {
-	return `[ ! -e ` + shQuote(filepath.Join(o.Dir, BlockedMarker)) + ` ] || ` + hookCommand(o, tool, event)
+	return `[ ! -e ` + shQuote(filepath.ToSlash(filepath.Join(o.Dir, BlockedMarker))) + ` ] || ` + hookCommand(o, tool, event)
 }
 
 // Install plans the hook configuration for an agent launch found by Detect.
@@ -74,16 +77,24 @@ func Install(argv []string, l Launch, o Options) Plan {
 	if o.Getenv == nil {
 		o.Getenv = os.Getenv
 	}
+	if o.GOOS == "" {
+		o.GOOS = runtime.GOOS
+	}
 	p := Plan{Tool: l.Tool, Argv: argv}
 	var args []string
 	var files map[string][]byte
 	var err error
-	switch l.Tool {
-	case Claude:
+	switch {
+	case o.GOOS == "windows" && l.Tool != Codex:
+		// Claude Code and agy run a hook as a command line, through a shell
+		// of their choosing. The ones written here are for sh; Codex is
+		// given an argv, which no shell reads.
+		err = errors.New("on Windows pairmux has hooks for Codex only so far")
+	case l.Tool == Claude:
 		args, files, err = installClaude(l.args(argv), o)
-	case Codex:
+	case l.Tool == Codex:
 		args, err = installCodex(l.args(argv), o)
-	case Agy:
+	case l.Tool == Agy:
 		if l.ViaAlc {
 			err = errors.New("agy started through alc gets its settings from alc")
 		} else {
@@ -213,18 +224,24 @@ func installCodex(args []string, o Options) ([]string, error) {
 	}
 	home := o.Getenv("CODEX_HOME")
 	if home == "" {
-		if h := o.Getenv("HOME"); h != "" {
-			home = filepath.Join(h, ".codex")
-		} else if h := o.Getenv("USERPROFILE"); h != "" {
+		if h := userHome(o); h != "" {
 			home = filepath.Join(h, ".codex")
 		}
 	}
 	notify := []string{o.Exe, "hook", Codex, "notify", "--dir", o.Dir}
 	if home != "" {
-		if conf, err := o.ReadFile(filepath.Join(home, "config.toml")); err == nil {
+		path := filepath.Join(home, "config.toml")
+		conf, err := o.ReadFile(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			// Codex may read what pairmux cannot; a notify in there would be
+			// replaced unseen.
+			return nil, fmt.Errorf("%s could not be read (%v), and a notify program in it would be silenced", path, err)
+		default:
 			prev, found, err := topLevelStringArray(conf, "notify")
 			if err != nil {
-				return nil, fmt.Errorf("the notify program in %s could not be read (%v), and replacing it would silence it", filepath.Join(home, "config.toml"), err)
+				return nil, fmt.Errorf("the notify program in %s could not be read (%v), and replacing it would silence it", path, err)
 			}
 			if found && len(prev) > 0 {
 				chain, err := json.Marshal(prev)
@@ -238,6 +255,14 @@ func installCodex(args []string, o Options) ([]string, error) {
 	out := make([]string, 0, len(args)+4)
 	out = append(out, "-c", noUpdateCheck, "-c", "notify="+tomlStringArray(notify))
 	return append(out, args...), nil
+}
+
+// userHome is the home directory of the user the program runs as.
+func userHome(o Options) string {
+	if h := o.Getenv("HOME"); h != "" {
+		return h
+	}
+	return o.Getenv("USERPROFILE")
 }
 
 // tomlStringArray renders words as a TOML array of basic strings. A JSON
@@ -276,13 +301,22 @@ func installAgy(args []string, o Options) ([]string, error) {
 	if _, set := doc["statusLine"]; set {
 		return nil, errors.New("this run sets its own status line, which is the one signal agy gives")
 	}
-	if home := o.Getenv("HOME"); home != "" {
-		if b, err := o.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")); err == nil {
+	if home := userHome(o); home != "" {
+		path := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+		b, err := o.ReadFile(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			return nil, fmt.Errorf("%s could not be read (%v), and a status line in it would be replaced", path, err)
+		default:
+			// A file pairmux cannot make out may still hold a status line
+			// agy can: it is not replaced unseen.
 			var user map[string]any
-			if json.Unmarshal(b, &user) == nil {
-				if _, set := user["statusLine"]; set {
-					return nil, errors.New("your agy settings have a status line of their own, which is the one signal agy gives")
-				}
+			if err := json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &user); err != nil {
+				return nil, fmt.Errorf("%s is not a JSON object pairmux can read, and a status line in it would be replaced", path)
+			}
+			if _, set := user["statusLine"]; set {
+				return nil, errors.New("your agy settings have a status line of their own, which is the one signal agy gives")
 			}
 		}
 	}

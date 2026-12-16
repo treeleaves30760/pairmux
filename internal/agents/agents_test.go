@@ -63,17 +63,27 @@ func TestFlagValue(t *testing.T) {
 
 func opts(t *testing.T, files map[string]string, env map[string]string) Options {
 	t.Helper()
+	// The installers are the same on every system but for which CLIs get
+	// hooks at all (TestInstallOnWindows): the rest is tested as on Linux,
+	// with the files named the way these tests write them.
 	return Options{
-		Exe: "/opt/pair mux/pairmux", Dir: "/state/term", Cwd: "/work",
+		Exe: "/opt/pair mux/pairmux", Dir: "/state/term", Cwd: "/work", GOOS: "linux",
 		Getenv: func(k string) string { return env[k] },
 		ReadFile: func(p string) ([]byte, error) {
-			if s, ok := files[p]; ok {
-				return []byte(s), nil
+			s, ok := files[filepath.ToSlash(p)]
+			switch {
+			case !ok:
+				return nil, os.ErrNotExist
+			case s == unreadable:
+				return nil, os.ErrPermission
 			}
-			return nil, os.ErrNotExist
+			return []byte(s), nil
 		},
 	}
 }
+
+// unreadable is the content of a file that is there and cannot be read.
+const unreadable = "\x00unreadable"
 
 func install(t *testing.T, argv []string, o Options) Plan {
 	t.Helper()
@@ -136,6 +146,9 @@ func TestInstallClaudeMergesTheCallersSettings(t *testing.T) {
 		"absolute": {"claude", "-c", "--settings", "/etc/mine.json", "x"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if name == "absolute" && runtime.GOOS == "windows" {
+				t.Skip("/etc/mine.json is not an absolute path here")
+			}
 			p := install(t, argv, opts(t, map[string]string{"/work/mine.json": "\xef\xbb\xbf" + theirs, "/etc/mine.json": theirs}, nil))
 			if !p.Hooks || !reflect.DeepEqual(p.Argv, []string{"claude", "-c", "--settings", file, "x"}) {
 				t.Fatalf("plan = %+v", p)
@@ -222,9 +235,51 @@ func TestInstallCodexLeavesItsOwnNotifyAlone(t *testing.T) {
 		}
 	}
 	// A notify that cannot be read is not replaced: that would silence it.
-	p := install(t, []string{"codex"}, opts(t, map[string]string{"/home/u/.codex/config.toml": "notify = \"a string\"\n"}, map[string]string{"HOME": "/home/u"}))
-	if p.Hooks || p.Why == "" {
-		t.Errorf("unreadable notify: plan = %+v", p)
+	home := map[string]string{"HOME": "/home/u"}
+	for name, conf := range map[string]string{
+		"not an array":        "notify = \"a string\"\n",
+		"a file not readable": unreadable,
+	} {
+		p := install(t, []string{"codex"}, opts(t, map[string]string{"/home/u/.codex/config.toml": conf}, home))
+		if p.Hooks || p.Why == "" {
+			t.Errorf("%s: plan = %+v", name, p)
+		}
+	}
+	// A config that only looks different is read all the same: a byte-order
+	// mark, a quoted key.
+	for name, conf := range map[string]string{
+		"bom":          "\xef\xbb\xbfnotify = [\"mine\"]\n",
+		"quoted key":   "model = \"x\"\n\"notify\" = [\"mine\"]\n",
+		"literal key":  "'notify' = [\"mine\"]\n",
+		"userprofile":  "notify = [\"mine\"]\n",
+		"prefix edits": "notify = [\"mine\"]\n",
+	} {
+		o := opts(t, map[string]string{"/home/u/.codex/config.toml": conf}, home)
+		switch name {
+		case "userprofile":
+			o = opts(t, map[string]string{"/home/u/.codex/config.toml": conf}, map[string]string{"USERPROFILE": "/home/u"})
+		case "prefix edits":
+			// CODEX_HOME=/home/u/.codex codex, from a --cmd line.
+			o = opts(t, map[string]string{"/home/u/.codex/config.toml": conf}, map[string]string{"HOME": "/elsewhere"})
+			o.Getenv = ApplyEnv(o.Getenv, CommandEnv("HOME=/nowhere env -u HOME CODEX_HOME=/home/u/.codex codex"))
+		}
+		p := install(t, []string{"codex"}, o)
+		if !p.Hooks || !strings.Contains(p.Argv[len(p.Argv)-1], `"--then","[\"mine\"]"`) {
+			t.Errorf("%s: the user's notify is not chained: %+v", name, p)
+		}
+	}
+}
+
+// On Windows a hook that is a command line would be read by a shell these
+// are not written for: only Codex, which is given an argv, gets hooks.
+func TestInstallOnWindows(t *testing.T) {
+	for tool, want := range map[string]bool{"claude": false, "agy": false, "codex": true} {
+		o := opts(t, nil, map[string]string{"USERPROFILE": "/home/u"})
+		o.GOOS = "windows"
+		p := install(t, []string{tool}, o)
+		if p.Hooks != want || (!want && (p.Why == "" || !reflect.DeepEqual(p.Argv, []string{tool}))) {
+			t.Errorf("%s on Windows: plan = %+v", tool, p)
+		}
 	}
 }
 
@@ -251,10 +306,21 @@ func TestInstallAgy(t *testing.T) {
 	if p.Hooks {
 		t.Errorf("a run with its own status line got hooks: %+v", p)
 	}
-	user := map[string]string{"/home/u/.gemini/antigravity-cli/settings.json": `{"statusLine":{"command":"mine"}}`}
-	p = install(t, []string{"agy"}, opts(t, user, map[string]string{"HOME": "/home/u"}))
-	if p.Hooks || p.Why == "" {
-		t.Errorf("a user with their own status line got hooks: %+v", p)
+	const settings = "/home/u/.gemini/antigravity-cli/settings.json"
+	for name, body := range map[string]string{
+		"their own status line":  `{"statusLine":{"command":"mine"}}`,
+		"behind a bom":           "\xef\xbb\xbf" + `{"statusLine":{"command":"mine"}}`,
+		"not readable":           unreadable,
+		"not JSON pairmux reads": "{ // comments\n \"statusLine\": {\"command\": \"mine\"} }",
+	} {
+		p = install(t, []string{"agy"}, opts(t, map[string]string{settings: body}, map[string]string{"HOME": "/home/u"}))
+		if p.Hooks || p.Why == "" {
+			t.Errorf("%s: a user's settings may hold a status line, and got hooks: %+v", name, p)
+		}
+	}
+	p = install(t, []string{"agy"}, opts(t, map[string]string{settings: `{"theme":"dark"}`}, map[string]string{"HOME": "/home/u"}))
+	if !p.Hooks {
+		t.Errorf("settings without a status line: %+v", p)
 	}
 }
 
@@ -272,7 +338,10 @@ func TestTopLevelStringArray(t *testing.T) {
 		{"empty", "notify = []", nil, true, false},
 		{"after other values", "a = [1, [2, 3], {x = \"]\"}]\ns = \"\"\"\nnotify = [\"no\"]\n\"\"\"\nt = '''x'''\nb = true # c\nnotify = [\"yes\"]\n", []string{"yes"}, true, false},
 		{"only in a table", "[profiles.x]\nnotify = [\"p\"]\n", nil, false, false},
-		{"quoted key is another key", "\"notify\" = [\"q\"]\n", nil, false, false},
+		{"a quoted key is the same key", "\"notify\" = [\"q\"]\n", []string{"q"}, true, false},
+		{"a literal key is the same key", "'notify' = [\"q\"]\n", []string{"q"}, true, false},
+		{"a quoted key that is another", "\"notify \" = [\"q\"]\n\"no\\u0074ify\" = [\"q\"]\n", nil, false, false},
+		{"behind a byte-order mark", "\xef\xbb\xbfnotify = [\"q\"]\n", []string{"q"}, true, false},
 		{"dotted key is another key", "notify.x = [\"q\"]\n", nil, false, false},
 		{"not an array", "notify = \"a\"", nil, true, true},
 		{"array of numbers", "notify = [1]", nil, true, true},
@@ -488,6 +557,31 @@ func TestCommandArgv(t *testing.T) {
 		if prefix, argv, ok := CommandArgv(line); ok {
 			t.Errorf("CommandArgv(%q) read a command it must leave alone: %q %q", line, prefix, argv)
 		}
+	}
+	// A quoted NAME=value is no assignment to sh: it names the program, and
+	// what follows are its arguments, the agent's name among them.
+	for line, program := range map[string]string{
+		`'FOO=bar' claude`: "FOO=bar", `FOO''=bar claude`: "FOO=bar", `"A"=1 codex`: "A=1", `\A=1 agy`: "A=1",
+	} {
+		if _, argv, ok := CommandArgv(line); !ok || argv[0] != program {
+			t.Errorf("CommandArgv(%q) = %q, %v: the program is %q", line, argv, ok, program)
+		}
+	}
+	if _, argv, ok := CommandArgv(`FOO='b a r' 'exec' claude -x`); !ok || !reflect.DeepEqual(argv, []string{"claude", "-x"}) {
+		t.Errorf("a quoted value, a quoted exec: %q %v", argv, ok)
+	}
+	// What the prefix does to the environment, in order.
+	edits := CommandEnv(`HOME=/a X="1 2" exec env -u HOME CODEX_HOME=/c -u X codex --yolo`)
+	want := []EnvEdit{{Name: "HOME", Value: "/a"}, {Name: "X", Value: "1 2"}, {Name: "HOME", Unset: true}, {Name: "CODEX_HOME", Value: "/c"}, {Name: "X", Unset: true}}
+	if !reflect.DeepEqual(edits, want) {
+		t.Errorf("CommandEnv = %+v", edits)
+	}
+	getenv := ApplyEnv(func(k string) string { return "base-" + k }, edits)
+	if getenv("HOME") != "" || getenv("CODEX_HOME") != "/c" || getenv("X") != "" || getenv("PATH") != "base-PATH" {
+		t.Errorf("ApplyEnv: HOME=%q CODEX_HOME=%q X=%q PATH=%q", getenv("HOME"), getenv("CODEX_HOME"), getenv("X"), getenv("PATH"))
+	}
+	if CommandEnv("claude | tee x") != nil || CommandEnv("claude") != nil {
+		t.Error("CommandEnv found edits where there are none to read")
 	}
 	if got := Rejoin("env -u X ", []string{"claude", "--settings", "/tmp/a b/hooks.json", "it's"}); got != `env -u X claude --settings '/tmp/a b/hooks.json' 'it'\''s'` {
 		t.Errorf("Rejoin = %s", got)

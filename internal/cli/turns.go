@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -57,6 +59,9 @@ const (
 	// turnOutputMax bounds the final message an envelope carries. A longer
 	// one is cut in the middle and the envelope names the file.
 	turnOutputMax = 24 << 10
+	// turnFilesKept is how many turns' final messages a terminal keeps; an
+	// older turn's event still has the start of its message.
+	turnFilesKept = 200
 )
 
 // clipBytes cuts s to at most max bytes on a rune boundary.
@@ -75,14 +80,17 @@ func clipBytes(s string, max int) string {
 func recordTurn(dir, tool string, sig agents.Signal) error {
 	// A hook outlives nothing: when its terminal's state is gone (pruned,
 	// or the name reused), there is no log to write to and none is made.
-	if _, err := os.Stat(filepath.Join(dir, "meta.json")); err != nil {
+	// The same read says whether the terminal keeps what its program says:
+	// one that cannot be read is not written for.
+	j := &journal.Journal{Dir: dir}
+	meta, err := j.ReadMeta()
+	if err != nil {
 		return err
 	}
-	j := &journal.Journal{Dir: dir}
 	// A terminal created with --no-log keeps none of what its program says,
 	// and what an agent says in its final message or its permission request
 	// is exactly that: only the fact of the turn is recorded.
-	if meta, err := j.ReadMeta(); err == nil && meta.NoLog {
+	if meta.NoLog {
 		sig.Message = ""
 	}
 	ev := core.Event{TS: time.Now().UTC(), Tool: tool, Turn: sig.Turn, Reason: sig.Reason, Offset: j.Size()}
@@ -113,16 +121,44 @@ func writeTurnFile(dir string, ts time.Time, msg string) (string, error) {
 		return "", err
 	}
 	base := ts.Format("20060102T150405.000000000Z")
-	rel := filepath.Join(turnsDir, base+".md")
-	f, err := os.OpenFile(filepath.Join(dir, rel), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", err
+	var f *os.File
+	var rel string
+	// Two turns can end inside one tick of a coarse clock: the second takes
+	// the next free name.
+	for n := 0; ; n++ {
+		name := base
+		if n > 0 {
+			name += "-" + strconv.Itoa(n)
+		}
+		rel = filepath.Join(turnsDir, name+".md")
+		var err error
+		if f, err = os.OpenFile(filepath.Join(dir, rel), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) || n >= 9 {
+			return "", err
+		}
 	}
 	defer f.Close()
 	if _, err := f.WriteString(msg + "\n"); err != nil {
 		return "", err
 	}
+	pruneTurnFiles(filepath.Join(dir, turnsDir), turnFilesKept)
 	return rel, nil
+}
+
+// pruneTurnFiles removes the oldest turn files past keep. Their names sort
+// by time.
+func pruneTurnFiles(dir string, keep int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) <= keep {
+		return
+	}
+	for _, e := range entries[:len(entries)-keep] {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // turnMessage returns a turn end's final message — the whole of it when its
@@ -155,22 +191,42 @@ func lastSentIndex(evs []core.Event) int {
 }
 
 // unansweredTurn finds the turn end the terminal's driver has not acted on:
-// the first one recorded after its last send. That is the turn that answers
-// what was sent, and it stays unanswered — every wait --turn returns it
-// again — until the driver sends something else, exactly as a note stays
-// unseen. started is when that turn began, when the CLI said.
-func unansweredTurn(evs []core.Event) (end core.Event, started time.Time, ok bool) {
-	for i := lastSentIndex(evs) + 1; i < len(evs); i++ {
+// the latest one recorded after its last send, unless the agent's CLI has
+// since reported going on. It stays unanswered — every wait --turn returns
+// it again — until the driver sends something else or the agent starts
+// another turn, as a note stays unseen. started is when that turn began,
+// when the CLI said.
+//
+// The latest, not the first: an agent ends more than one turn for one
+// message when it goes on by itself (a background job reporting in, a
+// steering message taken as a turn of its own), and the turn before a
+// steering message can end just after it was sent. earlier counts the turns
+// that ended before this one since the same send.
+func unansweredTurn(evs []core.Event) (end core.Event, started time.Time, earlier int, ok bool) {
+	first := lastSentIndex(evs) + 1
+	at := -1
+	for i := len(evs) - 1; i >= first && at < 0; i-- {
+		switch evs[i].Type {
+		case core.EvTurnStart, core.EvTurnBlocked:
+			return core.Event{}, time.Time{}, 0, false // a newer turn is under way
+		case core.EvTurnEnd:
+			at = i
+		}
+	}
+	if at < 0 {
+		return core.Event{}, time.Time{}, 0, false
+	}
+	for i := at - 1; i >= first; i-- {
 		switch evs[i].Type {
 		case core.EvTurnStart:
-			if started.IsZero() {
+			if earlier == 0 {
 				started = evs[i].TS
 			}
 		case core.EvTurnEnd:
-			return evs[i], started, true
+			earlier++
 		}
 	}
-	return core.Event{}, time.Time{}, false
+	return evs[at], started, earlier, true
 }
 
 // blockedNow reports the blocked turn the agent is still stopped at: a
@@ -236,7 +292,7 @@ func agentInfo(meta core.Meta, alive bool, j *journal.Journal) *output.AgentInfo
 }
 
 // turnEndEnvelope renders a turn end as wait --turn and ask return it.
-func turnEndEnvelope(t *waitTarget, end core.Event, started time.Time) output.Envelope {
+func turnEndEnvelope(t *waitTarget, end core.Event, started time.Time, earlier int) output.Envelope {
 	msg, path := turnMessage(t.j.Dir, end)
 	e := output.Envelope{Status: "turn-end"}
 	if !started.IsZero() && end.TS.After(started) {
@@ -271,6 +327,10 @@ func turnEndEnvelope(t *waitTarget, end core.Event, started time.Time) output.En
 			"this is the agent's own final message; check what it claims before relying on it",
 			fmt.Sprintf(`pairmux ask %s "..."   # its next task, or drop %s from the wait`, t.name, t.name),
 		}
+	}
+	if earlier > 0 {
+		e.Next = append(e.Next, fmt.Sprintf("%d earlier turn(s) ended since your last message; this is the latest. Each final message is a file in %s",
+			earlier, filepath.Join(t.j.Dir, turnsDir)))
 	}
 	return e
 }

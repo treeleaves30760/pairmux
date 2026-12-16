@@ -9,10 +9,19 @@ import "strings"
 // second command) is left to run as written, with no hooks.
 
 // shellWord is one word of a command line: its text once sh has removed the
-// quoting, and where it begins in the line.
+// quoting, where it begins in the line, and where in the text the first
+// quoted character is (-1 when the word is written bare).
 type shellWord struct {
-	text  string
-	start int
+	text     string
+	start    int
+	quotedAt int
+}
+
+// EnvEdit is one change a command line makes to its program's environment
+// ahead of the program's own words: NAME=value, or env -u NAME.
+type EnvEdit struct {
+	Name, Value string
+	Unset       bool
 }
 
 // splitSimple returns the words of line if it is one simple command made of
@@ -20,17 +29,22 @@ type shellWord struct {
 func splitSimple(line string) ([]shellWord, bool) {
 	var words []shellWord
 	var cur strings.Builder
-	in, start := false, 0
+	in, start, quotedAt := false, 0, -1
 	flush := func() {
 		if in {
-			words = append(words, shellWord{cur.String(), start})
+			words = append(words, shellWord{cur.String(), start, quotedAt})
 			cur.Reset()
 			in = false
 		}
 	}
 	begin := func(i int) {
 		if !in {
-			in, start = true, i
+			in, start, quotedAt = true, i, -1
+		}
+	}
+	quote := func() {
+		if quotedAt < 0 {
+			quotedAt = cur.Len()
 		}
 	}
 	for i := 0; i < len(line); i++ {
@@ -40,6 +54,7 @@ func splitSimple(line string) ([]shellWord, bool) {
 			flush()
 		case '\'':
 			begin(i)
+			quote()
 			end := strings.IndexByte(line[i+1:], '\'')
 			if end < 0 {
 				return nil, false
@@ -48,6 +63,7 @@ func splitSimple(line string) ([]shellWord, bool) {
 			i += end + 1
 		case '"':
 			begin(i)
+			quote()
 			closed := false
 			for i++; i < len(line); i++ {
 				d := line[i]
@@ -75,6 +91,7 @@ func splitSimple(line string) ([]shellWord, bool) {
 				return nil, false
 			}
 			begin(i)
+			quote()
 			i++
 			cur.WriteByte(line[i])
 		case '#':
@@ -95,11 +112,19 @@ func splitSimple(line string) ([]shellWord, bool) {
 
 // commandStart returns the index of the word that names the program: past any
 // leading NAME=value assignments, an exec, and an env with the options that
-// only shape the environment (-u NAME, NAME=value). ok is false when the
-// prefix holds anything else, which would run something this cannot follow.
-func commandStart(words []shellWord) (int, bool) {
+// only shape the environment (-u NAME, NAME=value). edits is what those do to
+// the program's environment, in order. ok is false when the prefix holds
+// anything else, which would run something this cannot follow.
+func commandStart(words []shellWord) (at int, edits []EnvEdit, ok bool) {
+	set := func(w string) {
+		name, value, _ := strings.Cut(w, "=")
+		edits = append(edits, EnvEdit{Name: name, Value: value})
+	}
 	i := 0
-	for i < len(words) && isAssignment(words[i].text) {
+	// To sh a word is an assignment only when its name and "=" are written
+	// bare: 'A=b' names a program.
+	for i < len(words) && isAssignment(words[i].text) && bareBefore(words[i], strings.IndexByte(words[i].text, '=')) {
+		set(words[i].text)
 		i++
 	}
 	if i < len(words) && words[i].text == "exec" {
@@ -110,17 +135,25 @@ func commandStart(words []shellWord) (int, bool) {
 			w := words[i].text
 			if w == "-u" && i+1 < len(words) {
 				i++
+				edits = append(edits, EnvEdit{Name: words[i].text, Unset: true})
 				continue
 			}
 			if strings.HasPrefix(w, "-") {
-				return 0, false
+				return 0, nil, false
 			}
 			if !isAssignment(w) {
 				break
 			}
+			set(w)
 		}
 	}
-	return i, i < len(words)
+	return i, edits, i < len(words)
+}
+
+// bareBefore reports that the first n+1 bytes of a word were written without
+// quoting.
+func bareBefore(w shellWord, n int) bool {
+	return w.quotedAt < 0 || n < w.quotedAt
 }
 
 func isAssignment(w string) bool {
@@ -145,7 +178,7 @@ func CommandArgv(line string) (prefix string, argv []string, ok bool) {
 	if !ok {
 		return "", nil, false
 	}
-	at, ok := commandStart(words)
+	at, _, ok := commandStart(words)
 	if !ok {
 		return "", nil, false
 	}
@@ -153,6 +186,36 @@ func CommandArgv(line string) (prefix string, argv []string, ok bool) {
 		argv = append(argv, w.text)
 	}
 	return line[:words[at].start], argv, true
+}
+
+// CommandEnv returns what the prefix CommandArgv leaves in place does to the
+// program's environment: the program reads its configuration by HOME and the
+// like as they are after it.
+func CommandEnv(line string) []EnvEdit {
+	words, ok := splitSimple(line)
+	if !ok {
+		return nil
+	}
+	_, edits, _ := commandStart(words)
+	return edits
+}
+
+// ApplyEnv returns getenv as it reads once edits are made.
+func ApplyEnv(getenv func(string) string, edits []EnvEdit) func(string) string {
+	if len(edits) == 0 {
+		return getenv
+	}
+	return func(k string) string {
+		for i := len(edits) - 1; i >= 0; i-- {
+			if edits[i].Name == k {
+				if edits[i].Unset {
+					return ""
+				}
+				return edits[i].Value
+			}
+		}
+		return getenv(k)
+	}
 }
 
 // Rejoin writes a command line that runs argv after prefix, each word quoted

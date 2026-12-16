@@ -72,7 +72,8 @@ pairmux wait api,web --turn --timeout 30m
   without confirmation. On `pasted` pairmux withheld Enter. Inspect `peek NAME --screen`.
 - `terminal` names the worker. On `turn-end` read `output`. On `turn-failed` inspect the error.
   Follow `next` to wait for the others. Waiting again on the same name repeats the answer
-  until the next input. On `timeout` inspect the pane, then resume the wait without resending.
+  until the next input or the agent's next turn. On `timeout` inspect the pane, then resume the
+  wait without resending.
 - On `blocked` inspect the actual decision with `peek NAME --screen`. Hand it to the human if
   needed. After the decision, resume `wait NAME --turn`. Codex reports only turn ends, so
   check its screen on timeout. Never use `--steer` to dismiss a permission prompt blindly.

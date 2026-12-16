@@ -20,7 +20,7 @@ var errTOML = errors.New("unexpected TOML")
 // err is set when it is there with any other kind of value, or when the
 // document cannot be walked that far.
 func topLevelStringArray(src []byte, key string) (vals []string, found bool, err error) {
-	s := string(src)
+	s := strings.TrimPrefix(string(src), "\xef\xbb\xbf")
 	i := 0
 	for {
 		i = skipBlank(s, i)
@@ -31,6 +31,7 @@ func topLevelStringArray(src []byte, key string) (vals []string, found bool, err
 		if err != nil {
 			return nil, false, err
 		}
+		k = plainKey(k)
 		j = skipSpaces(s, j)
 		if j >= len(s) || s[j] != '=' {
 			return nil, false, errTOML
@@ -68,6 +69,17 @@ func skipBlank(s string, i int) int {
 		}
 	}
 	return i
+}
+
+// plainKey takes the quotes off a key that is one quoted word with nothing
+// in it to unescape: "notify" names what notify does.
+func plainKey(k string) string {
+	if len(k) >= 2 && (k[0] == '"' || k[0] == '\'') && k[len(k)-1] == k[0] {
+		if in := k[1 : len(k)-1]; !strings.ContainsAny(in, "\"'\\") {
+			return in
+		}
+	}
+	return k
 }
 
 // readKey reads a key up to (not including) its "=". Quoted parts are kept

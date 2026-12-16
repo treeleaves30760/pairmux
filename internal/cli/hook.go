@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/agents"
+	"github.com/treeleaves30760/pairmux/internal/flock"
 )
 
 // `pairmux hook <tool> <event>` is what the hooks new installs for an agent
@@ -59,6 +60,13 @@ func (c *Ctx) cmdHook(args []string) int {
 	dir := os.Getenv(TerminalDirEnv)
 	if len(rest) >= 2 && rest[0] == "--dir" {
 		dir, rest = rest[1], rest[2:]
+	}
+	// Only a terminal's own state directory is written to. One that is gone
+	// (pruned, or never a terminal's) gets nothing, not even a marker.
+	if dir != "" {
+		if _, err := os.Stat(filepath.Join(dir, "meta.json")); err != nil {
+			dir = ""
+		}
 	}
 	switch tool {
 	case agents.Claude:
@@ -129,6 +137,10 @@ func agyStatusline(dir string, payload []byte) {
 	}
 	st.Transcript = agents.AgyTranscript(st.Transcript)
 	statePath := filepath.Join(dir, agyStateFile)
+	// agy starts the command again before the last run has ended: reading
+	// the state and replacing it is one step, or two runs report one change.
+	release := hookLock(dir)
+	defer release()
 	prev, from := "", int64(0)
 	if b, err := os.ReadFile(statePath); err == nil {
 		f := strings.Fields(string(b))
@@ -154,7 +166,8 @@ func agyStatusline(dir string, payload []byte) {
 	}
 	// The state is written before anything slow, so a second run that
 	// overlaps this one sees the change already made and records nothing.
-	_ = os.WriteFile(statePath, []byte(st.State+" "+strconv.FormatInt(from, 10)+"\n"), 0o600)
+	replaceFile(statePath, []byte(st.State+" "+strconv.FormatInt(from, 10)+"\n"))
+	release()
 	switch kind {
 	case agents.None:
 		return
@@ -171,4 +184,45 @@ func agyStatusline(dir string, payload []byte) {
 		sig.Message = "agy is waiting for a tool confirmation"
 	}
 	_ = recordTurn(dir, agents.Agy, sig)
+}
+
+// hookLockWait bounds the wait for another run of the same terminal's hook.
+const hookLockWait = 2 * time.Second
+
+// hookLock gives one run of a terminal's hook the terminal's state to
+// itself. A lock that cannot be had in time is gone without: a late turn
+// signal is worth more than none. release may be called more than once.
+func hookLock(dir string) (release func()) {
+	f, err := os.OpenFile(filepath.Join(dir, "agent.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return func() {}
+	}
+	deadline := time.Now().Add(hookLockWait)
+	for flock.TryLock(f, true) != nil {
+		if !time.Now().Before(deadline) {
+			f.Close()
+			return func() {}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	done := false
+	return func() {
+		if !done {
+			done = true
+			_ = flock.Unlock(f)
+			_ = f.Close()
+		}
+	}
+}
+
+// replaceFile puts body at path in one step, so a reader sees the old file
+// or the new one and never a half of either.
+func replaceFile(path string, body []byte) {
+	tmp := path + "." + strconv.Itoa(os.Getpid()) + ".tmp"
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+	}
 }

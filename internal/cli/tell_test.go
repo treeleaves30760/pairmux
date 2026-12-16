@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/treeleaves30760/pairmux/internal/agents"
 	"os"
 	"strings"
 	"testing"
@@ -30,6 +31,15 @@ func TestPasteShown(t *testing.T) {
 		{"the same message sent again", "● please run the tests\n❯ \n", "● please run the tests\n❯ please run the tests\n", "please run the tests", true},
 		{"wide characters", "> \n", "> 請執行所有測試並回報結果\n", "請執行所有測試並回報結果", true},
 		{"only the end still fits a scrolling box", "> \n", "  …more lines above…\n  and finish with the word FINISHED-cc\n", "Count from 1 to 30.\nThen say why.\nand finish with the word FINISHED-cc", true},
+		// A message of a few letters is on any screen already; it counts only
+		// at the end of a line that is new, as an input box shows it.
+		{"a short answer in the box", idle, strings.Replace(idle, ">            ", "> ok         ", 1), "ok", true},
+		{"a short answer after a prompt sign", "› Ask Codex to do anything\n", "› 1\n", "1", true},
+		{"two short words", "> \n", ">  go   on\n", "go on", true},
+		{"a clock that moved behind a dialog", "Trust this folder?\n❯ 1. Yes\n  Working (0:09)\n", "Trust this folder?\n❯ 1. Yes\n  Working (0:11)\n", "1", false},
+		{"a counter that moved behind a dialog", "Allow?\n❯ Yes\n ⚠ 0 warnings\n", "Allow?\n❯ Yes\n ⚠ 1 warning · f2 to view\n", "1", false},
+		{"a short word inside a longer new line", "> \n", "● ok, running the tests now\n> \n", "ok", false},
+		{"the same short line was there before", "> ok\n> \n", "> ok\n> \n", "ok", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := pasteShown(tc.before, tc.after, tc.text); got != tc.want {
@@ -99,7 +109,7 @@ func TestTurnInProgress(t *testing.T) {
 		{"blocked is its own refusal", evs(sent, start, blocked), false},
 		{"resumed", evs(sent, start, blocked, start), true},
 	} {
-		if got := turnInProgress(tc.events, j); got != tc.want {
+		if got := turnInProgress(tc.events, j, agents.Claude); got != tc.want {
 			t.Errorf("%s: turnInProgress = %v", tc.name, got)
 		}
 	}
@@ -109,14 +119,51 @@ func TestTurnInProgress(t *testing.T) {
 	if err := writeFileAt(raw, "output", time.Now().Add(-2*busyQuiet)); err != nil {
 		t.Fatal(err)
 	}
-	if turnInProgress(evs(sent, start), j) {
+	// Codex reports no turn starting: it is working on the last message it
+	// was told, until it reports that turn's end.
+	told := func(text string, then ...core.EventType) []core.Event {
+		out := append(evs(core.EvCreated, end, sent), evs(then...)...)
+		out[2].Text = text
+		return out
+	}
+	codex := []struct {
+		name   string
+		events []core.Event
+		tool   string
+		quiet  bool
+		want   bool
+	}{
+		{"told, no end yet", told("tell"), agents.Codex, false, true},
+		{"told with the brief", told("tell+brief"), agents.Codex, false, true},
+		{"answered", told("tell", end), agents.Codex, false, false},
+		{"pasted, never submitted", told("tell+unsubmitted"), agents.Codex, false, false},
+		{"a key, not a message", told("C-c"), agents.Codex, false, false},
+		{"told, and gone quiet", told("tell"), agents.Codex, true, false},
+		{"a CLI that reports its starts has not started", told("tell"), agents.Claude, false, false},
+		{"no known agent", told("tell"), "", false, false},
+	}
+	if turnInProgress(evs(sent, start), j, agents.Claude) {
 		t.Error("a long-quiet terminal counted as mid-turn")
+	}
+	for _, tc := range codex {
+		if tc.quiet {
+			if got := turnInProgress(tc.events, j, tc.tool); got != tc.want {
+				t.Errorf("%s: turnInProgress = %v", tc.name, got)
+			}
+		}
 	}
 	if err := writeFileAt(raw, "output", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if !turnInProgress(evs(sent, start), j) {
+	if !turnInProgress(evs(sent, start), j, agents.Claude) {
 		t.Error("a terminal still printing did not count as mid-turn")
+	}
+	for _, tc := range codex {
+		if !tc.quiet {
+			if got := turnInProgress(tc.events, j, tc.tool); got != tc.want {
+				t.Errorf("%s: turnInProgress = %v", tc.name, got)
+			}
+		}
 	}
 }
 

@@ -193,14 +193,14 @@ func (c *Ctx) cmdNew(args []string) int {
 	// arguments change here.
 	var agent agentPlan
 	if hasArgv {
-		agent = c.planAgentHooks(progArgv, dir, cwd, baseEnv, bare, noAgentHooks, agentHooks)
+		agent = c.planAgentHooks(progArgv, dir, cwd, baseEnv, nil, bare, noAgentHooks, agentHooks)
 		progArgv = agent.argv
 	} else if program && runtime.GOOS != "windows" {
 		// --cmd is a command line for /bin/sh. Its agent gets hooks only when
 		// the line is one plain command, which can be rewritten word for word;
 		// one that a shell would expand or chain runs exactly as written.
 		if prefix, argv, ok := agents.CommandArgv(cmdOverride); ok {
-			agent = c.planAgentHooks(argv, dir, cwd, baseEnv, bare, noAgentHooks, agentHooks)
+			agent = c.planAgentHooks(argv, dir, cwd, baseEnv, agents.CommandEnv(cmdOverride), bare, noAgentHooks, agentHooks)
 			if agent.hooks == hooksActive {
 				cmdOverride = agents.Rejoin(prefix, agent.argv)
 			}
