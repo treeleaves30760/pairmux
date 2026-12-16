@@ -15,8 +15,9 @@ Run these commands from `website/`:
 npm ci
 ```
 
-The checked-in `package-lock.json` is the dependency source of truth. Node.js
-20 or newer is required; CI uses Node.js 24.
+The checked-in `package-lock.json` is the dependency source of truth. Use Node.js
+24 as in CI. The docs toolchain needs Node.js `^20.19.0 || >=22.12.0` for CommonJS
+plugins to load the ESM-only `css-what` parser. This does not affect the pairmux CLI.
 
 ## Local development
 
@@ -30,6 +31,7 @@ Most changes are reflected live without restarting the server.
 ## Build
 
 ```bash
+npm run audit     # offline policy tests followed by the live registry audit
 npm run typecheck
 npm run build
 ```

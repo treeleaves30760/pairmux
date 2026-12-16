@@ -237,6 +237,7 @@ root on macOS/Linux:
 make build
 mkdir -p "$HOME/.local/bin"
 install -m 0755 bin/pairmux "$HOME/.local/bin/pairmux"
+export PATH="$HOME/.local/bin:$PATH"
 pairmux version
 ```
 
