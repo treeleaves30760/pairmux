@@ -12,7 +12,7 @@ than attach/detach itself, is the explicit hand-back signal.
 
 ## The three human commands
 
-- **`pairmux watch`** — a live dashboard of every terminal: status, lock holder, current command, last activity. Awaiting-input rows are flagged `!!`, dead rows `xx`. `Ctrl-C` quits.
+- **`pairmux watch`** — a live dashboard of every terminal: status, lock holder, current command, last activity. Awaiting-input rows are flagged `!!`, dead rows `xx`; in v1.12.0+ so is a coding agent stopped at a permission prompt, whose row ends in `[claude blocked]`. `Ctrl-C` quits.
 - **`pairmux attach [name]`** — from an interactive terminal, step into the live pane. Detach with
   `Ctrl-b d` on either backend. The command refuses a non-interactive stdin or stdout. What it opens
   depends on the [backend](../concepts.md#terminal-backends):

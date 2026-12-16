@@ -1149,7 +1149,7 @@ pairmux tui [--interval 1s]
 
 ### watch
 
-Render a self-refreshing dashboard of every terminal until `Ctrl-C`. Awaiting-input rows are flagged `!!`, dead rows `xx`.
+Render a self-refreshing dashboard of every terminal until `Ctrl-C`. Awaiting-input rows are flagged `!!`, dead rows `xx`. In v1.12.0+ the row of a terminal that holds a coding agent ends in what its CLI last reported (`[claude working]`, `[codex idle]`, `[agy blocked]`), and an agent stopped at a permission prompt is flagged `!!` as well.
 
 ```text
 pairmux watch [--interval 2s]

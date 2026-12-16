@@ -486,3 +486,29 @@ func TestRecordTurnNoLog(t *testing.T) {
 		t.Errorf("turn files written for a --no-log terminal: %d", len(entries))
 	}
 }
+
+// The dashboard a person watches says what each agent is doing, and flags
+// one that waits at a permission prompt like any terminal that needs them.
+func TestWatchTableAgents(t *testing.T) {
+	var b strings.Builder
+	writeWatchTable(&b, []watchRow{
+		{name: "api", status: core.StatusRunning, mode: "sentinel", agent: "claude working"},
+		{name: "web", status: core.StatusRunning, mode: "sentinel", agent: "agy blocked", blocked: true},
+		{name: "old", status: core.StatusDead, mode: "sentinel", agent: "codex", blocked: true},
+		{name: "sh", status: core.StatusIdle, mode: "hooks"},
+	})
+	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("table:\n%s", b.String())
+	}
+	for i, want := range []struct{ prefix, suffix string }{
+		{"   api", "-  [claude working]"},
+		{"!! web", "-  [agy blocked]"},
+		{"xx old", "-  [codex]"},
+		{"   sh ", " -"},
+	} {
+		if got := lines[i+1]; !strings.HasPrefix(got, want.prefix) || !strings.HasSuffix(got, want.suffix) {
+			t.Errorf("row %d = %q, want %q … %q", i, got, want.prefix, want.suffix)
+		}
+	}
+}

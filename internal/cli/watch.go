@@ -86,6 +86,10 @@ type watchRow struct {
 	age    string
 	// approval is the command waiting for a human's approve/deny, or "".
 	approval string
+	// agent is what ls says of the terminal's coding agent ("claude
+	// working"), or ""; blocked is an agent stopped at a prompt of its own.
+	agent   string
+	blocked bool
 }
 
 // probeLockHolder reports the pid actually holding a terminal's write lock, 0
@@ -153,6 +157,9 @@ func (c *Ctx) renderWatchFrame() {
 		if mt, ok := j.LastModified(); ok {
 			row.age = humanizeAge(time.Since(mt))
 		}
+		if info := agentInfo(t.Meta, t.Alive, j); info != nil {
+			row.agent, row.blocked = info.Label(), info.State == agentBlocked
+		}
 		rows = append(rows, row)
 	}
 	writeWatchTable(&b, rows)
@@ -160,8 +167,9 @@ func (c *Ctx) renderWatchFrame() {
 }
 
 // writeWatchTable renders the terminal rows as an aligned table. Awaiting-input
-// rows are flagged with "!! " and dead rows with "xx "; the leading three
-// columns keep every row aligned regardless of flag.
+// rows, and those whose agent stopped at a permission prompt, are flagged
+// with "!! " and dead rows with "xx "; the leading three columns keep every
+// row aligned regardless of flag.
 func writeWatchTable(b *strings.Builder, rows []watchRow) {
 	lockStr := func(r watchRow) string {
 		if r.lock != 0 { // -1 renders literally: held, holder pid unreadable
@@ -188,6 +196,9 @@ func writeWatchTable(b *strings.Builder, rows []watchRow) {
 		case core.StatusDead:
 			prefix = "xx "
 		}
+		if r.blocked && r.status != core.StatusDead {
+			prefix = "!! " // its agent waits for somebody's decision
+		}
 		if r.approval != "" {
 			prefix = "?? " // waiting for pairmux approve / deny
 		}
@@ -199,6 +210,9 @@ func writeWatchTable(b *strings.Builder, rows []watchRow) {
 		}
 		if r.approval != "" {
 			cmd += "  [approve? " + output.PrintableLine(r.approval) + "]"
+		}
+		if r.agent != "" {
+			cmd += "  [" + output.PrintableLine(r.agent) + "]"
 		}
 		age := r.age
 		if age == "" {
