@@ -55,6 +55,21 @@ settings such as a per-run Codex `notify` or agy `statusLine`. With no `agent` f
 uses 2 s of screen stability. Inspect `peek worker --diff` or tune `wait worker --stable 1500`.
 A quiet screen alone cannot establish success.
 
+## `ask`, `tell` or `wait --turn` is unknown — CLI older than v1.12.0
+
+Type the message and press Enter as **two calls**. One `send --text … --enter` arrives as a single
+burst: Codex keeps it in the input box, and so does Claude Code for long or multi-line text.
+
+```bash
+pairmux send worker --text "Read ./brief.md and do what it says."   # one line; a long task goes in a file
+pairmux send worker --key Enter
+pairmux peek worker --screen                    # the input box is empty and the agent is working
+pairmux wait worker --stable 2000 --timeout 30s
+```
+
+On `timeout` with a spinner showing, wait again. `stable` means the screen stopped changing, not
+that the task is done: read the answer on screen. Or upgrade (`pairmux --version`).
+
 ## A hung / stuck command
 
 If a command hangs (infinite loop, waiting on something that won't come), interrupt it with Ctrl-C,
