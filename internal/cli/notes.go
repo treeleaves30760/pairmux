@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -15,6 +18,12 @@ import (
 // Notes: messages a human (or another agent) leaves for the agent driving a
 // terminal, and when that agent counts as having seen them.
 
+// A command dispatched inside the TUI writes to a buffer. It must never
+// compete with the TUI for input, even though the process has a terminal.
+var noteInput = func(c *Ctx) (io.Reader, bool) {
+	return os.Stdin, c.Stdout == os.Stdout && isTTY() && stdinIsTTY()
+}
+
 // cmdNote records a human message for the agent driving a terminal. The agent
 // sees it in the notes field of its next run/peek envelope (or via wait --human).
 func (c *Ctx) cmdNote(args []string) int {
@@ -22,7 +31,13 @@ func (c *Ctx) cmdNote(args []string) int {
 	if err != nil {
 		return c.usage(noteUsage, err.Error())
 	}
-	if len(pos) < 2 {
+	var input io.Reader
+	if len(pos) == 1 {
+		if r, ok := noteInput(c); ok {
+			input = r
+		}
+	}
+	if len(pos) < 2 && input == nil {
 		if isNotifyAction(pos0(pos)) && !c.terminalExists(pos[0]) {
 			return c.usage(noteUsage, notifyMixupHint(pos[0]))
 		}
@@ -50,17 +65,36 @@ func (c *Ctx) cmdNote(args []string) int {
 		}
 		return c.muxErr(err)
 	}
-	j, err := journal.Open(term.Dir)
-	if err != nil {
-		return c.fail(output.CodeInternal, err.Error(), "")
+	if input != nil {
+		prompt := c.Stdout
+		if c.JSON {
+			prompt = os.Stderr // keep the one-line JSON reply intact
+		}
+		fmt.Fprintf(prompt, "note for the agent driving %s: ", c.callerName(name))
+		line, err := bufio.NewReader(input).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return c.fail(output.CodeInternal, "read note: "+err.Error(), "pairmux note "+name)
+		}
+		text = strings.TrimRight(line, "\r\n")
+		if text == "" {
+			return c.emit(output.Envelope{Status: "cancelled", Terminal: name, Output: "no note recorded"})
+		}
 	}
-	if err := j.AppendEvent(core.Event{Type: core.EvNote, Text: text}); err != nil {
+	if err := appendNote(term.Dir, text); err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
 	return c.emit(output.Envelope{
 		Status: "noted", Terminal: name,
 		Next: []string{"the agent sees this note in its next run/peek, or as output from pairmux wait " + name + " --human"},
 	})
+}
+
+func appendNote(dir, text string) error {
+	j, err := journal.Open(dir)
+	if err != nil {
+		return err
+	}
+	return j.AppendEvent(core.Event{Type: core.EvNote, Text: text})
 }
 
 // pos0 is the first positional, or "".

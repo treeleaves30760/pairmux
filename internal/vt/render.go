@@ -22,10 +22,22 @@ import (
 // terminal), cursor style, character sets, the pen, the title (if set) and
 // finally cursor visibility.
 func (s *Screen) Render() []byte {
-	return s.appendRender(make([]byte, 0, s.rows*(s.cols+16)+256))
+	return s.appendRender(make([]byte, 0, s.rows*(s.cols+16)+256), nil)
 }
 
-func (s *Screen) appendRender(b []byte) []byte {
+// RenderWith is Render with overlay drawn on top of the rows: bytes written
+// after the screen's cells and before the program's own state (scroll region,
+// origin mode, cursor, modes, pen, title, cursor visibility) is restored. So
+// whatever the overlay does to the cursor and the pen is undone, and the
+// terminal is left exactly as Render leaves it, with the overlay's cells on
+// screen. The overlay must address the screen absolutely (CUP), must not
+// scroll or wrap it, and must end with SGR reset (ESC [ 0 m): the attach
+// client's banner and help box (muxd/attach_ui.go) are drawn this way.
+func (s *Screen) RenderWith(overlay []byte) []byte {
+	return s.appendRender(make([]byte, 0, s.rows*(s.cols+16)+256+len(overlay)), overlay)
+}
+
+func (s *Screen) appendRender(b, overlay []byte) []byte {
 	b = append(b, "\x1b[?25l\x1b[?6l\x1b[r\x1b[4l\x1b[?7h"...)
 	b = append(b, "\x1b(B\x1b)B\x1b*B\x1b+B\x0f"...)
 	b = append(b, "\x1b[0m\x1b[H\x1b[2J"...)
@@ -52,6 +64,14 @@ func (s *Screen) appendRender(b []byte) []byte {
 			}
 			b = appendCellText(b, c)
 		}
+	}
+
+	if len(overlay) > 0 {
+		if cur != (attr{}) {
+			b = append(b, "\x1b[0m"...)
+			cur = attr{}
+		}
+		b = append(b, overlay...)
 	}
 
 	if s.top != 0 || s.bottom != s.rows-1 {

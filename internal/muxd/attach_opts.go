@@ -21,6 +21,14 @@ type AttachOptions struct {
 	// to the program. It ends when the program exits or the process is
 	// signalled. Mutually exclusive with IgnoreSize.
 	Stream bool
+
+	// The interactive client only. An empty Label omits the name from
+	// the hint, help and messages. Nil Note disables the note shortcut.
+	Label         string
+	Hint          bool
+	Note          func(text string) error
+	Manager       bool // Ctrl-b s detaches into the session manager
+	BackToManager bool // the manager is already waiting for this client
 }
 
 // ErrIgnoreSizeUnsupported reports a built-in server, started by an older

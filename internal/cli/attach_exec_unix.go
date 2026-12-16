@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 
 	"github.com/treeleaves30760/pairmux/internal/output"
@@ -26,6 +27,22 @@ func (c *Ctx) execTmuxAttach(opt attachOpts) int {
 		return c.fail(output.CodeTmux, "tmux not found on PATH: "+err.Error(), "install tmux >= 3.2, or use PAIRMUX_BACKEND=builtin")
 	}
 	t := tmux.New(c.Mux.SocketName())
+	// A popup runs in the tmux server's environment and working directory.
+	// Resolve both paths here, while they still belong to this invocation.
+	exe, exeErr := os.Executable()
+	dir, dirErr := filepath.Abs(c.StateDir)
+	// The hint and the menu belong to the session and the server, so every
+	// attached client shares them: a --quiet attach leaves them as they are
+	// rather than taking them away from the others. Only the explicit
+	// PAIRMUX_ATTACH_HINT=0 removes what an earlier attach installed.
+	if exeErr == nil && dirErr == nil {
+		switch {
+		case opt.hint():
+			t.PrepareAttach(true, exe, dir)
+		case opt.hintOff():
+			t.PrepareAttach(false, exe, dir)
+		}
+	}
 	argv := t.AttachArgv()
 	if opt.ignoreSize {
 		argv = t.AttachArgvIgnoreSize()

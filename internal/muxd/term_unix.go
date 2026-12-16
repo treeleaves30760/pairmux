@@ -21,6 +21,13 @@ func termios(fd uintptr, req uintptr, t *syscall.Termios) error {
 	return nil
 }
 
+// IsTerminal checks for terminal modes without changing them. Checking
+// for a character device would also accept /dev/null for a prompt.
+func IsTerminal(f *os.File) bool {
+	var t syscall.Termios
+	return termios(f.Fd(), ioctlGetTermios, &t) == nil
+}
+
 // openTerminal switches stdin to raw mode (cfmakeraw): every key reaches the
 // pane as typed, including ^C and ^Z, which belong to the program in the pane.
 func openTerminal() (terminal, error) {

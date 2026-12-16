@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/mux"
@@ -12,13 +13,12 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/state"
 )
 
-// isTTY reports whether pairmux's stdout is an interactive terminal (see
-// isTerminal: a character device on Unix, a console on Windows). It is a
-// package var so tests can override it.
+// isTTY reports whether pairmux's stdout is an interactive terminal.
+// It is a package var so tests can override it.
 var isTTY = func() bool { return isTerminal(os.Stdout) }
 
-// stdinIsTTY is isTTY for stdin. Only attach needs it — it reads keystrokes —
-// so watch, which only draws, keeps working with a piped stdin.
+// stdinIsTTY is isTTY for stdin. A command that only draws, such as watch,
+// keeps working with a piped stdin.
 var stdinIsTTY = func() bool { return isTerminal(os.Stdin) }
 
 // insideTmux reports whether we are already running inside a tmux client (the
@@ -35,6 +35,35 @@ var insideBuiltinPane = func() string {
 
 // builtinAttach runs the built-in attach client. Package var for test override.
 var builtinAttach = muxd.AttachWith
+
+func (o attachOpts) hint() bool {
+	if o.stream {
+		return false
+	}
+	switch os.Getenv("PAIRMUX_ATTACH_HINT") {
+	case "0":
+		return false
+	case "1":
+		return true
+	}
+	return !o.quiet
+}
+
+// hintOff reports an explicit request for no guidance at all, as distinct
+// from an attach that merely does not ask for any.
+func (o attachOpts) hintOff() bool { return os.Getenv("PAIRMUX_ATTACH_HINT") == "0" }
+
+// The attach has restored the terminal and its input goroutine has quit.
+// Give the manager a fresh process, just as it gives each attach one.
+var runAttachManager = func(socket string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, "--socket", socket, "tui")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
 
 // cmdAttach hands the human a live view of a terminal they can type into. On
 // tmux it replaces the pairmux process with a tmux client on the pairmux
@@ -97,7 +126,7 @@ func (c *Ctx) cmdAttach(args []string) int {
 		name = picked
 	}
 
-	var paneID string
+	var paneID, dir string
 	if name != "" {
 		term, err := state.ResolveAt(c.Mux, c.StateDir, name)
 		if err != nil {
@@ -111,7 +140,7 @@ func (c *Ctx) cmdAttach(args []string) int {
 				fmt.Sprintf("terminal %q is dead", name),
 				"journal retained at "+term.Dir+" — pairmux log "+name)
 		}
-		paneID = term.PaneID
+		paneID, dir = term.PaneID, term.Dir
 		if !builtin {
 			// Focus the requested window so the attach lands on it.
 			if err := c.Mux.SelectWindow(name); err != nil {
@@ -137,7 +166,15 @@ func (c *Ctx) cmdAttach(args []string) int {
 			fmt.Sprintf("this shell is running inside terminal %q; attaching it to itself would loop", name),
 			"run pairmux attach from another terminal")
 	}
-	res, err := builtinAttach(c.Mux.SocketName(), paneID, muxd.AttachOptions{IgnoreSize: opt.ignoreSize, Stream: opt.stream})
+	options := muxd.AttachOptions{IgnoreSize: opt.ignoreSize, Stream: opt.stream}
+	if !opt.stream {
+		options.Label = c.callerName(name)
+		options.Hint = opt.hint()
+		options.Note = func(text string) error { return appendNote(dir, text) }
+		options.Manager = !opt.quiet
+		options.BackToManager = os.Getenv("PAIRMUX_ATTACH_PARENT") == "tui"
+	}
+	res, err := builtinAttach(c.Mux.SocketName(), paneID, options)
 	if errors.Is(err, muxd.ErrIgnoreSizeUnsupported) {
 		return c.fail(output.CodeTmux, err.Error(),
 			"restart the built-in multiplexer once its terminals are no longer needed (pairmux kill --all), or attach without --ignore-size")
@@ -151,6 +188,19 @@ func (c *Ctx) cmdAttach(args []string) int {
 	}
 	if opt.quiet {
 		return 0 // the caller wrapping attach reports how it ended
+	}
+	if res.Manager {
+		if options.BackToManager {
+			return 0
+		}
+		if err := runAttachManager(c.baseSocket()); err != nil {
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() > 0 {
+				return exit.ExitCode()
+			}
+			return c.fail(output.CodeInternal, "start session manager: "+err.Error(), "pairmux tui")
+		}
+		return 0
 	}
 	if res.Detached {
 		// Printed straight to the human, past emit: name it as they did.
