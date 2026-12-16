@@ -15,6 +15,9 @@ resumed execution and shell completion can also end a handoff without a note.
 - **`pairmux attach [name]`**: human takes the live pane. Detach with `Ctrl-b d` (tmux's configured
   binding; fixed on built-in). Built-in `Ctrl-b Ctrl-b` sends a literal `Ctrl-b`. tmux attachment
   refuses to nest inside tmux; built-in attachment works inside tmux, but not inside its own pane.
+  v1.12.0+: the screen says so itself — `Ctrl-b ?` lists the keys, and the human can leave you a note
+  without detaching or typing into the program (`Ctrl-b n`; on tmux `Ctrl-b ?` then `N`). When you
+  hand off, tell the human only "`pairmux attach <name>`, then `Ctrl-b ?` for the keys".
 - **`pairmux note <name> "<text>"`**: human/agent side channel, surfaced in `notes` on the next
   `run`/`peek`/`wait`; resolves `--note` as `note`, or `--human` as `human-done`.
 
