@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Agents driving other coding agents get a channel that works: `ask` sends a message to the agent in
 a terminal and returns the agent's own final message, with the turn's end reported by the agent's
-CLI rather than guessed from the screen.
+CLI rather than guessed from the screen. A person who attaches to a terminal is shown how to get
+help: `Ctrl-b ?` lists the keys.
 
 ### Added
 
@@ -32,8 +33,8 @@ CLI rather than guessed from the screen.
   and `duration_ms`, `turn-failed`, or `blocked` with the prompt's text when the agent stopped to
   ask for permission. The latest turn that ended since the driver's last input returns at once;
   when the agent has gone on into another turn by itself, the wait is for that one, and `next`
-  says how many earlier turns ended. Given several terminals it returns the first to finish and names the rest in `next`. A long
-  message is cut in the middle and `truncated.get_full` names the file that holds all of it. On a
+  says how many earlier turns ended. Given several terminals it returns the first to finish and
+  names the rest in `next`. A long message is cut in the middle and `truncated.get_full` names the file that holds all of it. On a
   terminal without hooks it falls back to the screen holding still for two seconds, and says so.
 - **`new` gives a coding agent's CLI hooks for that one run.** `claude`, `codex` and `agy` are
   recognised as the program of `-- <program>` or of a `--cmd` line that is one plain command
@@ -60,6 +61,28 @@ CLI rather than guessed from the screen.
   3.7 has no such format: there `paste-buffer -p` still adds the markers only for a program that
   asked, and `tell` looks for the text on the screen before pressing Enter either way. An older
   built-in server types the text as before.
+- **`pairmux attach` shows how to get help and detach.** On the built-in backend the hint
+  disappears after four seconds or on the first key. Press `Ctrl-b ?` for help, `Ctrl-b n` to
+  leave a note, `Ctrl-b s` for the session manager, or `Ctrl-b r` to redraw. These keys also
+  work with `--ignore-size`. On tmux the status line shows the configured prefix. If prefix
+  `?` still lists the stock bindings, it opens a pairmux menu with `N` for a note and `?`
+  for the full key list. The note item needs tmux 3.3 or newer: its popup runs `pairmux note`
+  directly, never through a shell, for the terminal pairmux recorded on the pane (not the
+  window's name, which a program can change). `PAIRMUX_ATTACH_HINT=0` disables the initial
+  hint and removes the tmux menu. `--quiet` adds neither and omits the manager shortcut; on
+  tmux, where every attached client shares the status line and the key table, it leaves what
+  another attach set up. `--stream` stays unchanged.
+- **The built-in attach client reads whole keys.** A key that closes the key list, the help
+  or a message is consumed entire — an arrow key, a mouse report, a multi-byte character or
+  a whole bracketed paste, also when it arrives in pieces — so no part of it reaches the
+  program. Mouse reporting is off while a layer is open. In the note editor an Escape
+  followed at once by another byte (Option-Backspace) is a key with no text, not a cancel,
+  and the text that arrives right behind the Enter that saves a note (the rest of a
+  multi-line paste on a terminal without bracketed paste) is dropped rather than typed into
+  the program. A bracketed paste whose end never arrives stops shielding `Ctrl-b` after
+  five seconds.
+- **`pairmux note NAME` prompts for one line when stdin and stdout are terminals.** An empty
+  line cancels. Scripts can still pass the message on the command line.
 
 ### Changed
 

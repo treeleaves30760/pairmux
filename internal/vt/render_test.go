@@ -145,3 +145,29 @@ func TestRenderSGRIsIncremental(t *testing.T) {
 		t.Errorf("unexpected SGR sequence in %q", out)
 	}
 }
+
+func TestRenderWithOverlay(t *testing.T) {
+	src := New(16, 5, 0)
+	feedString(src, "\x1b[31mprogram\x1b[2;4r\x1b[?6h\x1b[2;4H\x1b[?2004h\x1b[?25l\x1b[1;32m\x1b]2;example\x07")
+	plain := src.Render()
+	dst := New(16, 5, 0)
+	feedString(dst, staleClient)
+	dst.Feed(src.RenderWith([]byte("\x1b[5;1H\x1b[7mhint\x1b[0m")))
+	if got := dst.Capture(0); got != "program\n\n\n\nhint\n" {
+		t.Fatalf("overlay capture = %q", got)
+	}
+	if got := dst.buf.lines[4].cells[0].a; got != (attr{flags: attrReverse}) {
+		t.Fatalf("overlay inherited program attributes: %+v", got)
+	}
+	if src.cx != dst.cx || src.cy != dst.cy || src.pen != dst.pen || src.Modes() != dst.Modes() ||
+		src.top != dst.top || src.bottom != dst.bottom || src.title != dst.title {
+		t.Fatal("overlay disturbed cursor, pen, modes, region or title")
+	}
+	if !bytes.Equal(src.Render(), plain) || !bytes.Equal(src.RenderWith(nil), plain) {
+		t.Fatal("overlay changed the source screen")
+	}
+	dst.Feed(plain)
+	if dst.Capture(0) != src.Capture(0) {
+		t.Fatal("plain repaint did not erase overlay")
+	}
+}

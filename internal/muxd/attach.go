@@ -30,7 +30,8 @@ const leaveSeq = "\x1b[0m\x1b[r\x1b[?25h\x1b[?1l\x1b>\x1b[?2004l" +
 
 // AttachResult says how an attach ended.
 type AttachResult struct {
-	Detached bool   // the human pressed the detach key
+	Detached bool   // the human asked to detach
+	Manager  bool   // continue in the session manager
 	Message  string // why the attach ended otherwise (e.g. the program exited)
 }
 
@@ -68,33 +69,14 @@ func AttachWith(socket, paneID string, opt AttachOptions) (AttachResult, error) 
 	if err != nil {
 		return AttachResult{}, fmt.Errorf("attach: %w", err)
 	}
-	// Every write to the human's terminal goes through out, and restore closes
-	// it: frames still arriving from the server after a detach must not land
-	// on the human's normal screen after its modes were reset.
-	var outMu sync.Mutex
-	outClosed, entered := false, false
-	out := func(b []byte) {
-		outMu.Lock()
-		if !outClosed {
-			t.write(b)
-		}
-		outMu.Unlock()
-	}
-	restore := func() {
-		outMu.Lock()
-		defer outMu.Unlock()
-		if outClosed {
-			return
-		}
-		outClosed = true
-		if entered {
-			t.write([]byte(leaveSeq))
-		}
-		t.restore()
-	}
-	defer restore()
+	return attachInteractive(conn, t, paneID, opt)
+}
 
+func attachInteractive(conn io.ReadWriter, t terminal, paneID string, opt AttachOptions) (AttachResult, error) {
 	cols, rows := t.size()
+	ui := newAttachUI(t, cols, rows, opt)
+	defer ui.restore()
+
 	op := "attach"
 	if opt.IgnoreSize {
 		op = opAttachIgnoreSize
@@ -109,10 +91,7 @@ func AttachWith(socket, paneID string, opt AttachOptions) (AttachResult, error) 
 	if !resp.OK {
 		return AttachResult{}, attachRefusal(op, resp.Error)
 	}
-	outMu.Lock()
-	entered = true
-	t.write([]byte(enterSeq))
-	outMu.Unlock()
+	ui.enter()
 
 	var wmu sync.Mutex
 	send := func(typ byte, payload []byte) error {
@@ -132,7 +111,7 @@ func AttachWith(socket, paneID string, opt AttachOptions) (AttachResult, error) 
 			}
 			switch typ {
 			case frameOutput:
-				out(payload)
+				ui.output(payload)
 			case frameExit:
 				done <- AttachResult{Message: string(payload)}
 				return
@@ -142,50 +121,37 @@ func AttachWith(socket, paneID string, opt AttachOptions) (AttachResult, error) 
 
 	go func() { // terminal → server
 		buf := make([]byte, 4096)
-		prefix := false
 		for {
 			n, err := t.read(buf)
 			if err != nil {
 				done <- AttachResult{Message: "terminal input closed"}
 				return
 			}
-			out := make([]byte, 0, n)
-			for _, b := range buf[:n] {
-				if prefix {
-					prefix = false
-					switch b {
-					case 'd', 'D':
-						if len(out) > 0 {
-							_ = send(frameInput, out)
-						}
-						_ = send(frameDetach, nil)
-						done <- AttachResult{Detached: true}
-						return
-					case PrefixKey:
-						out = append(out, PrefixKey)
-					}
-					continue // like tmux, an unbound key after the prefix is dropped
-				}
-				if b == PrefixKey {
-					prefix = true
-					continue
-				}
-				out = append(out, b)
-			}
+			out, res := ui.input(buf[:n])
 			if len(out) > 0 {
 				if err := send(frameInput, out); err != nil {
 					done <- AttachResult{Message: "lost the connection to the built-in multiplexer"}
 					return
 				}
 			}
+			if res.Detached || res.Message != "" {
+				done <- res
+				return
+			}
 		}
 	}()
 
-	stop := t.watchResize(func(c, r int) { _ = send(frameResize, resizePayload(c, r)) })
+	stop := t.watchResize(func(c, r int) {
+		ui.resize(c, r)
+		_ = send(frameResize, resizePayload(c, r))
+	})
 	res := <-done
 	stop()
-	restore()
-	_ = conn.Close() // ends the server-to-terminal goroutine
+	if res.Detached {
+		// Record the key's result first. Closing the server side in response
+		// to this frame must not race the manager request with an EOF.
+		_ = send(frameDetach, nil)
+	}
 	return res, nil
 }
 

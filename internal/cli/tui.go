@@ -372,7 +372,7 @@ func (a *tuiApp) attach(n treeNode) {
 		// from the TUI gets the nested client, and the hint on how to leave.
 		env = withoutEnv(env, "TMUX")
 	}
-	cmd.Env = env
+	cmd.Env = append(env, "PAIRMUX_ATTACH_PARENT=tui")
 	runErr := cmd.Run()
 
 	if restore, err := muxd.RawPoll(); err == nil {

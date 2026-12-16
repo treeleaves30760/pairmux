@@ -28,7 +28,7 @@ const (
 	attachUsage  = "pairmux attach [name] [--ignore-size | --stream] [--quiet]"
 	watchUsage   = "pairmux watch [--interval 2s]"
 	tuiUsage     = "pairmux tui [--interval 1s]"
-	noteUsage    = "pairmux note <name> <text...>"
+	noteUsage    = "pairmux note <name> [text...]"
 	reportUsage  = `pairmux report <text...>`
 	approveUsage = `pairmux approve <name> [--id ID]`
 	denyUsage    = `pairmux deny <name> [reason...] [--id ID]`
@@ -175,10 +175,22 @@ var commandHelp = map[string]*cmdHelp{
 			hf("dry-run", "", "list what would be pruned; remove nothing"),
 		}},
 	"attach": {usage: attachUsage,
-		about: "Take over a terminal (needs an interactive terminal). Detach with Ctrl-b d, then tell\nthe agent what you did: pairmux note <name> \"...\". With no name: the only live terminal.",
+		about: "Take over a terminal (needs an interactive terminal). With no name, the built-in\n" +
+			"backend picks the only live terminal. tmux opens the current window.\n\n" +
+			"Built-in keys (also with --ignore-size):\n" +
+			"  Ctrl-b ?       show help (press d, s, n or r there, or another key to close)\n" +
+			"  Ctrl-b d       detach and leave the program running\n" +
+			"  Ctrl-b n       leave a note for the agent (Enter saves, Esc cancels)\n" +
+			"  Ctrl-b s       open or return to the session manager (unless --quiet)\n" +
+			"  Ctrl-b r       redraw the screen\n" +
+			"  Ctrl-b Ctrl-b  send Ctrl-b to the program\n\n" +
+			"tmux uses your prefix (default Ctrl-b). Prefix d detaches. If ? still has its\n" +
+			"default binding, prefix ? opens a menu (N for a note, ? for all tmux keys).\n" +
+			"PAIRMUX_ATTACH_HINT=0 disables the initial hint and tmux menu. Set it to 1 to\n" +
+			"show them even with --quiet.",
 		flags: []helpFlag{
 			hf("ignore-size", "", "never resize the terminal for this window: watch it from a smaller or larger\nwindow without changing its size for whoever else is attached (or for the agent);\nthe screen is shown clipped to the window's top-left corner, or padded"),
-			hf("quiet", "", "print nothing after the attach ends (for a program that wraps attach)"),
+			hf("quiet", "", "hide the initial hint and print nothing after the attach ends"),
 			hf("stream", "", "receive the program's output as it wrote it, never a redraw of the screen\n(one synchronisation frame aside); no Ctrl-b prefix, no screen switch of its\nown; ends when the program exits or on a signal; implies --quiet; built-in only"),
 		}},
 	"watch": {usage: watchUsage, word: true,
@@ -200,7 +212,7 @@ var commandHelp = map[string]*cmdHelp{
 			hf("exit-with-parent", "", "stop once the process that started events has exited"),
 		}},
 	"note": {usage: noteUsage,
-		about: "Leave a message for the agent driving a terminal. It sees it in the notes of its next\nrun or peek, or wakes on it in wait --human / --note. Not to be confused with notify."},
+		about: "Leave a message for the agent driving a terminal. It sees it in the notes of its next\nrun or peek, or wakes on it in wait --human / --note. With interactive stdin and stdout,\nomit the text to enter one line at a prompt. An empty line cancels."},
 	"report": {usage: reportUsage,
 		about: "From inside a pairmux terminal: leave a note on it in the layer that owns it, which the\nowner wakes on with wait <name> --note. Outside a terminal it fails."},
 	"notify": {usage: notifyUsage, word: true, text: notifyHelp},
