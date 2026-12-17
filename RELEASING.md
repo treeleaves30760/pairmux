@@ -719,6 +719,12 @@ issue tracker, release archive, and source of the changelog.
    publisher is retired. Documentation HTTPS was deferred during that release
    and confirmed complete on 2026-10-09; do not infer new CLI publication from
    website availability.
+   The `go` line in `go.mod` names an exact patch release on purpose: CI, the
+   release workflow and anyone building from source then use at least that
+   toolchain, instead of whichever patch a runner image happens to cache
+   (the first scan ran on a cached 1.26.11 one release behind the fix). When
+   the weekly scan fails with `Fixed in: …@go1.X.Y`, raise that line to
+   `go 1.X.Y` in a pull request, let CI run, and release.
 5. Create and push the next annotated SemVer tag from validated `main`.
    Confirm that tag and PyPI version do not already exist. `v0.5.3` is already
    published and must not be recreated or moved.
