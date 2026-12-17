@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`--until RE` returns the agent's real final message in one call.** Some agent CLIs end a
+  turn while a command they started is still running, and start the next turn by themselves
+  when it finishes. `ask` and `wait --turn` returned at the first of those ends, with a
+  sentence such as "the tests are now running" as the agent's final message, and the caller
+  had to notice and wait again. `pairmux ask NAME --file brief.md --until '(?m)^STATUS:'` (and
+  `wait --turn --until`, for one terminal, several, or `--all`) returns only a turn whose whole
+  final message matches the Go regular expression; a turn that ends without matching is passed
+  over, and stays unanswered so a plain `wait --turn` still returns it. The reply carries
+  `until: "matched"`. When a turn ends without matching, the screen holds still for the
+  turn-quiet window (30 seconds, `PAIRMUX_TURN_QUIET`), and no process the agent started since
+  the message is still running, that turn is returned with `until: "unmatched"`: the agent looks
+  finished without writing what was asked for. A job that detached itself from the agent is not
+  seen; where the process table cannot be read, the still screen alone decides and `next` says
+  how to wait longer. `blocked`, `turn-failed`, `pending-approval`, `dead` and `stable` return at
+  once as before, and a timeout says how many turn ends were passed over. The MCP tools
+  `pairmux_wait` and `pairmux_ask` take the same pattern as `until`.
+
 ## [1.13.1] - 2026-12-18
 
 Fixes only. A turn whose end the agent's CLI never reports no longer holds `wait --turn`, `ask`

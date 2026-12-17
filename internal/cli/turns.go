@@ -212,18 +212,25 @@ func openTurn(evs []core.Event) (turn, tool string, started, ok bool) {
 // steering message can end just after it was sent. earlier counts the turns
 // that ended before this one since the same send.
 func unansweredTurn(evs []core.Event) (end core.Event, started time.Time, earlier int, ok bool) {
+	_, end, started, earlier, ok = unansweredTurnAt(evs)
+	return end, started, earlier, ok
+}
+
+// unansweredTurnAt is unansweredTurn returning the event's index in evs so
+// --until can remember passed-over turn ends without counting one twice.
+func unansweredTurnAt(evs []core.Event) (at int, end core.Event, started time.Time, earlier int, ok bool) {
 	first := lastActionIndex(evs) + 1
-	at := -1
+	at = -1
 	for i := len(evs) - 1; i >= first && at < 0; i-- {
 		switch evs[i].Type {
 		case core.EvTurnStart, core.EvTurnBlocked:
-			return core.Event{}, time.Time{}, 0, false // a newer turn is under way
+			return -1, core.Event{}, time.Time{}, 0, false // a newer turn is under way
 		case core.EvTurnEnd, core.EvTurnQuiet:
 			at = i
 		}
 	}
 	if at < 0 {
-		return core.Event{}, time.Time{}, 0, false
+		return -1, core.Event{}, time.Time{}, 0, false
 	}
 	seenOtherQuiet := false
 	for i := at - 1; i >= first; i-- {
@@ -240,7 +247,7 @@ func unansweredTurn(evs []core.Event) (end core.Event, started time.Time, earlie
 			}
 		}
 	}
-	return evs[at], started, earlier, true
+	return at, evs[at], started, earlier, true
 }
 
 // blockedNow reports the blocked turn the agent is still stopped at: a
@@ -344,6 +351,8 @@ func turnEndEnvelope(t *waitTarget, end core.Event, started time.Time, earlier i
 			"this is the agent's own final message; check what it claims before relying on it",
 			fmt.Sprintf(`pairmux ask %s "..."   # its next task, or drop %s from the wait`, t.name, t.name),
 		}
+		e.RoutineNextStart = 0
+		e.RoutineNextCount = 2
 	}
 	if earlier > 0 {
 		e.Next = append(e.Next, fmt.Sprintf("%d earlier turn(s) ended since your last message; this is the latest. Each final message is a file in %s",

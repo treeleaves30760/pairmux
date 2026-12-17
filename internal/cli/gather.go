@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -14,6 +15,10 @@ import (
 // can have an answer. In particular, never wait for an earlier turn on a
 // terminal where the new message was refused.
 func (c *Ctx) gather(names []string, rows []output.Envelope, turn bool, timeout time.Duration) int {
+	return c.gatherUntil(names, rows, turn, timeout, nil, "")
+}
+
+func (c *Ctx) gatherUntil(names []string, rows []output.Envelope, turn bool, timeout time.Duration, untilRE *regexp.Regexp, untilS string) int {
 	condition := "--turn"
 	if !turn {
 		condition = "--done"
@@ -29,7 +34,7 @@ func (c *Ctx) gather(names []string, rows []output.Envelope, turn bool, timeout 
 			return c.muxErr(err)
 		}
 		observer.muxErr(err)
-		return c.emitMany(rows, condition, timeout, fault.Error)
+		return c.emitMany(rows, emitManyOpts{condition: condition, until: untilS, timeout: timeout, layerErr: fault.Error})
 	}
 	if rows == nil {
 		rows = make([]output.Envelope, len(names))
@@ -78,6 +83,9 @@ func (c *Ctx) gather(names []string, rows []output.Envelope, turn bool, timeout 
 		t.row = &rows[i]
 	}
 	fallback := armTurns(targets, turn, nil)
+	if untilRE != nil {
+		armUntil(targets, untilRE, untilRetryCmd(names, true, untilS))
+	}
 
 	// One timer and one pane listing per liveness check. Finished targets
 	// stay in their original slots but leave the polling set. Finish the
@@ -126,9 +134,14 @@ func (c *Ctx) gather(names []string, rows []output.Envelope, turn bool, timeout 
 
 	// Even an interrupted wait reports completions already seen during
 	// the grace period for shells that omit command-start marks.
+	var timeoutNotes []string
 	for _, t := range active {
 		if t.flushCompletion() {
 			*t.row = c.waitResult(t, t.completed(true))
+		} else if t.passedCount > 0 {
+			note := passedOverNote(t.name, t.passedCount, t.passedEnd != nil, t.passedProcs)
+			t.row.Next = append(t.row.Next, note)
+			timeoutNotes = append(timeoutNotes, note)
 		}
 	}
 
@@ -137,7 +150,13 @@ func (c *Ctx) gather(names []string, rows []output.Envelope, turn bool, timeout 
 	for _, t := range targets {
 		t.settleReply(t.row)
 	}
-	return c.emitMany(rows, condition, timeout, layerErr)
+	return c.emitMany(rows, emitManyOpts{
+		condition:    condition,
+		until:        untilS,
+		timeout:      timeout,
+		layerErr:     layerErr,
+		timeoutNotes: timeoutNotes,
+	})
 }
 
 // refreshAlive checks all outstanding panes together. A new pane under a
@@ -201,10 +220,20 @@ func interruptsGather(status string) bool {
 	return status == "pending-approval" || status == "blocked" || status == "turn-failed" || status == "dead"
 }
 
+type emitManyOpts struct {
+	condition    string
+	until        string
+	timeout      time.Duration
+	layerErr     *output.ErrInfo
+	timeoutNotes []string
+}
+
 // emitMany reports the first actionable result in caller order, never
 // completion order. An error keeps its original code. An interrupted wait
 // still names the terminal that stopped it even if another delivery failed.
-func (c *Ctx) emitMany(rows []output.Envelope, condition string, timeout time.Duration, layerErr *output.ErrInfo) int {
+func (c *Ctx) emitMany(rows []output.Envelope, opts emitManyOpts) int {
+	condition := opts.condition
+	timeout := opts.timeout
 	tell := condition == ""
 	e := output.Envelope{Status: "gathered", Results: rows}
 	if tell {
@@ -245,8 +274,8 @@ func (c *Ctx) emitMany(rows []output.Envelope, condition string, timeout time.Du
 		e.Error = failure.Error
 	}
 	switch {
-	case layerErr != nil:
-		e.Status, e.Error = "error", layerErr
+	case opts.layerErr != nil:
+		e.Status, e.Error = "error", opts.layerErr
 	case waitFailure != nil:
 		e.Status, e.Terminal, e.Error = "error", waitFailure.Terminal, waitFailure.Error
 	case interrupt != nil:
@@ -254,6 +283,7 @@ func (c *Ctx) emitMany(rows []output.Envelope, condition string, timeout time.Du
 		e.Approval = interrupt.Approval
 	case !tell && len(rest) != 0:
 		e.Status = "timeout"
+		e.Next = append(e.Next, opts.timeoutNotes...)
 		if failure != nil {
 			e.Next = append(e.Next, failure.Next...)
 			if len(e.Next) == 0 {
@@ -271,6 +301,9 @@ func (c *Ctx) emitMany(rows []output.Envelope, condition string, timeout time.Du
 	}
 	if len(rest) != 0 {
 		flags := []string{condition}
+		if condition == "--turn" && opts.until != "" {
+			flags = append(flags, "--until", quoteToken(opts.until))
+		}
 		if len(rest) > 1 {
 			flags = append(flags, "--all")
 		}

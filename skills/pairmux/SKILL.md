@@ -148,7 +148,7 @@ anything above or beside it** — such calls fail with `E_SCOPE` by design; neve
 **Talk to an agent with `ask`, not `send`** (v1.12.0+). `new … --cmd "claude"` (also `codex`, `agy`) replies `agent.hooks: active`: its CLI then reports its turns. `pairmux ask w "<task>"` pastes the message whole,
 submits it and returns the **final message** in `output`. With `--all` support use one comma list, as in `ask a,b "<task>"` or `tell a,b --file brief.md` then `wait a,b --turn --all`. `send --text --enter` leaves the text
 unsent in most agents' input boxes. `blocked`: it stopped at a permission prompt — answer only within what the user authorized (`send w --key Enter`), else hand off (`wait w --human --notify`). `E_BUSY`: it is
-mid-turn — `wait w --turn`, or `tell --steer` to interrupt on purpose. A turn ending is not the task being done: read the message (it starts with DONE, BLOCKED or QUESTION) and check the evidence it names. With
+mid-turn — `wait w --turn`, or `tell --steer` to interrupt on purpose. A turn ending is not the task being done: read the message (it starts with DONE, BLOCKED or QUESTION) and check the evidence it names. Some CLIs end a turn while a command they started still runs, then go on by themselves: ask for a fixed last line and add `--until '(?m)^STATUS:'` (v1.14.0+) so `ask` returns only the turn that has it (`until: unmatched` = it stopped without it; see references/collaboration.md). With
 `hooks: none`, `ask` falls back to the screen holding still and says so. `kill` ends a worker and its subtree.
 
 **Replacing your host's sub-agents is opt-in.** Keep delegating through your host's native sub-agent
@@ -200,10 +200,10 @@ pairmux peek repl
 |---------|---------|
 | `new [--name N] [--cwd D] [--size COLSxROWS] [--cmd "..."]` | shell, or known program entrypoint (tall `--size` for agent UIs) |
 | `run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]` | shell command; block until done/input/timeout |
-| `wait <name>[,<name>...] [--all] [--done] [--turn] [--idle MS] [--stable MS] [--pattern RE] [--note] [--human] [--notify] [--timeout 300s]` | first wins by default, `--all` gathers turns or completions |
+| `wait <name>[,<name>...] [--all] [--done] [--turn [--until RE]] [--idle MS] [--stable MS] [--pattern RE] [--note] [--human] [--notify] [--timeout 300s]` | first wins by default, `--all` gathers turns or completions |
 | `peek <name> [--screen \| --diff \| --tail N]` | recent output/current screen/changed rows + derived state |
 | `send <name> [--text S] [--key K ...] [--enter]` | literal text / named keys to the current program |
-| `ask a,b "<msg>" [--timeout 300s]` · `tell a,b "<msg>" [--steer]` (`--file F` for long text) | message one or more agents. `ask` waits for answers, `tell` returns delivery outcomes |
+| `ask a,b "<msg>" [--until RE] [--timeout 300s]` · `tell a,b "<msg>" [--steer]` (`--file F` for long text) | message one or more agents. `ask` waits for answers, `tell` returns delivery outcomes |
 | `log <name> [--cmd N \| --grep RE \| --range A:B\|A:end]` | retained history, not re-execution |
 | `ls [--tree]` · `kill <name> \| --all` · `prune [name] [--older-than 7d] [--dry-run]` | inventory (with sub-layers) / destructive lifecycle |
 | `events --tree --wait [--status S,S] [--timeout 30m]` | block until any terminal in your subtree changes state |

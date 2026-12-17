@@ -99,6 +99,30 @@ worker 的畫面。兩則訊息都送出後，`wait` 會在 `terminal` 欄位指
 `ask` 會把靜止的畫面放進 `output`；這只是畫面內容，不是 agent 回報的最終訊息，處理前請先用 `peek NAME --screen` 確認。
 在 `--all` 收集多個終端機時，該列會以 `stable` 結算，不會中斷其他 worker。
 
+### 用 `--until` 等到真正的最終回答 {#wait-past-interim-turns-with---until}
+
+有些 agent CLI 會在自己啟動的指令還在跑的時候就先結束回合，回報一句「測試正在執行」之類的話，
+等指令跑完再自己開始下一個回合。這時 `ask` 或 `wait --turn` 拿到的是中途的訊息，不是結果。
+
+做法是在任務說明裡要求固定的結尾行，例如在 `brief.md` 最後寫上
+「End with a line starting `STATUS:`」，再把這一行的樣式交給 `--until`（v1.14.0+）：
+
+```bash
+pairmux ask worker --file brief.md --until '(?m)^STATUS:'
+```
+
+`--until` 接受 Go 正規表示式，比對的是回合的完整最終訊息。訊息不符合的回合會被略過，
+pairmux 繼續等下一個回合；符合時才回傳，並帶有 `until: "matched"`。
+
+如果回合結束時訊息不符合，之後畫面連續 30 秒（可用 `PAIRMUX_TURN_QUIET` 調整）沒有變化，
+而且 agent 自你的訊息送出後啟動的行程都不再執行中，pairmux 才會回傳這個回合，並標示 `until: "unmatched"`：
+agent 看起來已經做完，但沒有寫出你要的結尾行。如果背景工作已與 agent 脫離關係，pairmux 不會看到它；
+無法讀取行程表時則只依靜止畫面判斷，`next` 會說明如何調高 `PAIRMUX_TURN_QUIET` 再等一次。
+
+`blocked`、`turn-failed`、`pending-approval`、`dead` 和 `stable` 不受 `--until` 影響，仍然立刻回傳。
+逾時的時候，`next` 會說明有幾個回合因為不符合而被略過；被略過的回合不會被標成已讀，
+所以不加 `--until` 的 `pairmux wait worker --turn` 仍然拿得到最新的那一個。
+
 ## 往上回報 {#report-upward}
 
 worker 不必等人詢問，工作還沒做完也能用 `report` 主動回報進度。

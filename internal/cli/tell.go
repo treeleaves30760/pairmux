@@ -39,7 +39,7 @@ import (
 
 const (
 	tellUsage = `pairmux tell <name>[,<name>...] (<text...> | --file F) [--steer] [--no-brief]`
-	askUsage  = `pairmux ask <name>[,<name>...] (<text...> | --file F) [--steer] [--no-brief] [--timeout 300s]`
+	askUsage  = `pairmux ask <name>[,<name>...] (<text...> | --file F) [--steer] [--no-brief] [--until RE] [--timeout 300s]`
 )
 
 const (
@@ -78,7 +78,7 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 	if ask {
 		usageLine, verb = askUsage, "ask"
 	}
-	var file, timeoutS string
+	var file, timeoutS, untilS string
 	var steer, noBrief bool
 	beforeDash := -1
 	seen := map[string]bool{}
@@ -90,6 +90,7 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 	}
 	if ask {
 		spec.vals["timeout"] = &timeoutS
+		spec.vals["until"] = &untilS
 	}
 	pos, err := parseFlags(args, spec)
 	if err != nil {
@@ -102,6 +103,13 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 	if seen["timeout"] {
 		if timeout, err = time.ParseDuration(timeoutS); err != nil {
 			return c.usage(usageLine, "bad --timeout: "+err.Error())
+		}
+	}
+	var untilRE *regexp.Regexp
+	if ask && seen["until"] {
+		if untilRE, err = regexp.Compile(untilS); err != nil {
+			return c.fail(output.CodeBadArgs, "bad --until: "+err.Error(),
+				`RE2 syntax, e.g. pairmux ask worker --until '(?m)^STATUS:' "..."`)
 		}
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
@@ -162,6 +170,9 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 			if ask {
 				c.asking = true
 				waitArgs := []string{names[0], "--turn"}
+				if seen["until"] {
+					waitArgs = append(waitArgs, "--until", untilS)
+				}
 				if seen["timeout"] {
 					waitArgs = append(waitArgs, "--timeout", timeoutS)
 				}
@@ -198,11 +209,11 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 		for _, r := range rows {
 			if submitted(r) {
 				c.asking = true
-				return c.gather(names, rows, true, timeout)
+				return c.gatherUntil(names, rows, true, timeout, untilRE, untilS)
 			}
 		}
 	}
-	return c.emitMany(rows, "", timeout, nil)
+	return c.emitMany(rows, emitManyOpts{timeout: timeout})
 }
 
 // tellOne checks, pastes and submits exactly one message. Its reply, even

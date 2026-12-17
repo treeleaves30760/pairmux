@@ -62,6 +62,7 @@ Check its `status` and look for `error` to identify a failure on that terminal.
 | `mode` | string | Stored completion-detection mode: `hooks` or `sentinel`. `hooks-no-C` is a `doctor` diagnostic tier, not an envelope mode. |
 | `exit_code` | int | The command's exit code (`run`, on `done`). |
 | `duration_ms` | int | Command duration on `done`, or turn duration when the agent CLI reported its start (v1.12.0+). |
+| `until` | string | v1.14.0+: `"matched"` or `"unmatched"` on a `turn-end` reply or gather row when `--until` was given; omitted otherwise. |
 | `agent` | object | v1.12.0+. On recognised programs, `new`, `tell` and `ls` rows identify the `tool`, `hooks` and optional `state`. See [Agent hooks](#agent-hooks). |
 | `pid` | int | v1.9.0+: the process id of the terminal's program — the process started from its argv, which can be signalled — while it runs (`new`, `peek`; also on `ls` rows). Omitted for a dead terminal, or when the backend does not report it. |
 | `cols`, `rows` | int | v1.9.0+: the terminal's current size while it runs (`new`, `peek`, `ls` rows). |
@@ -530,17 +531,20 @@ Use this when the next step depends on the answer. For [several workers](#severa
 `ask` delivers to each, then gathers the submitted turns with one deadline.
 
 ```text
-pairmux ask <name>[,<name>...] (<text...> | --file F) [--steer] [--no-brief] [--timeout 300s]
+pairmux ask <name>[,<name>...] (<text...> | --file F) [--steer] [--no-brief] [--until RE] [--timeout 300s]
 ```
 
 ```bash
 pairmux --json ask worker "Which test covers an empty response? Give the file and test name."
+pairmux --json ask worker --file brief.md --until '(?m)^STATUS:' --timeout 10m
 pairmux --json ask a,b "Which edge cases are missing?" --timeout 10m
 ```
 
 With hooks active, `turn-end` carries the worker's final message in `output` when available.
 Read it and check the evidence. A worker can finish a turn with a question or an unfinished
 task. `turn-failed`, `blocked` and `timeout` have different next steps, listed under [wait](#wait).
+v1.14.0+: `--until RE` validates the Go regular expression before delivering anything and passes
+it to [`wait --turn`](#wait) (applied per terminal in a multi-terminal `ask`).
 The timeout covers the wait after delivery. On `timeout`, resume with `pairmux wait worker --turn`
 to avoid sending a duplicate. Without hooks — or (v1.13.1+) when an active-hook turn holds its
 rendered screen still for 30 seconds by default without reporting its end — `ask` returns `status: stable`
@@ -662,12 +666,12 @@ hooks keep the event without the message, prompt text or file.
 Block until the terminal satisfies a condition. It takes no lock and (v1.8.0+) records only the end of a command whose completion it reports, so a human and an agent can both wait on the same terminal. Name several terminals in one layer with spaces or commas. By default the first to satisfy a condition ends the wait and the reply names it.
 
 ```text
-pairmux wait <name>[,<name>...] [--all] [--turn] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout 300s]
+pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout 300s]
 ```
 
 - `--all` — v1.13.0+. Gather at least two distinct terminals under one deadline.
-  Use `pairmux wait a,b --turn --all` for workers or `pairmux wait build,test --done --all`
-  for shell commands. Only `--timeout` may accompany that pair of flags. Combining
+  Use `pairmux wait a,b --turn --all` (with optional `--until RE`) for workers or `pairmux wait build,test --done --all`
+  for shell commands. Only `--timeout` (and `--until` with `--turn`) may accompany that pair of flags. Combining
   conditions, `--human` or `--notify` returns `E_BAD_ARGS`. Hand off one prompt at a time.
   - `gathered` means all targets satisfied the condition. Read `results` in name order.
     Each entry has its own `status` and the usual fields such as `output`, `duration_ms`,
@@ -716,6 +720,19 @@ pairmux wait <name>[,<name>...] [--all] [--turn] [--idle MS] [--stable MS [--ign
     `tell` or `ask` is accepted normally, a repeated `wait --turn` returns the same `stable` reply
     until a new message is sent (or a late `turn_end` arrives), and [`ask`](#ask) puts the settled
     screen in `output`.
+- `--until RE` — v1.14.0+ (requires `--turn`; bad regex or missing `--turn` returns `E_BAD_ARGS`).
+  Match `RE` (Go RE2 syntax) against the **whole** final message of each normal `turn_end` (not
+  the clipped `output`). A matching end returns immediately with `until: "matched"`. A
+  non-matching end is passed over while the wait continues for a later turn. Non-normal outcomes
+  (`turn-failed`, `blocked`, `pending-approval`, `dead`, and `stable` from `turn_quiet`) return at
+  once with no `until` field. If the rendered screen holds still for the turn-quiet window (30s by
+  default, `PAIRMUX_TURN_QUIET`) after a non-matching end with no new turn starting **and** no
+  process the agent started since your message is still running, that end is returned with
+  `until: "unmatched"`, an explanatory first `next` line, and no new journal event. A job that
+  detached itself from the agent is not seen; where the process table cannot be read, the still
+  screen alone decides and `next` says so. On `timeout`, `next` reports how many turn ends arrived
+  without matching (and names any live child process holding the wait, or notes when a newer turn
+  is open). Terminals without turn hooks do not apply `--until` and say so in `next`.
 - `--idle MS` — after `MS` milliseconds of output silence (default 800ms), refresh state and resolve
   only when the shell is truly `idle`; quiet running commands keep waiting, while prompts and dead
   panes return their real status.
@@ -1797,12 +1814,14 @@ advertises `pairmux_new`, `pairmux_run`, `pairmux_peek`, `pairmux_wait`, `pairmu
 `pairmux_note`, `pairmux_report` and `pairmux_doctor`, each with a closed JSON Schema.
 
 `pairmux_ask` requires `terminal` and `message`. It waits by default. Pass `timeout` as a Go
-duration while waiting or set `wait:false` to use `tell` and omit `timeout`. Optional `steer:true`
-and `no_brief:true` correspond to `--steer` and `--no-brief`. Both tools accept a comma list
-in `terminal` for one layer. `pairmux_ask` gathers answers by default. For example, send
+duration or `until` (v1.14.0+, Go regex) while waiting, or set `wait:false` to use `tell` and
+omit `timeout` and `until`. Optional `steer:true` and `no_brief:true` correspond to `--steer`
+and `--no-brief`. Both tools accept a comma list in `terminal` for one layer. `pairmux_ask`
+gathers answers by default. For example, send
 `{"terminal":"a,b","message":"Find missing tests","wait":false}`, check each delivery and
-then call `pairmux_wait` with `{"terminal":"a,b","turn":true,"all":true}`. Omit `all` for
-first-wins or a single worker. For shells use `done:true` with `all:true`.
+then call `pairmux_wait` with `{"terminal":"a,b","turn":true,"all":true}` (and optional `until`
+with `turn:true`). Omit `all` for first-wins or a single worker. For shells use `done:true` with
+`all:true`.
 
 `skill install` is intentionally not exposed because it writes agent configuration.
 
