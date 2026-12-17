@@ -84,6 +84,21 @@ Choose **Continue without trusting**. Turn ends still arrive through `notify`. S
 For that run, pairmux normally marks only its own five hooks as reviewed. It writes nothing
 to `config.toml`, and a future Codex version may check those reviews differently.
 
+## `stable` from a terminal with active hooks (v1.13.1+)
+
+The agent's CLI said a turn started but never said it ended, and the text on its screen then did
+not change for 30 seconds. Codex does this when it withholds its final message or reaches its
+usage limit. pairmux records `turn_quiet`, answers `status: stable` and sets `agent.state` to
+`idle`. What you have is the screen, not the agent's message: with `ask` it is in `output`,
+otherwise run `pairmux peek worker --screen`. Read it before deciding.
+
+- Usually the agent has stopped. Send the next message normally with `tell` or `ask`.
+- If the screen shows it still working, do not repeat `wait --turn` in a loop: it answers `stable`
+  at once until you send something. Run `pairmux wait worker --stable 10000`, then `wait --turn`
+  again. A real turn end that arrives late is recorded and returned as `turn-end`.
+- `PAIRMUX_TURN_QUIET=2m` on the waiting command lengthens the 30 seconds for a CLI whose screen
+  can sit still that long.
+
 ## `hooks: none` — no turn events (v1.12.0+)
 
 Read `new`'s `next`. Check `--no-agent-hooks`, `PAIRMUX_AGENT_HOOKS=0`, `--bare` without

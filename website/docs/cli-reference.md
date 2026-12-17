@@ -35,6 +35,7 @@ Ordinary non-interactive CLI commands reply through the **`pairmux.v1` envelope*
 | `PAIRMUX_NAME` | Set by pairmux inside every terminal: its own name in the owner's layer. |
 | `PAIRMUX_AGENT_HOOKS` | v1.12.0+. Set to `0` to disable [agent hooks](#agent-hooks) for every `new` that inherits it. Existing terminals keep their settings. |
 | `PAIRMUX_CODEX_HOOKS` | v1.12.0+. Set to `notify` to skip Codex's native hooks on subsequent launches and keep end-of-turn notifications. |
+| `PAIRMUX_TURN_QUIET` | v1.13.1+. Go duration (such as `45s` or `2m`, default `30s`) that an open turn on a terminal with active hooks must hold its rendered screen still before `wait --turn` gives up on the stop hook and returns `stable`. Unparseable or non-positive values are ignored. Applies only to terminals with active hooks. |
 | `PAIRMUX_TERMINAL_DIR` | The terminal's state directory. `new --bare` supplies no such variable; agent hooks do not need it, because each hook command names its terminal's directory itself. |
 | `PAIRMUX_PEEK_AS` | v1.8.0+: the caller identity `peek --diff` keeps its baseline under when `--as` is not given. `mcp serve` sets one per server process. |
 | `PAIRMUX_POLICY` | v1.8.0+: path of the approval policy file. Unset: `policy` in the pairmux config directory — `$XDG_CONFIG_HOME/pairmux` when that is an absolute path, else `%AppData%\pairmux` on Windows, else `~/.config/pairmux` — where a missing file (or no home directory) means no policy. Set: the file must exist, or `run`/`send` refuse with `E_POLICY`. See [Approval policy](guides/approval-policy.md). |
@@ -541,7 +542,9 @@ With hooks active, `turn-end` carries the worker's final message in `output` whe
 Read it and check the evidence. A worker can finish a turn with a question or an unfinished
 task. `turn-failed`, `blocked` and `timeout` have different next steps, listed under [wait](#wait).
 The timeout covers the wait after delivery. On `timeout`, resume with `pairmux wait worker --turn`
-to avoid sending a duplicate. Without hooks, `ask` returns the settled screen as `output` on `stable`.
+to avoid sending a duplicate. Without hooks — or (v1.13.1+) when an active-hook turn holds its
+rendered screen still for 30 seconds by default without reporting its end — `ask` returns `status: stable`
+with the settled screen in `output`.
 
 ### tell
 
@@ -669,7 +672,8 @@ pairmux wait <name>[,<name>...] [--all] [--turn] [--idle MS] [--stable MS [--ign
   - `gathered` means all targets satisfied the condition. Read `results` in name order.
     Each entry has its own `status` and the usual fields such as `output`, `duration_ms`,
     `truncated.get_full`, `notes` and, on `done`, `exit_code`. A nonzero shell exit still
-    counts as completion. Without hooks a worker can satisfy `--turn` with `stable`.
+    counts as completion. Without hooks (or, v1.13.1+, when an active-hook turn goes still
+    for 30 seconds by default without reporting its end) a worker can satisfy `--turn` with `stable`.
   - With `--turn`, a pending request ends the gather early, even without hooks. Its row
     reports `pending-approval` with the request in `approval`. Use that row's `--human` wait
     separately. A prior turn or a still screen cannot satisfy this held row.
@@ -704,6 +708,14 @@ pairmux wait <name>[,<name>...] [--all] [--turn] [--idle MS] [--stable MS [--ign
   - Without active hooks the fallback is `stable` after two seconds of
     unchanged screen text unless you set `--stable` yourself. Use `peek NAME --diff` to read
     the screen. [`ask`](#ask) includes the settled screen in its reply.
+  - v1.13.1+: with active hooks, if a turn is open (`turn_start` or a submitted `tell` with no
+    following `turn_end` or `turn_blocked`) and the rendered screen stays unchanged for 30 seconds
+    by default (override with `PAIRMUX_TURN_QUIET`, comparing rendered text, not raw bytes),
+    `wait --turn` records `turn_quiet` and returns `status: stable` with `next` noting that this
+    is the screen rather than the agent's final message. `agent.state` returns to `idle`, the next
+    `tell` or `ask` is accepted normally, a repeated `wait --turn` returns the same `stable` reply
+    until a new message is sent (or a late `turn_end` arrives), and [`ask`](#ask) puts the settled
+    screen in `output`.
 - `--idle MS` — after `MS` milliseconds of output silence (default 800ms), refresh state and resolve
   only when the shell is truly `idle`; quiet running commands keep waiting, while prompts and dead
   panes return their real status.

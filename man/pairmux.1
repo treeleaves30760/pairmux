@@ -345,6 +345,20 @@ and resume the wait without sending the task again.
 Without active hooks the turn condition falls back to
 .B "\-\-stable 2000"
 unless a different stable interval was given.
+With active hooks, if a turn is open and the rendered screen holds still for
+30 seconds by default (override with
+.BR PAIRMUX_TURN_QUIET )
+without the CLI reporting a turn end,
+.B "wait \-\-turn"
+records
+.I turn_quiet
+and returns
+.I stable
+(v1.13.1+), returning the agent state to
+.I idle
+so the next message can be sent normally; in a gather
+.RB ( \-\-all )
+that row settles without interrupting the other workers.
 The stable condition samples the rendered screen and returns
 .I stable
 once its text has been identical for
@@ -422,7 +436,8 @@ and collect the answer with
 the submitted turns as with
 .BR "wait \-\-turn \-\-all" .
 The shared wait defaults to 300 seconds after delivery.
-With no hooks,
+With no hooks, or when a hooked turn goes still for 30 seconds by default
+without reporting its end (v1.13.1+),
 .I stable
 includes the settled screen.
 No wait starts on
@@ -1552,6 +1567,19 @@ If Codex shows \(lqHooks need review\(rq under pairmux, choose
 \(lqContinue without trusting\(rq. Turn ends still arrive through
 .BR notify .
 .TP
+.B PAIRMUX_TURN_QUIET
+How long an open turn on a terminal with active hooks must hold its rendered
+screen still before
+.B "wait \-\-turn"
+gives up on the stop hook and returns
+.I stable
+(v1.13.1+, default 30s). Accepts a Go duration such as
+.B 45s
+or
+.BR 2m ;
+unparseable or non\-positive values are ignored. Applies only to terminals with
+active hooks.
+.TP
 .B PAIRMUX_PEEK_AS
 The caller identity
 .B "peek \-\-diff"
@@ -1706,7 +1734,11 @@ wakes the agent. Hook events are
 .IR turn_start ,
 .I turn_end
 and
-.IR turn_blocked .
+.IR turn_blocked ;
+.I turn_quiet
+is recorded by
+.B "wait \-\-turn"
+when an open hooked turn goes still on screen without a reported end.
 Native tmux attachment is deliberately not an event.
 .TP
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/turns/<UTC-timestamp>.md

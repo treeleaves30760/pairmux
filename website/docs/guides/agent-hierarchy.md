@@ -100,6 +100,14 @@ a human handoff, then resume `wait NAME --turn`. Codex 0.177.3+ with
 [native hooks](../cli-reference.md#agent-hooks) reports permission prompts and returns
 `turn-failed` on refusal or Esc. With `notify` alone, check the screen for prompts on `timeout`.
 
+If a worker with active hooks finishes or aborts a turn without its stop hook firing (for
+example, a withheld message or a usage-limit notice), `wait --turn` returns `status: stable`
+after 30 seconds of unchanged rendered screen text and records `turn_quiet`. That closes the
+turn so `agent.state` returns to `idle` and the next `tell` or `ask` is accepted normally.
+`ask` puts the settled screen in `output`; inspect `peek NAME --screen` before acting, because
+this is the screen rather than the agent's final message. In a `--all` gather, such a row
+settles as `stable` without stopping the other workers.
+
 ## Report upward
 
 Use `report` for an update a worker sends without being asked, even while it is still working.

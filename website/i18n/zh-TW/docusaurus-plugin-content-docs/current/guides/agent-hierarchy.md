@@ -93,6 +93,12 @@ worker 的畫面。兩則訊息都送出後，`wait` 會在 `terminal` 欄位指
 接著再用 `wait NAME --turn` 繼續等。啟用[原生 hook](cli-reference.md#agent-hooks)（英文）的 Codex 0.177.3+ 會回報權限提示，
 遭拒或按下 Esc 時回傳 `turn-failed`。如果只有 `notify`，收到 `timeout` 時請查看畫面上有沒有提示。
 
+如果已啟用 hook 的 worker 在回合結束或中止時沒有觸發結束 hook（例如訊息被系統攔截，或達到用量上限），
+只要畫面上的文字連續 30 秒沒有變化，pairmux 的 `wait --turn` 就會寫入 `turn_quiet` 並回傳 `status: stable`。
+這會結束該回合，讓 `agent.state` 回到 `idle`，下一次 `tell` 或 `ask` 就能正常送出。
+`ask` 會把靜止的畫面放進 `output`；這只是畫面內容，不是 agent 回報的最終訊息，處理前請先用 `peek NAME --screen` 確認。
+在 `--all` 收集多個終端機時，該列會以 `stable` 結算，不會中斷其他 worker。
+
 ## 往上回報 {#report-upward}
 
 worker 不必等人詢問，工作還沒做完也能用 `report` 主動回報進度。

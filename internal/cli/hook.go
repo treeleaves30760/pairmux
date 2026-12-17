@@ -125,9 +125,10 @@ func turnHook(dir, tool string, sig agents.Signal) {
 	defer release()
 	j := &journal.Journal{Dir: dir}
 	evs, _ := j.Events()
-	if tool == agents.Codex && sig.Kind == agents.TurnEnd && sig.Turn != "" && turnEnded(evs, sig.Turn) {
-		// Stop and notify name the same turn. Checked before the marker is
-		// touched: a late notify can arrive during the next prompt.
+	if sig.Kind == agents.TurnEnd && sig.Turn != "" && turnEnded(evs, sig.Turn) {
+		// Stop and notify name the same turn, and wait --turn may already
+		// have closed it with turn_quiet. Checked before the marker is
+		// touched: a late hook can arrive during the next prompt.
 		return
 	}
 	marker := filepath.Join(dir, agents.BlockedMarker)
@@ -150,13 +151,26 @@ func turnHook(dir, tool string, sig agents.Signal) {
 	_ = recordTurn(dir, tool, sig)
 }
 
-// turnEnded reports a turn whose end is already recorded. Not only the
-// latest one: notify is started without being waited for, and one that
-// comes late must not be recorded after the end of the turn that followed.
+// turnEnded reports whether a turn_end for turn should be dropped: always when
+// a turn_end for the same id is already recorded (duplicate stop/notify), and
+// when a turn_quiet for the same id has already been followed by another driver
+// action or turn start (so a late hook cannot answer a newer message). When
+// nothing has followed turn_quiet yet, the late turn_end is recorded so the
+// agent's real message supersedes the screen fallback.
 func turnEnded(evs []core.Event, turn string) bool {
+	movedOn := false
 	for i := len(evs) - 1; i >= 0 && i >= len(evs)-turnEndLookback; i-- {
-		if evs[i].Type == core.EvTurnEnd && evs[i].Turn == turn {
-			return true
+		switch evs[i].Type {
+		case core.EvTurnEnd:
+			if evs[i].Turn == turn {
+				return true
+			}
+		case core.EvTurnQuiet:
+			if evs[i].Turn == turn {
+				return movedOn
+			}
+		case core.EvSent, core.EvCmdEnd, core.EvApproval, core.EvTurnStart:
+			movedOn = true
 		}
 	}
 	return false

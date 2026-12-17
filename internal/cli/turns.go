@@ -173,9 +173,30 @@ func turnMessage(dir string, ev core.Event) (msg, path string) {
 	return ev.Text, ""
 }
 
-// isTurnEvent reports the three events a hook writes.
+// isTurnEvent reports the turn-lifecycle events recorded in index.jsonl.
 func isTurnEvent(t core.EventType) bool {
-	return t == core.EvTurnStart || t == core.EvTurnEnd || t == core.EvTurnBlocked
+	return t == core.EvTurnStart || t == core.EvTurnEnd || t == core.EvTurnBlocked || t == core.EvTurnQuiet
+}
+
+// openTurn reports an agent turn that started (a turn_start, or a submitted
+// tell) and has not ended, gone quiet, or stopped at a permission prompt.
+// started reports whether the CLI itself reported the start (turn_start)
+// rather than pairmux inferring it from a submitted tell.
+func openTurn(evs []core.Event) (turn, tool string, started, ok bool) {
+	for i := len(evs) - 1; i >= 0; i-- {
+		switch evs[i].Type {
+		case core.EvTurnEnd, core.EvTurnQuiet, core.EvTurnBlocked:
+			return "", "", false, false
+		case core.EvTurnStart:
+			return evs[i].Turn, evs[i].Tool, true, true
+		case core.EvSent:
+			if submittedTell(evs[i].Text) {
+				return "", "", false, true
+			}
+			return "", "", false, false
+		}
+	}
+	return "", "", false, false
 }
 
 // unansweredTurn finds the turn end the terminal's driver has not acted on:
@@ -197,21 +218,26 @@ func unansweredTurn(evs []core.Event) (end core.Event, started time.Time, earlie
 		switch evs[i].Type {
 		case core.EvTurnStart, core.EvTurnBlocked:
 			return core.Event{}, time.Time{}, 0, false // a newer turn is under way
-		case core.EvTurnEnd:
+		case core.EvTurnEnd, core.EvTurnQuiet:
 			at = i
 		}
 	}
 	if at < 0 {
 		return core.Event{}, time.Time{}, 0, false
 	}
+	seenOtherQuiet := false
 	for i := at - 1; i >= first; i-- {
 		switch evs[i].Type {
 		case core.EvTurnStart:
-			if earlier == 0 {
+			if earlier == 0 && !seenOtherQuiet {
 				started = evs[i].TS
 			}
 		case core.EvTurnEnd:
 			earlier++
+		case core.EvTurnQuiet:
+			if evs[i].Turn != evs[at].Turn {
+				seenOtherQuiet = true
+			}
 		}
 	}
 	return evs[at], started, earlier, true
@@ -225,7 +251,7 @@ func unansweredTurn(evs []core.Event) (end core.Event, started time.Time, earlie
 func blockedNow(evs []core.Event) (core.Event, bool) {
 	for i := len(evs) - 1; i >= 0; i-- {
 		switch evs[i].Type {
-		case core.EvSent, core.EvApproval, core.EvTurnStart, core.EvTurnEnd:
+		case core.EvSent, core.EvApproval, core.EvTurnStart, core.EvTurnEnd, core.EvTurnQuiet:
 			return core.Event{}, false
 		case core.EvTurnBlocked:
 			return evs[i], true
@@ -254,7 +280,7 @@ func agentState(evs []core.Event, meta core.Meta) string {
 			sent = true
 		case core.EvTurnStart, core.EvTurnBlocked:
 			return agentWorking
-		case core.EvTurnEnd:
+		case core.EvTurnEnd, core.EvTurnQuiet:
 			if sent && endOnly {
 				return agentWorking
 			}
@@ -324,6 +350,31 @@ func turnEndEnvelope(t *waitTarget, end core.Event, started time.Time, earlier i
 			earlier, filepath.Join(t.j.Dir, turnsDir)))
 	}
 	return e
+}
+
+// turnQuietEnvelope renders a hooked agent whose open turn went still on
+// screen without its CLI reporting a turn end.
+func turnQuietEnvelope(t *waitTarget, ev core.Event, started bool) output.Envelope {
+	tool := ev.Tool
+	if tool == "" {
+		tool = t.term.Meta.Agent
+	}
+	if tool == "" {
+		tool = "the agent"
+	}
+	dur := timeoutArg(turnQuietWindow())
+	lead := fmt.Sprintf("%s: %s did not report the end of this turn, and the screen has been still for %s. This is the screen, not the agent's final message.", t.name, tool, dur)
+	if started {
+		lead = fmt.Sprintf("%s: %s reported the start of this turn but not its end, and the screen has been still for %s. This is the screen, not the agent's final message.", t.name, tool, dur)
+	}
+	return output.Envelope{
+		Status: "stable",
+		Next: []string{
+			lead,
+			fmt.Sprintf("pairmux peek %s --screen", t.name),
+			fmt.Sprintf(`pairmux ask %s "..."   # send the next message normally; add --steer only if the screen shows it is still working`, t.name),
+		},
+	}
 }
 
 // A missing prompt can mean the tool was approved and is still running.

@@ -387,7 +387,7 @@ func submittedTell(text string) bool {
 func turnInProgress(evs []core.Event, j *journal.Journal, meta core.Meta) bool {
 	for i := len(evs) - 1; i >= 0; i-- {
 		switch evs[i].Type {
-		case core.EvTurnEnd, core.EvTurnBlocked:
+		case core.EvTurnEnd, core.EvTurnQuiet, core.EvTurnBlocked:
 			return false
 		case core.EvSent:
 			return submittedTell(evs[i].Text) && meta.Agent != "" && !reportsTurnStart(meta) && stillPrinting(j)

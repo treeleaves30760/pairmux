@@ -33,8 +33,10 @@ import (
 // capture, so a cursor that moves or blinks never counts.
 
 // stableSpec is --stable and its masks, shared by every target of one wait.
+// sample, when positive, overrides screen.SampleInterval(window).
 type stableSpec struct {
 	window time.Duration
+	sample time.Duration
 	mask   screen.Mask
 	rnd    *rand.Rand
 }
@@ -88,7 +90,11 @@ func (c *Ctx) pollStable(t *waitTarget, spec *stableSpec, now time.Time) (output
 	if now.Before(st.next) {
 		return output.Envelope{}, false, 0, false
 	}
-	st.next = now.Add(screen.Jitter(screen.SampleInterval(spec.window), spec.rnd))
+	iv := spec.sample
+	if iv <= 0 {
+		iv = screen.SampleInterval(spec.window)
+	}
+	st.next = now.Add(screen.Jitter(iv, spec.rnd))
 	capture, err := c.Mux.CapturePane(t.term.PaneID, 0)
 	if err != nil {
 		// A pane that has gone cannot be captured; say it died rather than

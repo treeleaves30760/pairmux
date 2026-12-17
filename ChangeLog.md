@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A turn whose end the agent's CLI never reports no longer holds `wait --turn` until its
+  timeout.** An agent can go back to its prompt without running its stop hook: Codex does when
+  it withholds its final message or reaches its usage limit. `wait --turn`, `ask` and a gather
+  then waited out their whole timeout, `ls` kept showing `working`, and `tell` answered
+  `E_BUSY`. While a turn is open on a terminal with active hooks, `wait --turn` now also
+  watches the screen. When its text has not changed for 30 seconds (`PAIRMUX_TURN_QUIET` sets
+  another window) it records `turn_quiet` and returns `status: stable`, with a first `next` line
+  saying that this is the screen and not the agent's final message; `ask` puts the screen in
+  `output`. The terminal's `agent.state` goes back to `idle`, the next `tell` or `ask` is
+  accepted, and in a gather that row settles without stopping the others. If the agent's real
+  turn end arrives afterwards and nothing has been sent since, it is recorded and the next
+  `wait --turn` returns it.
 - **An approved `tell` or `ask` is delivered the way an unheld one is.** `approve` used to type
   the held message as an ordinary send. It now checks again that the agent is not in the middle
   of a turn or stopped at a prompt (the request stays pending if it is), adds the first-message

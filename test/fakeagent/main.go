@@ -220,7 +220,9 @@ func (a *agent) turn(text string, permission <-chan struct{}, blocked *bool) {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	reply := "DONE: " + strings.TrimSpace(lines[len(lines)-1])
 	fmt.Print(strings.ReplaceAll(reply, "\n", "\r\n"), "\r\n")
-	a.hook("Stop", map[string]any{"last_assistant_message": reply, "stop_hook_active": false})
-	a.notifyTurn(text, reply)
+	if !strings.Contains(text, "SILENT-END") {
+		a.hook("Stop", map[string]any{"last_assistant_message": reply, "stop_hook_active": false})
+		a.notifyTurn(text, reply)
+	}
 	a.prompt()
 }
