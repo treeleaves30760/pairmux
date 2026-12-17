@@ -166,7 +166,7 @@ pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no
 - `--size COLSxROWS` — v1.9.0+ (built-in), v1.11.0+ (tmux): the terminal's own size (columns 10-1000, rows 2-1000), e.g. `120x40`.
 - `--env-stdin` — v1.9.0+: read the program's environment from stdin instead of inheriting this command's.
 - `--bare` — v1.9.0+: add none of pairmux's own variables to the program's environment. Program terminals only.
-- `--no-log` — v1.9.0+. Keep no raw terminal output, agent answer text or prompt text on disk. Program terminals only.
+- `--no-log` — v1.9.0+. Skip output logging. Hooks omit agent replies and prompt text. `peek --diff` still saves screen rows. Program terminals only.
 - `--no-agent-hooks` — v1.12.0+. Skip per-run agent settings. Program terminals only.
 - `--agent-hooks` — v1.12.0+. Enable [turn reporting](#agent-hooks) with `--bare`. In this mode pairmux only adds flags. It never rewrites or replaces a host argument or touches the files those arguments name. Mutually exclusive with `--no-agent-hooks`.
 - `--hold-output` — v1.10.0+: start the program, but process none of its output until the first client
@@ -302,15 +302,13 @@ pairmux send worker --key WheelUp --key WheelUp   # older turns, then peek --scr
 ```
 
 **`--env-stdin`.** The program's base environment is read from stdin as NUL-separated `KEY=VALUE`
-records (a trailing NUL is allowed; empty input is an empty environment; a later record for a key
-wins) instead of inheriting this command's environment. A record without `=` or with an empty name,
-input over 4 MiB, and a stdin that is an interactive terminal are refused with `E_BAD_ARGS`; the
-error names the record's position, never its content. What arrives on stdin is never logged, echoed,
-or written to `meta.json`, `index.jsonl` or the event stream, and is not placed on any command line
-or in pairmux's own environment: the built-in server receives it over its private socket, and tmux
-panes through the same `0600` hand-off file, consumed on start, that carries every tmux pane's
-environment. It stays in the program's environment, where same-user processes can read it as
-usual.
+records. A trailing NUL is allowed and a later record for a key wins. See the empty-input
+exception under `--bare` below. pairmux refuses interactive stdin, input over 4 MiB and records
+without `=` or with an empty name (`E_BAD_ARGS`). A record error identifies the position
+without quoting the content. The built-in server receives the environment over its local
+socket. tmux panes read it from a `0600` file (`.pane-env`) that the pane helper removes on
+startup. The records stay off the `pairmux new` command line. The program, an agent version
+probe and other processes with access to their environments can still read the values.
 
 ```bash
 printf 'PATH=/usr/bin:/bin\0API_KEY=%s\0' "$KEY" | pairmux --json new --name agent --env-stdin --bare -- my-agent --serve
@@ -325,18 +323,17 @@ The program is not told it runs in a pairmux terminal, so a pairmux it starts be
 environment says instead of opening a layer below this terminal, and pairmux gives it no scope of
 its own (a `PAIRMUX_SCOPE` already in the base environment still applies, as any variable there does). Set
 `TERM` in the base environment if the program needs one (the built-in screen speaks
-`xterm-256color`). With `--env-stdin` too, the program's environment is exactly the records on stdin
-(Windows adds `SYSTEMROOT` when it is missing, which programs there need). Program terminals only.
+`xterm-256color`). When combining `--bare` and `--env-stdin`, supply a nonempty environment.
+On the built-in Unix backend an empty list can cause the program to inherit the server's
+environment. Windows adds `SYSTEMROOT` if missing. Program terminals only.
 
 **`--no-log`.** `raw.log` stays empty and no `raw.timing` is kept. The terminal retains `meta.json`
 (with `"no_log":true`) and `index.jsonl`. In v1.12.0+, hooks still record turn events, but omit
 answers and prompt text and write no turn files. Use `peek NAME --screen` to read the pane.
-`attach`,
-`send`, `peek --screen`/`--diff`, `wait --stable`/`--note`, `kill`, `ls` and the exit status keep
-working; `peek` (its tail) and `log` return no output with a `next` that says why, and
-`wait --pattern`/`--idle` and `export` fail with `E_BAD_ARGS`. For privacy, and for long-lived
-full-screen programs whose redraw stream would otherwise grow the journal without bound. Program
-terminals only.
+`peek --diff` still saves screen rows under `peek/`. See [Secrets](./security.md#secrets).
+`attach`, `send`, `peek --screen`/`--diff`, `wait --stable`/`--note`, `kill`, `ls` and the exit status keep
+working. The tail from `peek` and the output of `log` are empty with a `next` that says why.
+`wait --pattern`/`--idle` and `export` fail with `E_BAD_ARGS`. Program terminals only.
 
 **pid, size and exit.** While the program runs, `new`, `peek --json` and each `ls --json` row carry
 `pid` (the program itself: on the built-in backend the process started from the argv; on tmux the
@@ -459,7 +456,8 @@ Only one command runs per terminal at a time. Sending a command while a prior on
 
 ### peek
 
-Show recent output and the derived status **without blocking, without taking the lock, and without recording anything**. Safe to call any number of times, from any number of agents.
+Show recent output and the derived status without waiting for the command or taking its
+write lock. Only `--diff` saves a screen for the next comparison.
 
 ```text
 pairmux peek <name> [--screen | --diff [--as ID] | --tail N]
