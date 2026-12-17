@@ -8,15 +8,20 @@ import (
 	"unicode/utf8"
 )
 
+// CodexHooksMinVersion is the oldest Codex release whose native per-run
+// hooks (permission prompts and interrupted turns) pairmux enables.
+const CodexHooksMinVersion = "0.177.3"
+
 // Older Codex versions can refuse to start on an unknown -c key. Only
-// enable native hooks for a recognised release at or above 0.177.3.
+// enable native hooks for a recognised release at or above CodexHooksMinVersion.
 func codexHasHooks(version string) bool {
 	v, ok := strings.CutPrefix(strings.TrimSpace(version), "codex-cli ")
 	if !ok {
 		return false
 	}
 	major, minor, patch, ok := parseRelease(v)
-	return ok && (major > 0 || minor > 177 || minor == 177 && patch >= 3)
+	minMaj, minMin, minPatch, _ := parseRelease(CodexHooksMinVersion)
+	return ok && (major > minMaj || major == minMaj && (minor > minMin || minor == minMin && patch >= minPatch))
 }
 
 // Codex checks the whole group, with default values filled in and keys
