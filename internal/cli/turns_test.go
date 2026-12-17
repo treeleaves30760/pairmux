@@ -745,3 +745,80 @@ func TestClaudePromptReportedTwice(t *testing.T) {
 		t.Fatalf("last event = %+v, want the second prompt", last)
 	}
 }
+
+// A driver that refuses a prompt with a key leaves the marker behind and the
+// agent in its turn. The next prompt is a new one, and the notification that
+// follows it still is not.
+func TestClaudePromptAfterAKeyRefusal(t *testing.T) {
+	dir, j := turnDir(t)
+	t.Setenv(TerminalDirEnv, dir)
+	run := hookRunner(t)
+	const notification = `{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission"}`
+	run(`{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`, "claude", "UserPromptSubmit")
+	run(`{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm a"}}`, "claude", "PermissionRequest")
+	if err := j.AppendEvent(core.Event{TS: time.Now().UTC(), Type: core.EvSent, Text: "Escape"}); err != nil {
+		t.Fatal(err)
+	}
+	run(`{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm b"}}`, "claude", "PermissionRequest")
+	run(notification, "claude", "Notification")
+	got, _ := j.Events()
+	if n := len(got); n != 4 || got[n-1].Type != core.EvTurnBlocked || got[n-1].Text != "Bash: rm b" {
+		t.Fatalf("events = %+v, want the second prompt recorded once", got)
+	}
+	// A CLI that tells of a prompt only in its notification (a terminal
+	// made before PermissionRequest was listened to) is heard the same way.
+	if err := j.AppendEvent(core.Event{TS: time.Now().UTC(), Type: core.EvSent, Text: "Escape"}); err != nil {
+		t.Fatal(err)
+	}
+	run(notification, "claude", "Notification")
+	got, _ = j.Events()
+	if n := len(got); n != 6 || got[n-1].Type != core.EvTurnBlocked {
+		t.Fatalf("events = %+v, want the notification alone to record a prompt", got)
+	}
+}
+
+// Codex starts notify without waiting for it. One that arrives after the
+// next turn has ended is still the turn Stop already reported.
+func TestCodexLateNotify(t *testing.T) {
+	dir, j := turnDir(t)
+	run := hookRunner(t)
+	hook := func(event, payload string) { run(payload, "codex", event, "--dir", dir) }
+	hook("user_prompt_submit", `{"turn_id":"a"}`)
+	hook("stop", `{"turn_id":"a","last_assistant_message":"first"}`)
+	hook("user_prompt_submit", `{"turn_id":"b"}`)
+	hook("stop", `{"turn_id":"b","last_assistant_message":"second"}`)
+	run("", "codex", "notify", "--dir", dir, `{"type":"agent-turn-complete","turn-id":"a","last-assistant-message":"first"}`)
+	got, _ := j.Events()
+	if n := len(got); n != 4 || got[n-1].Text != "second" {
+		t.Fatalf("events = %+v, want the late notify dropped", got)
+	}
+}
+
+// Hooks are separate processes and some are not waited for: whatever order
+// they run in, the marker and the events must tell the same story.
+func TestTurnHooksRunOneAtATime(t *testing.T) {
+	dir, j := turnDir(t)
+	marker := filepath.Join(dir, agents.BlockedMarker)
+	var wg sync.WaitGroup
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				turnHook(dir, agents.Codex, agents.Signal{Kind: agents.TurnBlocked, Message: "Allow it?"})
+			} else {
+				turnHook(dir, agents.Codex, agents.Signal{Kind: agents.TurnStart, Reason: agents.Resumed})
+			}
+		}(i)
+	}
+	wg.Wait()
+	got, err := j.Events()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, blocked := blockedNow(got)
+	_, statErr := os.Stat(marker)
+	if blocked != (statErr == nil) {
+		t.Fatalf("events say blocked=%v, marker present=%v: %+v", blocked, statErr == nil, got)
+	}
+}

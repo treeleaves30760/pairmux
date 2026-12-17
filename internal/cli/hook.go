@@ -114,23 +114,30 @@ func (c *Ctx) cmdHook(args []string) int {
 // turnHook keeps the marker while a permission prompt is outstanding. The
 // hook that tells us a prompt was answered runs only while it is there.
 func turnHook(dir, tool string, sig agents.Signal) {
-	if tool == agents.Codex && sig.Kind == agents.TurnEnd && sig.Turn != "" {
-		// Stop and notify name the same turn. Check before clearing the
-		// marker too: a late notify can arrive during the next prompt.
-		release := hookLock(dir)
-		defer release()
-		if lastTurnEnded(dir, sig.Turn) {
-			return
-		}
+	if sig.Kind == agents.None {
+		return
+	}
+	// A CLI runs its hooks as separate processes, some of them without
+	// waiting for one to finish before the next. The marker and the event
+	// that goes with it are written as one step, or a prompt answered at
+	// once could be recorded as blocked after it was recorded as resumed.
+	release := hookLock(dir)
+	defer release()
+	j := &journal.Journal{Dir: dir}
+	evs, _ := j.Events()
+	if tool == agents.Codex && sig.Kind == agents.TurnEnd && sig.Turn != "" && turnEnded(evs, sig.Turn) {
+		// Stop and notify name the same turn. Checked before the marker is
+		// touched: a late notify can arrive during the next prompt.
+		return
 	}
 	marker := filepath.Join(dir, agents.BlockedMarker)
 	switch sig.Kind {
-	case agents.None:
-		return
 	case agents.TurnBlocked:
-		// One prompt can be reported twice (Claude Code: as it is drawn, and
-		// again in a notification seconds later): it is one blocked turn.
-		if _, err := os.Stat(marker); err == nil {
+		// A notification for the prompt the agent is still stopped at says
+		// nothing new. What the events say decides, not the marker: a
+		// driver that refused a prompt with a key left the marker behind,
+		// and the next prompt is a new one.
+		if _, blocked := blockedNow(evs); blocked && sig.Echo {
 			return
 		}
 		_ = os.WriteFile(marker, nil, 0o600)
@@ -143,15 +150,20 @@ func turnHook(dir, tool string, sig agents.Signal) {
 	_ = recordTurn(dir, tool, sig)
 }
 
-func lastTurnEnded(dir, turn string) bool {
-	evs, _ := (&journal.Journal{Dir: dir}).Events()
-	for i := len(evs) - 1; i >= 0; i-- {
-		if evs[i].Type == core.EvTurnEnd {
-			return evs[i].Turn == turn
+// turnEnded reports a turn whose end is already recorded. Not only the
+// latest one: notify is started without being waited for, and one that
+// comes late must not be recorded after the end of the turn that followed.
+func turnEnded(evs []core.Event, turn string) bool {
+	for i := len(evs) - 1; i >= 0 && i >= len(evs)-turnEndLookback; i-- {
+		if evs[i].Type == core.EvTurnEnd && evs[i].Turn == turn {
+			return true
 		}
 	}
 	return false
 }
+
+// turnEndLookback is how many events back a turn's end is looked for.
+const turnEndLookback = 400
 
 // agyStateFile remembers, between two runs of agy's status-line command, the
 // state pairmux last saw and how long the transcript was when the turn

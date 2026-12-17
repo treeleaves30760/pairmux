@@ -32,6 +32,11 @@ type Signal struct {
 	// Reason says why a turn ended when it did not complete ("error" or
 	// "interrupted"), or that the agent went on after a prompt ("resumed").
 	Reason string
+	// Echo marks a blocked turn told by a channel that can repeat a prompt
+	// another hook already reported (Claude Code's notification, seconds
+	// after its PermissionRequest). While the agent is still stopped at
+	// that prompt, an echo is not a second one.
+	Echo bool
 }
 
 // Resumed is the Reason of a turn start that is not a new turn: the agent
@@ -98,7 +103,7 @@ func ReadClaude(event string, payload []byte) Signal {
 		msg := str(m, "message")
 		if kind == "permission_prompt" || kind == "elicitation_dialog" ||
 			(kind == "" && strings.Contains(strings.ToLower(msg), "permission")) {
-			return Signal{Kind: TurnBlocked, Message: msg}
+			return Signal{Kind: TurnBlocked, Message: msg, Echo: true}
 		}
 	}
 	return Signal{}
