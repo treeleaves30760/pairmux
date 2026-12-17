@@ -194,7 +194,7 @@ func TestTellBusyAndBlocked(t *testing.T) {
 	}
 
 	env, code = pmx(t, e, "ask", "cc", "--timeout", "30s", "NEEDS-PERMISSION FINAL-P")
-	if code != 0 || env.Status != "blocked" || !strings.Contains(env.Output, "needs your permission") {
+	if code != 0 || env.Status != "blocked" || !strings.Contains(env.Output, "Bash: make deploy") {
 		t.Fatalf("ask into a permission prompt: code=%d env=%+v", code, env)
 	}
 	if row := lsRow(t, e, "cc"); row.Agent == nil || row.Agent.State != "blocked" {
@@ -276,11 +276,26 @@ func TestBareAgentHooks(t *testing.T) {
 	if code != 0 || env.Agent == nil || env.Agent.Hooks != "none" {
 		t.Fatalf("new --bare: code=%d agent=%+v", code, env.Agent)
 	}
-	env, code = pmx(t, e, "new", "--name", "host", "--bare", "--no-log", "--agent-hooks", "--", claude)
+	// A host can keep updating its own settings at the original path.
+	settings := filepath.Join(t.TempDir(), "host settings.json")
+	const original = `{"model":"host-model"}`
+	if err := os.WriteFile(settings, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env, code = pmx(t, e, "new", "--name", "host", "--bare", "--no-log", "--agent-hooks", "--", claude,
+		"--settings", settings, "--plugin-dir", filepath.Join(t.TempDir(), "missing"))
 	if code != 0 || env.Agent == nil || env.Agent.Hooks != "active" {
 		t.Fatalf("new --bare --agent-hooks: code=%d agent=%+v", code, env.Agent)
 	}
 	waitScreen(t, e, "host", "claude ready")
+	if got, err := os.ReadFile(settings); err != nil || string(got) != original {
+		t.Fatalf("host settings changed: %q, %v", got, err)
+	}
+	for _, path := range []string{".claude-plugin/plugin.json", "hooks/hooks.json"} {
+		if _, err := os.Stat(filepath.Join(terminalStatePath(e, "host"), "claude-plugin", path)); err != nil {
+			t.Fatalf("missing plugin file: %v", err)
+		}
+	}
 	env, code = pmx(t, e, "ask", "host", "--no-brief", "--timeout", "30s", "SECRET-WORDS")
 	if code != 0 || env.Status != "turn-end" || strings.Contains(env.Output, "SECRET-WORDS") {
 		t.Fatalf("ask a --no-log agent: code=%d env=%+v", code, env)

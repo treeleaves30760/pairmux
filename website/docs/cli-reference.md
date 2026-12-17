@@ -168,7 +168,7 @@ pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no
 - `--bare` — v1.9.0+: add none of pairmux's own variables to the program's environment. Program terminals only.
 - `--no-log` — v1.9.0+. Keep no raw terminal output, agent answer text or prompt text on disk. Program terminals only.
 - `--no-agent-hooks` — v1.12.0+. Skip per-run agent settings. Program terminals only.
-- `--agent-hooks` — v1.12.0+. With `--bare`: add the per-run agent settings anyway. For a host that starts agents bare and wants their turn state (`ls` shows `[claude working]`, `wait --turn` works). Mutually exclusive with `--no-agent-hooks`.
+- `--agent-hooks` — v1.12.0+. Enable [turn reporting](#agent-hooks) with `--bare`. In this mode pairmux only adds flags. It never rewrites or replaces a host argument or touches the files those arguments name. Mutually exclusive with `--no-agent-hooks`.
 - `--hold-output` — v1.10.0+: start the program, but process none of its output until the first client
   that sizes the terminal attaches (see [Held output](#held-output)). Program terminals only;
   built-in backend only.
@@ -208,30 +208,36 @@ completion. When `agent.hooks` is `none`, `next` explains why while the terminal
 once the state is known. A host that polls one terminal with `peek` needs no second call.
 An unrecognised program has no `agent` field.
 
-- **Direct launch.** Pairmux recognises the program basename `claude`, `codex` or `agy`,
+- **Direct launch.** The `new` command recognises the program basename `claude`, `codex` or `agy`,
   including Windows executable suffixes. It also recognises `alc [options] TOOL`, excluding
   `alc share`. On Windows only Codex gets hooks, started as `-- codex`: Claude Code and agy
   run a hook as a command line through a shell, and the ones pairmux writes are for `sh`.
-- **Unix `--cmd`.** Pairmux can add hooks to one command of literal words, including leading
+- **Unix `--cmd`.** Use one command of literal words to get hooks. It can include leading
   assignments, `exec` and `env` with `-u NAME` or assignments. For example,
   `--cmd "env -u ANTHROPIC_MODEL claude"` gets hooks. With `-- env -u ANTHROPIC_MODEL claude`,
   the program is `env` and the agent goes undetected. A pipeline, `&&`, variable expansion,
   glob or redirect runs as written without agent detection. Use `--cwd` to change directories.
 - **Opt out.** Use `new --no-agent-hooks` for one launch or `PAIRMUX_AGENT_HOOKS=0` for
-  subsequent launches. A `--bare` program is started exactly as its host gave it, so it gets
-  no hooks unless the host asks with `--agent-hooks`. The hooks then work without anything in
-  the program's environment: each hook command names its terminal's state directory. Combined
-  with `--no-log`, they record that a turn began, ended or stopped at a prompt, and none of
-  its words. An `alc` that creates bare terminals without `--agent-hooks` gets no hooks.
+  subsequent launches. A host such as `alc` that starts a program with `--bare` gets no hooks
+  unless it also passes `--agent-hooks`. In that mode pairmux only adds flags and leaves
+  the host's arguments and the files they name untouched. Each hook names its terminal's
+  state directory, so the program's environment stays unchanged. With `--no-log`, hooks
+  record turn events without the agent's words.
 
-Pairmux reads the user's settings and keeps its own files in the terminal's state directory.
-It leaves the agent's configuration files untouched.
+The hook files live in the terminal's state directory. The user's configuration files stay
+untouched.
 
 | Agent | What changes for this run | What the CLI reports |
 |---|---|---|
-| Claude Code | `--settings` points to `agent-hooks.json` (0600). Pairmux merges the caller's settings file or inline JSON, preserving existing hooks. It adds `pairmux hook claude EVENT` for the events listed here. If the merge fails it leaves the launch unchanged. | `UserPromptSubmit` starts a turn. `Stop` and `StopFailure` end it. `Notification` can signal a permission prompt or a question. `PostToolUse` and `PostToolUseFailure` detect resumption after a prompt. |
-| Codex | Pairmux passes `-c check_for_update_on_startup=false` and `-c notify=…`, plus five native hooks when supported. It chains the top-level `notify` program from `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) with the same payload. An explicit command-line `notify` or a configuration pairmux cannot read disables these overrides. | Native hooks report turn starts, permission prompts, resumption, stops and interrupts. With `notify` alone, only completed turns are reported. |
-| Antigravity CLI (`agy`) | Per-run `--settings` adds `pairmux hook agy statusline` as the `statusLine` command with `stack_with_default`. Pairmux skips this when the user or run already sets `statusLine`, or when launched through `alc`. | State changes signal start, tool confirmation and end. To recover a clipped final reply, pairmux looks for the full text in the adjacent `transcript_full.jsonl`. |
+| Claude Code 2.1.76 or newer | `--plugin-dir` loads the session's hooks from `claude-plugin/` in the terminal's state directory. The caller's `--settings` and any other `--plugin-dir` flags stay in place. | `UserPromptSubmit` starts a turn. `Stop` and `StopFailure` end it. `Notification` can signal a permission prompt or a question. `PostToolUse` and `PostToolUseFailure` detect resumption after a prompt. |
+| Codex | The launch adds `-c check_for_update_on_startup=false` and `-c notify=…`, plus five native hooks when supported. The top-level `notify` program from `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) still receives the same payload. An explicit command-line `notify` or a configuration pairmux cannot read disables these overrides. | Native hooks report turn starts, permission prompts, resumption, stops and interrupts. With `notify` alone, only completed turns are reported. |
+| Antigravity CLI (`agy`) | Per-run `--settings` adds `pairmux hook agy statusline` as the `statusLine` command with `stack_with_default`. A bare launch with its own `--settings` gets no hooks. Other launches can merge settings into inline JSON. An existing `statusLine` or a launch through `alc` also disables hooks. | State changes signal start, tool confirmation and end. To recover a clipped final reply, pairmux looks for the full text in the adjacent `transcript_full.jsonl`. |
+
+Claude Code reads the host's original settings file again when a background session restarts.
+The plugin contains only `.claude-plugin/plugin.json` and `hooks/hooks.json` (files `0600`,
+directories `0700`). If the terminal's directory is gone, Claude Code ignores the missing
+plugin. Known versions before 2.1.76 get no hooks. If the version is unknown, including
+behind `alc`, pairmux passes the plugin directory.
 
 On Unix, pairmux checks the version of a directly launched Codex before adding native hooks.
 For Codex 0.177.3+ it marks only its own five hooks as reviewed for that run, using command-line
@@ -322,7 +328,7 @@ its own (a `PAIRMUX_SCOPE` already in the base environment still applies, as any
 `xterm-256color`). With `--env-stdin` too, the program's environment is exactly the records on stdin
 (Windows adds `SYSTEMROOT` when it is missing, which programs there need). Program terminals only.
 
-**`--no-log`.** `raw.log` stays empty and no `raw.timing` is kept. Pairmux still keeps `meta.json`
+**`--no-log`.** `raw.log` stays empty and no `raw.timing` is kept. The terminal retains `meta.json`
 (with `"no_log":true`) and `index.jsonl`. In v1.12.0+, hooks still record turn events, but omit
 answers and prompt text and write no turn files. Use `peek NAME --screen` to read the pane.
 `attach`,
@@ -535,7 +541,7 @@ pairmux wait a,b --turn --timeout 10m
 ```
 
 `tell` and `ask` accept text arguments joined with spaces or a file (`--file -` for stdin).
-Use `--` before a message that starts with a dash. Pairmux normalises line endings, keeps
+Use `--` before a message that starts with a dash. Before sending, pairmux normalises line endings, keeps
 tabs and internal newlines, removes other ASCII control characters and trims outer whitespace.
 The resulting message must be non-empty and at most 1 MiB.
 The first message tells the worker who will receive its final answer, names the terminal and

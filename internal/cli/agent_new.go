@@ -63,7 +63,7 @@ func (c *Ctx) planAgentHooks(argv []string, dir, cwd string, baseEnv []string, e
 	// (CODEX_HOME=… codex): the user's configuration is where the program
 	// will look for it.
 	opts := agents.Options{
-		Exe: exe, Dir: dir, Cwd: cwd, Getenv: agents.ApplyEnv(getenv, edits),
+		Exe: exe, Dir: dir, Cwd: cwd, Bare: bare, Getenv: agents.ApplyEnv(getenv, edits),
 		Version: func(program string) string {
 			return agentVersionInEnv(program, cwd, baseEnv, edits)
 		},
@@ -77,7 +77,7 @@ func (c *Ctx) planAgentHooks(argv []string, dir, cwd string, baseEnv []string, e
 	return plan
 }
 
-// With --env-stdin or a --cmd prefix, looking up Codex on pairmux's own
+// With --env-stdin or a --cmd prefix, looking up a CLI on pairmux's own
 // PATH could give a different version from the one about to start.
 func agentVersionInEnv(program, cwd string, env []string, edits []agents.EnvEdit) string {
 	if env == nil && len(edits) == 0 {
@@ -105,11 +105,13 @@ func agentVersionInEnv(program, cwd string, env []string, edits []agents.EnvEdit
 	return agentProbe(program, cwd, env)
 }
 
-// writeFiles writes the plan's files into the terminal's directory, which
-// exists by now, for the user alone: a merged settings file can hold what
-// the caller's own --settings held.
+// The terminal's directory exists by now. Its plugin and hook commands
+// belong to this user alone.
 func (p agentPlan) writeFiles() error {
 	for path, body := range p.files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
 		if err := os.WriteFile(path, body, 0o600); err != nil {
 			return err
 		}

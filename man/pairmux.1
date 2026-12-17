@@ -96,10 +96,16 @@ its environment is exactly the records read. Program terminals only.
 .B \-\-agent\-hooks
 With
 .BR \-\-bare ,
-add the per\-run settings for a coding agent anyway
-(v1.12.0+). A bare program is otherwise started exactly as given. The hooks
-name their terminal's state directory themselves, so nothing enters the
-program's environment. With
+enable turn reporting for a coding agent (v1.12.0+).
+In this mode pairmux only adds flags. It never replaces or rewrites
+the host's arguments or touches the files they name.
+A bare
+.B agy
+launch with its own
+.B \-\-settings
+therefore gets no hooks.
+Each hook names its terminal's state directory, so the program's
+environment stays unchanged. With
 .B \-\-no\-log
 they record that a turn began, ended or stopped at a prompt, and none of its
 words. Mutually exclusive with
@@ -122,9 +128,20 @@ assignments,
 .B exec
 and
 .BR env .
+Claude Code turn hooks require version 2.1.76 or newer on Unix.
+The added
+.B \-\-plugin\-dir
+loads a plugin from the terminal's state directory.
+The caller's
+.B \-\-settings
+and other plugin flags stay in place. If the version is unknown,
+including behind
+.BR alc ,
+pairmux still passes the plugin directory.
 On Unix a directly launched Codex 0.177.3 or newer reports turn starts,
-permission prompts, resumption, stops and interrupts. Pairmux marks only
-its own five hooks as reviewed for that run and keeps
+permission prompts, resumption, stops and interrupts. For that run,
+pairmux marks only
+its own five hooks as reviewed and keeps
 .B notify
 as a fallback. Older or unknown versions and launches through
 .B alc
@@ -132,7 +149,7 @@ report only turn ends. On Windows only Codex gets turn reporting,
 through a direct launch with
 .B notify
 alone.
-Pairmux leaves the agent's own configuration files alone.
+The agent's own configuration files stay untouched.
 The reply and
 .B ls
 rows give the program in
@@ -151,7 +168,8 @@ is
 or
 .IR blocked .
 .B \-\-bare
-also disables hooks.
+also disables hooks unless combined with
+.BR \-\-agent\-hooks .
 .TP
 .B \-\-no\-log
 Keep no raw output journal. Agent hooks record turn events without

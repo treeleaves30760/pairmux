@@ -128,6 +128,11 @@ func turnHook(dir, tool string, sig agents.Signal) {
 	case agents.None:
 		return
 	case agents.TurnBlocked:
+		// One prompt can be reported twice (Claude Code: as it is drawn, and
+		// again in a notification seconds later): it is one blocked turn.
+		if _, err := os.Stat(marker); err == nil {
+			return
+		}
 		_ = os.WriteFile(marker, nil, 0o600)
 	default:
 		err := os.Remove(marker)

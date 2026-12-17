@@ -78,6 +78,18 @@ func ReadClaude(event string, payload []byte) Signal {
 	case "StopFailure":
 		return Signal{Kind: TurnEnd, Reason: "error",
 			Message: str(m, "error_message", "error", "message", "reason", "last_assistant_message")}
+	case "PermissionRequest":
+		// What is asked for is the most a driver can be told: the tool, and
+		// the command or file it wants.
+		input, _ := m["tool_input"].(map[string]any)
+		msg := str(m, "tool_name")
+		if what := str(input, "command", "file_path", "url", "description"); what != "" {
+			msg = strings.TrimSpace(msg + ": " + what)
+		}
+		if msg == "" {
+			msg = "Claude Code asks for permission"
+		}
+		return Signal{Kind: TurnBlocked, Message: msg}
 	case "Notification":
 		// permission_prompt: a tool call waits for a decision.
 		// elicitation_dialog: an MCP server asks the user a question.

@@ -101,7 +101,7 @@ var commandHelp = map[string]*cmdHelp{
 			hf("no-log", "", "keep no output history on disk (peek --screen, send, attach still work)"),
 			hf("hold-output", "", "do not read the program's output until the first attach that sizes the\nterminal (attach or attach --stream), or until it exits; program terminals\nonly, built-in backend only"),
 			hf("no-agent-hooks", "", "start claude, codex or agy (also behind alc) exactly as given: without it\nnew adds, for this run only, the flags that make the CLI report its turns\n(wait --turn, ask); "+AgentHooksEnv+"=0 does the same for every new"),
-			hf("agent-hooks", "", "with --bare: add those flags anyway. The hooks name their terminal themselves,\nso nothing enters the program's environment; with --no-log they record that a\nturn began, ended or stopped at a prompt, and none of its words"),
+			hf("agent-hooks", "", "with --bare, only add flags. Keep every host argument and leave the files\nthey name untouched. Claude Code 2.1.76+ gets --plugin-dir. agy with its own\n--settings gets no hooks. The environment stays unchanged. With --no-log,\nhooks record turn events without the agent's words"),
 		}},
 	"run": {usage: runUsage, command: true,
 		about: "Type one command into a shell terminal and block until it finishes, a prompt appears, or\nthe timeout passes (status running: not an error). The command is ONE quoted argument.",

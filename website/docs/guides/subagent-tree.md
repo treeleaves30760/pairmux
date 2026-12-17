@@ -48,6 +48,10 @@ Read the answer in `output`. The first message asks the worker to start its repl
 `BLOCKED` or `QUESTION`. A `turn-end` means the agent finished speaking. Check the diff and
 test results before closing the child. `pairmux kill api` also ends every helper below `api`.
 
+The Claude Code worker needs 2.1.76 or newer for turn hooks. It loads a plugin from the
+terminal's state directory through `--plugin-dir`. Its existing `--settings` and plugin
+flags stay in place, so the worker can reread its host's settings after a restart.
+
 Inside `api` the child can give the testing task to a grandchild. Its own `pairmux new` opens the
 next layer. The parent sees `api/tests` and can inspect it with `pairmux peek api/tests --screen`.
 

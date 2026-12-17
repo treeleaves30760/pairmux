@@ -29,7 +29,7 @@ stopped; every `run`/`send --text` there is refused until a human decides:
 Follow `next`: block on the handoff wait. Do not retry, and do not run the held command in another
 terminal or your own shell. See [collaboration.md](collaboration.md#approval-holds).
 
-Pairmux does not queue tasks on `E_BUSY`. Inspect `ls`/`peek`/`log`, then use an
+On `E_BUSY`, pairmux does not queue the task. Inspect `ls`/`peek`/`log`, then use an
 appropriate blocking wait (`--done --idle 800` for the current shell command) or another terminal.
 Do not build a sleep/retry polling loop. `ls` shows the holder pid inline.
 
@@ -56,13 +56,17 @@ and explicit `-c hooks.*` overrides get only turn ends through `notify`.
 
 Choose **Continue without trusting**. Turn ends still arrive through `notify`. Set
 `PAIRMUX_CODEX_HOOKS=notify` before the next `new` to use only those notifications.
-Pairmux normally marks only its own five hooks as reviewed for that run. It writes nothing
+For that run, pairmux normally marks only its own five hooks as reviewed. It writes nothing
 to `config.toml`, and a future Codex version may check those reviews differently.
 
 ## `hooks: none` — no turn events (v1.12.0+)
 
-Read `new`'s `next`. Check `--no-agent-hooks`, `PAIRMUX_AGENT_HOOKS=0`, `--bare` without `--agent-hooks`, and conflicting
-settings such as a per-run Codex `notify` or agy `statusLine`. With no `agent` field, try a direct
+Read `new`'s `next`. Check `--no-agent-hooks`, `PAIRMUX_AGENT_HOOKS=0`, `--bare` without
+`--agent-hooks`, and conflicting settings such as a per-run Codex `notify` or agy `statusLine`.
+With `--bare --agent-hooks`, pairmux only adds flags and leaves the host's arguments and
+the files they name untouched. A bare agy launch with `--settings` therefore gets no hooks.
+Claude Code hooks need 2.1.76 or newer. They load from a separate `--plugin-dir` in the
+terminal's state directory, so keep your `--settings` flag. With no `agent` field, try a direct
 `new --name worker -- claude` launch in a fresh terminal. For the current terminal, `wait --turn`
 uses 2 s of screen stability. Inspect `peek worker --diff` or tune `wait worker --stable 1500`.
 A quiet screen alone cannot establish success.

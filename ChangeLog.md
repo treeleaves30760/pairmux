@@ -36,14 +36,18 @@ help: `Ctrl-b ?` lists the keys.
   says how many earlier turns ended. Given several terminals it returns the first to finish and
   names the rest in `next`. A long message is cut in the middle and `truncated.get_full` names the file that holds all of it. On a
   terminal without hooks it falls back to the screen holding still for two seconds, and says so.
-- **`new` gives a coding agent's CLI hooks for that one run.** Pairmux recognises `claude`, `codex`
-  and `agy` after `--` or in a simple `--cmd` line, including behind `alc`, `env`, `exec` and
-  `NAME=value`. Claude Code gets a `--settings` file in the terminal's state directory, merged
-  with any `--settings` the caller gave. On Unix, a directly launched Codex 0.177.3+ reports
-  turn starts, permission prompts, resumption, turn ends and interrupts. Pairmux marks only
-  its own five hooks as reviewed for that run and writes nothing to `config.toml`. It keeps
+- **`new` gives a coding agent's CLI hooks for that one run.** The command recognises `claude`,
+  `codex` and `agy` after `--` or in a simple `--cmd` line, including behind `alc`, `env`,
+  `exec` and `NAME=value`. Claude Code 2.1.76 or newer loads a plugin from the terminal's
+  state directory through `--plugin-dir`. The caller's `--settings` and other `--plugin-dir`
+  flags stay in place, so a host can update its settings file while the session runs. A
+  permission prompt is reported as Claude Code draws it (its `PermissionRequest` hook, about
+  six seconds ahead of its notification) with the tool and the command or file it asks for.
+  On Unix, a directly launched Codex 0.177.3+ reports turn starts, permission prompts,
+  resumption, turn ends and interrupts. For that run, pairmux marks only its own five
+  hooks as reviewed and writes nothing to `config.toml`. It keeps
   `-c notify=…` as a fallback, chains the user's configured `notify` program and records each
-  turn end once. Agy gets a `statusLine` command stacked on the default.
+  turn end once. For agy, pairmux adds a `statusLine` command stacked on the default.
   The hooks run `pairmux hook <tool> <event>`, which
   records `turn_start`, `turn_end` and `turn_blocked` events on the terminal and keeps each final
   message in `<terminal dir>/turns/`. Nothing is written outside the terminal's state directory,
@@ -52,10 +56,11 @@ help: `Ctrl-b ?` lists the keys.
   `[agy blocked]` and its JSON rows carry `agent.state`; `peek --json` carries the same `agent`
   object, for a host that polls one terminal. `watch` shows the same label at the end of a row
   and flags an agent stopped at a permission prompt with `!!`. `--no-agent-hooks` and
-  `PAIRMUX_AGENT_HOOKS=0` start the program exactly as given. So does `--bare`, unless the host
-  adds `--agent-hooks`: each hook command names its terminal's state directory, so the hooks
-  need nothing in the program's environment. On a `--no-log` terminal they record that a turn
-  began, ended or stopped at a prompt, and none of the agent's words.
+  `PAIRMUX_AGENT_HOOKS=0` start the program exactly as given. So does `--bare` by default.
+  With `--bare --agent-hooks`, pairmux only adds flags. It never replaces or rewrites a host
+  argument, touches the files those arguments name or adds environment variables. A bare
+  agy launch with its own `--settings` therefore gets no hooks. With `--no-log`, hooks
+  record turn events without the agent's words.
 - **MCP: `pairmux_ask`, and `turn` on `pairmux_wait`.** `pairmux_ask` takes `terminal`, `message`,
   `wait` (false returns once the message is delivered), `steer` and `timeout`.
 - **`mux.Paster`.** Both backends can paste text as a bracketed paste when, and only when, the

@@ -713,3 +713,35 @@ func TestWatchTableAgents(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code reports one permission prompt twice: as it draws it, and in a
+// notification some seconds later. That is one blocked turn, told with what
+// is asked for.
+func TestClaudePromptReportedTwice(t *testing.T) {
+	dir, j := turnDir(t)
+	t.Setenv(TerminalDirEnv, dir)
+	run := hookRunner(t)
+	run(`{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`, "claude", "UserPromptSubmit")
+	run(`{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"touch x"}}`, "claude", "PermissionRequest")
+	run(`{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission"}`, "claude", "Notification")
+	evs, err := j.Events()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var blocked []string
+	for _, ev := range evs {
+		if ev.Type == core.EvTurnBlocked {
+			blocked = append(blocked, ev.Text)
+		}
+	}
+	if len(blocked) != 1 || blocked[0] != "Bash: touch x" {
+		t.Fatalf("blocked events = %q, want the one that names the request", blocked)
+	}
+	// Answered, and then a second prompt in the same turn is a new block.
+	run(`{"tool_name":"Bash"}`, "claude", "PostToolUse")
+	run(`{"hook_event_name":"PermissionRequest","tool_name":"Write","tool_input":{"file_path":"/tmp/a"}}`, "claude", "PermissionRequest")
+	evs, _ = j.Events()
+	if last := evs[len(evs)-1]; last.Type != core.EvTurnBlocked || last.Text != "Write: /tmp/a" {
+		t.Fatalf("last event = %+v, want the second prompt", last)
+	}
+}

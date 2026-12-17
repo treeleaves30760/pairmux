@@ -95,98 +95,150 @@ func install(t *testing.T, argv []string, o Options) Plan {
 	return Install(argv, l, o)
 }
 
-// claudeHooks returns the commands a Claude settings document registers for
-// an event.
-func claudeHooks(t *testing.T, body []byte, event string) []string {
-	t.Helper()
-	var doc struct {
-		Hooks map[string][]struct {
-			Hooks []struct{ Type, Command string }
-		}
-	}
-	if err := json.Unmarshal(body, &doc); err != nil {
-		t.Fatalf("settings file is not JSON: %v\n%s", err, body)
-	}
-	var out []string
-	for _, g := range doc.Hooks[event] {
-		for _, h := range g.Hooks {
-			out = append(out, h.Command)
-		}
-	}
-	return out
-}
-
 func TestInstallClaude(t *testing.T) {
-	file := filepath.Join("/state/term", ClaudeSettingsFile)
-	p := install(t, []string{"claude", "--model", "opus"}, opts(t, nil, nil))
-	if !p.Hooks || !p.Starts || !reflect.DeepEqual(p.Argv, []string{"claude", "--settings", file, "--model", "opus"}) {
-		t.Fatalf("plan = %+v", p)
+	o := opts(t, nil, nil)
+	o.Dir = "/state/worker's terminal"
+	dir := filepath.Join(o.Dir, "claude-plugin")
+	o.ReadFile = func(path string) ([]byte, error) {
+		t.Fatalf("read a caller's file: %s", path)
+		return nil, os.ErrNotExist
 	}
-	body := p.Files[file]
-	if got := claudeHooks(t, body, "Stop"); !reflect.DeepEqual(got, []string{`'/opt/pair mux/pairmux' hook claude Stop --dir /state/term`}) {
-		t.Errorf("Stop hooks = %q", got)
-	}
-	for _, ev := range []string{"UserPromptSubmit", "StopFailure", "Notification"} {
-		if len(claudeHooks(t, body, ev)) != 1 {
-			t.Errorf("no %s hook in %s", ev, body)
+	o.Version = func(program string) string {
+		if program != "claude" {
+			t.Fatalf("unexpected probe of %q", program)
 		}
+		return "2.1.349 (Claude Code)\n"
 	}
-	// The resume hooks cost nothing while the agent is not blocked.
-	if got := claudeHooks(t, body, "PostToolUse"); len(got) != 1 || !strings.HasPrefix(got[0], `[ ! -e /state/term/agent.blocked ] || `) {
-		t.Errorf("PostToolUse hooks = %q", got)
-	}
-}
-
-func TestInstallClaudeMergesTheCallersSettings(t *testing.T) {
-	file := filepath.Join("/state/term", ClaudeSettingsFile)
-	theirs := `{"model":"haiku","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}]}}`
-	for name, argv := range map[string][]string{
-		"inline":   {"claude", "-c", "--settings", theirs, "x"},
-		"file":     {"claude", "-c", "--settings", "mine.json", "x"},
-		"equals":   {"claude", "-c", "--settings=mine.json", "x"},
-		"absolute": {"claude", "-c", "--settings", "/etc/mine.json", "x"},
+	for _, tc := range []struct {
+		name       string
+		argv, want []string
+	}{
+		{"plain", []string{"claude"}, []string{"claude", "--plugin-dir", dir}},
+		{"caller flags", []string{"claude", "--settings", "X", "--plugin-dir", "Y"},
+			[]string{"claude", "--plugin-dir", dir, "--settings", "X", "--plugin-dir", "Y"}},
+		{"inline and repeated", []string{"claude", "-c", `--settings={"model":"haiku"}`, "--plugin-dir=A", "--plugin-dir", "B"},
+			[]string{"claude", "--plugin-dir", dir, "-c", `--settings={"model":"haiku"}`, "--plugin-dir=A", "--plugin-dir", "B"}},
+		{"alc with separator", []string{"alc", "--no-share", "claude", "--", "--settings", "live.json", "--resume"},
+			[]string{"alc", "--no-share", "claude", "--", "--plugin-dir", dir, "--settings", "live.json", "--resume"}},
+		{"alc without separator", []string{"alc", "claude", "--model", "x"},
+			[]string{"alc", "claude", "--model", "x", "--", "--plugin-dir", dir}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			if name == "absolute" && runtime.GOOS == "windows" {
-				t.Skip("/etc/mine.json is not an absolute path here")
+		t.Run(tc.name, func(t *testing.T) {
+			p := install(t, tc.argv, o)
+			if !p.Hooks || !p.Starts || !reflect.DeepEqual(p.Argv, tc.want) {
+				t.Fatalf("plan = %+v, want argv %q", p, tc.want)
 			}
-			p := install(t, argv, opts(t, map[string]string{"/work/mine.json": "\xef\xbb\xbf" + theirs, "/etc/mine.json": theirs}, nil))
-			if !p.Hooks || !reflect.DeepEqual(p.Argv, []string{"claude", "-c", "--settings", file, "x"}) {
-				t.Fatalf("plan = %+v", p)
-			}
-			body := p.Files[file]
-			if got := claudeHooks(t, body, "Stop"); len(got) != 2 || got[0] != "mine" {
-				t.Errorf("Stop hooks = %q, want theirs first then ours", got)
-			}
-			if !strings.Contains(string(body), `"model": "haiku"`) {
-				t.Errorf("their other settings were lost: %s", body)
-			}
+			checkClaudePlugin(t, dir, p.Files)
 		})
 	}
+
+	// A --cmd prefix stays outside the CLI's argv even when the plugin
+	// directory itself needs shell quoting.
+	prefix, argv, ok := CommandArgv(`env -u OLD FOO='a b' claude --settings 'my settings'`)
+	if !ok {
+		t.Fatal("could not read the env launch")
+	}
+	p := install(t, argv, o)
+	gotPrefix, got, ok := CommandArgv(Rejoin(prefix, p.Argv))
+	want := []string{"claude", "--plugin-dir", dir, "--settings", "my settings"}
+	if !ok || gotPrefix != `env -u OLD FOO='a b' ` || !reflect.DeepEqual(got, want) {
+		t.Fatalf("env launch = %q %q", gotPrefix, got)
+	}
+	checkClaudePlugin(t, dir, p.Files)
 }
 
-func TestInstallClaudeLeavesUnreadableSettingsAlone(t *testing.T) {
-	for _, value := range []string{"{not json", "missing.json", "[1]", `{"hooks":[]}`, `{"hooks":{"Stop":{}}}`} {
-		argv := []string{"claude", "--settings", value}
-		p := install(t, argv, opts(t, nil, nil))
-		if p.Hooks || p.Why == "" || !reflect.DeepEqual(p.Argv, argv) || len(p.Files) != 0 {
-			t.Errorf("--settings %q: plan = %+v", value, p)
+func checkClaudePlugin(t *testing.T, dir string, files map[string][]byte) {
+	t.Helper()
+	if len(files) != 2 {
+		t.Fatalf("got %d plugin files, want 2", len(files))
+	}
+	var manifest struct{ Name, Version, Description string }
+	if err := json.Unmarshal(files[filepath.Join(dir, ".claude-plugin", "plugin.json")], &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Name != "pairmux-turns" || manifest.Version == "" ||
+		manifest.Description != "Reports this session's turns to the pairmux terminal it runs in. Added by pairmux for this run only." {
+		t.Errorf("manifest = %+v", manifest)
+	}
+
+	var doc struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Type, Command string
+				Timeout       int
+			}
+		}
+	}
+	if err := json.Unmarshal(files[filepath.Join(dir, "hooks", "hooks.json")], &doc); err != nil {
+		t.Fatal(err)
+	}
+	events := []string{"UserPromptSubmit", "Stop", "StopFailure", "PermissionRequest", "Notification", "PostToolUse", "PostToolUseFailure"}
+	if len(doc.Hooks) != len(events) {
+		t.Errorf("got %d events, want %d", len(doc.Hooks), len(events))
+	}
+	for _, event := range events {
+		groups := doc.Hooks[event]
+		if len(groups) != 1 || len(groups[0].Hooks) != 1 {
+			t.Fatalf("%s groups = %+v", event, groups)
+		}
+		want := `'/opt/pair mux/pairmux' hook claude ` + event + ` --dir '/state/worker'\''s terminal'`
+		if event == "PostToolUse" || event == "PostToolUseFailure" {
+			want = `[ ! -e '/state/worker'\''s terminal/agent.blocked' ] || ` + want
+		}
+		if h := groups[0].Hooks[0]; h.Type != "command" || h.Timeout != 10 || h.Command != want {
+			t.Errorf("%s handler = %+v, want command %q with timeout 10", event, h, want)
+		}
+	}
+}
+
+func TestClaudeVersions(t *testing.T) {
+	argv := []string{"/opt/bin/claude", "--settings", "live.json"}
+	for _, tc := range []struct {
+		version string
+		hooks   bool
+	}{
+		{"1.99.99 (Claude Code)", false},
+		{"2.0.100 (Claude Code)\n", false},
+		{"2.1.0 (Claude Code)", false},
+		{"2.1.75 (Claude Code)", false},
+		{"2.1.76 (Claude Code)", true},
+		{"2.1.351 (Claude Code)", true},
+		{"3.0.0 (Claude Code)", true},
+		{"", true},
+		{"unknown", true},
+		{"2.0.x (Claude Code)", true},
+		{"1.2.3 (other)", true},
+	} {
+		o := opts(t, nil, nil)
+		o.Version = func(program string) string {
+			if program != argv[0] {
+				t.Fatalf("version probe ran on %q", program)
+			}
+			return tc.version
+		}
+		p := install(t, argv, o)
+		if p.Hooks != tc.hooks || p.Starts != tc.hooks {
+			t.Errorf("%q: plan = %+v", tc.version, p)
+		} else if !tc.hooks {
+			if len(p.Files) != 0 || !reflect.DeepEqual(argv, p.Argv) || !strings.Contains(p.Why, "older than 2.1.76") {
+				t.Errorf("%q: old Claude Code got %+v", tc.version, p)
+			}
+		} else if len(p.Files) != 2 || len(p.Argv) != len(argv)+2 || p.Argv[1] != "--plugin-dir" {
+			t.Errorf("%q: missing plugin: %+v", tc.version, p)
 		}
 	}
 }
 
 func TestInstallThroughAlc(t *testing.T) {
-	file := filepath.Join("/state/term", ClaudeSettingsFile)
-	p := install(t, []string{"alc", "--no-share", "claude", "--", "--resume"}, opts(t, nil, nil))
-	if want := []string{"alc", "--no-share", "claude", "--", "--settings", file, "--resume"}; !reflect.DeepEqual(p.Argv, want) {
-		t.Errorf("with a separator: %q", p.Argv)
+	o := opts(t, nil, nil)
+	o.Version = func(program string) string {
+		t.Fatalf("unexpected version probe through alc: %q", program)
+		return ""
 	}
-	p = install(t, []string{"alc", "claude", "--model", "x"}, opts(t, nil, nil))
-	if want := []string{"alc", "claude", "--model", "x", "--", "--settings", file}; !reflect.DeepEqual(p.Argv, want) {
-		t.Errorf("without one: %q", p.Argv)
+	if p := install(t, []string{"alc", "claude"}, o); !p.Hooks || !p.Starts {
+		t.Errorf("alc claude: plan = %+v", p)
 	}
-	p = install(t, []string{"alc", "agy"}, opts(t, nil, nil))
-	if p.Hooks || p.Why == "" {
+	if p := install(t, []string{"alc", "agy"}, o); p.Hooks || p.Why == "" {
 		t.Errorf("alc agy: plan = %+v", p)
 	}
 }
@@ -325,6 +377,25 @@ func TestInstallAgy(t *testing.T) {
 	}
 }
 
+func TestBareAgySettings(t *testing.T) {
+	o := opts(t, nil, nil)
+	o.Bare = true
+	o.ReadFile = func(path string) ([]byte, error) {
+		t.Fatalf("read a bare host's settings: %s", path)
+		return nil, os.ErrNotExist
+	}
+	for _, argv := range [][]string{
+		{"agy", "--settings", "host.json", "--model", "m"},
+		{"agy", `--settings={"model":"m"}`},
+	} {
+		p := install(t, argv, o)
+		if p.Hooks || p.Starts || len(p.Files) != 0 || !reflect.DeepEqual(p.Argv, argv) ||
+			!strings.Contains(p.Why, "--bare") || !strings.Contains(p.Why, "--settings") {
+			t.Errorf("%q: plan = %+v", argv, p)
+		}
+	}
+}
+
 func TestTopLevelStringArray(t *testing.T) {
 	for _, tc := range []struct {
 		name, src string
@@ -377,6 +448,10 @@ func TestReadClaude(t *testing.T) {
 		{"StopFailure", `{"error":"rate limited"}`, Signal{Kind: TurnEnd, Reason: "error", Message: "rate limited"}},
 		{"Notification", `{"notification_type":"permission_prompt","message":"Claude needs your permission"}`, Signal{Kind: TurnBlocked, Message: "Claude needs your permission"}},
 		{"Notification", `{"notification_type":"idle_prompt","message":"Claude is waiting for your input"}`, Signal{}},
+		{"PermissionRequest", `{"tool_name":"Bash","tool_input":{"command":"touch x","description":"Create x"}}`, Signal{Kind: TurnBlocked, Message: "Bash: touch x"}},
+		{"PermissionRequest", `{"tool_name":"Write","tool_input":{"file_path":"/tmp/a.txt","content":"secret"}}`, Signal{Kind: TurnBlocked, Message: "Write: /tmp/a.txt"}},
+		{"PermissionRequest", `{"tool_name":"mcp__x__y","tool_input":{}}`, Signal{Kind: TurnBlocked, Message: "mcp__x__y"}},
+		{"PermissionRequest", `{}`, Signal{Kind: TurnBlocked, Message: "Claude Code asks for permission"}},
 		{"Notification", `{"message":"Claude needs your permission to use Bash"}`, Signal{Kind: TurnBlocked, Message: "Claude needs your permission to use Bash"}},
 		{"PostToolUse", `{"tool_name":"Bash"}`, Signal{Kind: TurnStart, Reason: Resumed}},
 		{"SubagentStop", `{}`, Signal{}},

@@ -4,14 +4,14 @@
 // hooks then say about the agent's turns.
 //
 // Nothing here edits a file the user owns. A hook configuration travels on
-// the command line of the one process pairmux starts (a flag naming a file in
-// the terminal's own state directory, or a config override), so the user's
+// the command line of the one process pairmux starts (a flag naming a plugin
+// in the terminal's own state directory, or a config override), so the user's
 // settings, and every agent they start themselves, are untouched.
 //
-// What each CLI offers, with the versions it was measured on (2026-12-16):
+// What each CLI offers, with the versions it was measured on:
 //
-//   - Claude Code 2.1.348: --settings <file|json> adds hooks to the user's
-//     own. UserPromptSubmit says a turn began, Stop that it ended (with the
+//   - Claude Code 2.1.349 and 2.1.351: --plugin-dir loads hooks for this
+//     session. UserPromptSubmit says a turn began, Stop that it ended (with the
 //     final message), Notification that the agent waits for a permission.
 //   - Codex CLI 0.177.3: per-run hooks report turn starts, permission
 //     requests, resumption, stops and interrupts. The older -c notify=[argv]

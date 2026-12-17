@@ -44,6 +44,12 @@ pairmux ask api "Which tests cover GET /users? Give file names and missing cases
   Check the evidence even if it says `DONE`. Use `--file brief.md` for a longer task.
 - An agent CLI is a **program terminal**. Use `ask`, `tell`, `peek` and `wait --turn`.
   `run` and `wait --done` are for shells. Reserve `send` for keys and dialog answers.
+- Claude Code 2.1.76 or newer loads its turn hooks from a plugin in the terminal's state
+  directory through `--plugin-dir`. The worker keeps the original `--settings` path, so it
+  can read the host's changes when a session restarts.
+- Hosts that start workers with `--bare` can opt in with `--agent-hooks`. In that mode
+  pairmux only adds flags and leaves the host's arguments, the files they name and the
+  environment untouched. A bare agy worker with its own `--settings` gets no hooks.
 - Confirm the intended model and a ready input box. Answer a trust dialog only when authorised.
   Hand credentials and login prompts to the human (`wait <name> --human --notify`).
 - **Give an agent CLI a tall screen** (`--size 160x200`; v1.11.0+ on tmux, v1.9.0+ on the built-in

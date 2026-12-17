@@ -69,6 +69,11 @@ input prompt. With `agent.hooks` set to `active`, [`ask`](../cli-reference.md#as
 worker's own final message in `output`. The first message asks the worker to begin with
 `DONE`, `BLOCKED` or `QUESTION`. Check the evidence it gives before relying on the answer.
 
+Claude Code 2.1.76 or newer loads [turn hooks](../cli-reference.md#agent-hooks) through
+`--plugin-dir` from the terminal's state directory. A host can keep updating its original
+`--settings` file. With `--bare --agent-hooks`, pairmux only adds flags and leaves every
+host argument and the files it names untouched.
+
 For three agents, let the coordinator give independent tasks to workers `a` and `b` in its layer.
 [`tell`](../cli-reference.md#tell) returns after delivery, so both can work at once.
 

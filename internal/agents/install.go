@@ -18,9 +18,10 @@ type Options struct {
 	// Dir is the terminal's own state directory: the one place Install's
 	// files go.
 	Dir string
-	// Cwd is the directory the program starts in (a relative --settings
-	// path is read against it).
+	// Cwd is where the program starts and agy reads a relative --settings.
 	Cwd string
+	// Bare lets a host opt in to extra flags without giving up any of its own.
+	Bare bool
 	// Getenv reads the program's environment (HOME, CODEX_HOME), not
 	// necessarily this process's.
 	Getenv func(string) string
@@ -49,12 +50,13 @@ type Plan struct {
 	Files map[string][]byte
 }
 
-// ClaudeSettingsFile and the other names are the files a plan may write in
-// the terminal's directory.
-const ClaudeSettingsFile = "agent-hooks.json"
-
 // claudeEvents are the Claude Code hook events pairmux listens to.
-var claudeEvents = []string{"UserPromptSubmit", "Stop", "StopFailure", "Notification"}
+//
+// PermissionRequest runs as Claude Code is about to draw a permission prompt
+// (and not when its auto mode decides the call itself); the Notification for
+// the same prompt comes about six seconds later, and is kept for the dialogs
+// that have no PermissionRequest (an MCP server's question).
+var claudeEvents = []string{"UserPromptSubmit", "Stop", "StopFailure", "PermissionRequest", "Notification"}
 
 // claudeResumeEvents are listened to only while the agent is stopped at a
 // permission prompt: a tool call finishing is how Claude Code says the
@@ -96,7 +98,7 @@ func Install(argv []string, l Launch, o Options) Plan {
 		// of their choosing. Only Codex's notify takes an argv.
 		err = errors.New("on Windows pairmux has hooks for Codex only so far")
 	case l.Tool == Claude:
-		args, files, err = installClaude(l.args(argv), o)
+		args, files, err = installClaude(argv, l, o)
 	case l.Tool == Codex:
 		args, p.Starts, err = installCodex(argv, l, o)
 	case l.Tool == Agy:
@@ -126,67 +128,51 @@ func hookCommand(o Options, tool, event string) string {
 	return shQuote(o.Exe) + " hook " + tool + " " + event + " --dir " + shQuote(o.Dir)
 }
 
-// installClaude hands Claude Code a settings file holding pairmux's hooks.
-// Claude Code reads one --settings, so a caller's own is read, the hooks are
-// added to it, and the flag is pointed at the merged file. One that cannot be
-// read is left alone, with no hooks.
-func installClaude(args []string, o Options) ([]string, map[string][]byte, error) {
-	doc := map[string]any{}
-	theirs, at, n, has := flagValue(args, "--settings")
-	if has {
-		var err error
-		if doc, err = readSettings(theirs, o); err != nil {
-			return nil, nil, fmt.Errorf("the --settings given could not be read (%v), so it was left as it is", err)
+const claudeManifest = `{
+  "name": "pairmux-turns",
+  "version": "1.0.0",
+  "description": "Reports this session's turns to the pairmux terminal it runs in. Added by pairmux for this run only."
+}
+`
+
+// A host can update its --settings file while the session is running.
+// --plugin-dir is repeatable and lets Claude Code keep reading that file
+// at its original path, even after the terminal's directory is gone.
+func installClaude(argv []string, l Launch, o Options) ([]string, map[string][]byte, error) {
+	if v, ok := strings.CutSuffix(strings.TrimSpace(l.version(argv, o)), " (Claude Code)"); ok {
+		// Before 2.1.76 --plugin-dir took every word after it as one more
+		// directory, a prompt given on the command line included.
+		major, minor, patch, known := parseRelease(v)
+		if known && (major < 2 || major == 2 && (minor < 1 || minor == 1 && patch < 76)) {
+			return nil, nil, errors.New("this Claude Code is older than 2.1.76, which the hooks need")
 		}
 	}
-	hooks, ok := doc["hooks"].(map[string]any)
-	if _, present := doc["hooks"]; present && !ok {
-		return nil, nil, errors.New("the --settings given has a hooks value that is not an object, so it was left as it is")
+
+	hooks := map[string]any{}
+	add := func(event, command string) {
+		handler := map[string]any{"type": "command", "command": command, "timeout": 10}
+		hooks[event] = []any{map[string]any{"hooks": []any{handler}}}
 	}
-	if hooks == nil {
-		hooks = map[string]any{}
-	}
-	commands := map[string]string{}
 	for _, ev := range claudeEvents {
-		commands[ev] = hookCommand(o, Claude, ev)
+		add(ev, hookCommand(o, Claude, ev))
 	}
 	for _, ev := range claudeResumeEvents {
-		commands[ev] = resumeCommand(o, Claude, ev)
+		add(ev, resumeCommand(o, Claude, ev))
 	}
-	for _, ev := range append(append([]string{}, claudeEvents...), claudeResumeEvents...) {
-		group := map[string]any{"hooks": []any{map[string]any{
-			"type": "command", "command": commands[ev], "timeout": 10,
-		}}}
-		switch list := hooks[ev].(type) {
-		case nil:
-			hooks[ev] = []any{group}
-		case []any:
-			hooks[ev] = append(list, group)
-		default:
-			return nil, nil, fmt.Errorf("the --settings given has a %s hook list that is not an array, so it was left as it is", ev)
-		}
-	}
-	doc["hooks"] = hooks
-	body, err := json.MarshalIndent(doc, "", "  ")
+	body, err := json.MarshalIndent(map[string]any{"hooks": hooks}, "", "  ")
 	if err != nil {
 		return nil, nil, err
 	}
-	file := filepath.Join(o.Dir, ClaudeSettingsFile)
-	out := make([]string, 0, len(args)+2)
-	if has {
-		out = append(out, args[:at]...)
-		out = append(out, "--settings", file)
-		out = append(out, args[at+n:]...)
-	} else {
-		out = append(out, "--settings", file)
-		out = append(out, args...)
+	dir := filepath.Join(o.Dir, "claude-plugin")
+	files := map[string][]byte{
+		filepath.Join(dir, ".claude-plugin", "plugin.json"): []byte(claudeManifest),
+		filepath.Join(dir, "hooks", "hooks.json"):           append(body, '\n'),
 	}
-	return out, map[string][]byte{file: append(body, '\n')}, nil
+	return append([]string{"--plugin-dir", dir}, l.args(argv)...), files, nil
 }
 
-// readSettings reads a --settings value: an inline JSON object, or the path
-// of a file holding one.
-func readSettings(value string, o Options) (map[string]any, error) {
+// agy accepts either inline JSON or a file path for --settings.
+func readAgySettings(value string, o Options) (map[string]any, error) {
 	text := []byte(value)
 	if !strings.HasPrefix(strings.TrimSpace(value), "{") {
 		path := value
@@ -214,7 +200,7 @@ const noUpdateCheck = "check_for_update_on_startup=false"
 // arrive if the user skips a hook review.
 func installCodex(argv []string, l Launch, o Options) ([]string, bool, error) {
 	args := l.args(argv)
-	native := !l.ViaAlc && o.GOOS != "windows" && o.Getenv("PAIRMUX_CODEX_HOOKS") != "notify"
+	native := o.GOOS != "windows" && o.Getenv("PAIRMUX_CODEX_HOOKS") != "notify"
 	for i, a := range args {
 		if a == "--" {
 			break
@@ -248,8 +234,8 @@ func installCodex(argv []string, l Launch, o Options) ([]string, bool, error) {
 	}
 	out := []string{"-c", noUpdateCheck, "-c", "notify=" + tomlStringArray(notify)}
 	var hooks []string
-	if native && l.first > 0 {
-		hooks = codexHooks(argv[l.first-1], o)
+	if native && codexHasHooks(l.version(argv, o)) {
+		hooks = codexHooks(o)
 		out = append(out, hooks...)
 	}
 	return append(out, args...), len(hooks) != 0, nil
@@ -333,8 +319,13 @@ func installAgy(args []string, o Options) ([]string, error) {
 	doc := map[string]any{}
 	theirs, at, n, has := flagValue(args, "--settings")
 	if has {
+		// Adding a status line would replace the host's flag with a
+		// snapshot. A bare launch must keep every argument it was given.
+		if o.Bare {
+			return nil, errors.New("agy needs --settings for hooks, and --bare leaves the host's --settings unchanged")
+		}
 		var err error
-		if doc, err = readSettings(theirs, o); err != nil {
+		if doc, err = readAgySettings(theirs, o); err != nil {
 			return nil, fmt.Errorf("the --settings given could not be read (%v), so it was left as it is", err)
 		}
 	}

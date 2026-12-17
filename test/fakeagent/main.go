@@ -38,12 +38,20 @@ type agent struct {
 func main() {
 	a := &agent{tool: strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"), hooks: map[string][]string{}}
 	args := os.Args[1:]
+	if len(args) == 1 && args[0] == "--version" {
+		if a.tool == "claude" {
+			fmt.Println("2.1.351 (Claude Code)")
+		} else {
+			fmt.Println("codex-cli 0.176.0") // this fake speaks only notify
+		}
+		return
+	}
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--dialog":
 			a.dialog = true
-		case args[i] == "--settings" && i+1 < len(args):
-			a.readSettings(args[i+1])
+		case args[i] == "--plugin-dir" && i+1 < len(args):
+			a.readPlugin(args[i+1])
 			i++
 		case args[i] == "-c" && i+1 < len(args):
 			if v, ok := strings.CutPrefix(args[i+1], "notify="); ok {
@@ -67,8 +75,11 @@ func main() {
 	a.loop()
 }
 
-func (a *agent) readSettings(path string) {
-	b, err := os.ReadFile(path)
+func (a *agent) readPlugin(dir string) {
+	if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "plugin.json")); err != nil {
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "hooks", "hooks.json"))
 	if err != nil {
 		return
 	}
@@ -197,6 +208,9 @@ func (a *agent) turn(text string, permission <-chan struct{}, blocked *bool) {
 	}
 	if strings.Contains(text, "NEEDS-PERMISSION") {
 		fmt.Print("Allow the tool? [y/n] ")
+		// As Claude Code does: once as the prompt is drawn, and again in a
+		// notification (seconds later, there).
+		a.hook("PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "make deploy"}})
 		a.hook("Notification", map[string]any{"notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash"})
 		<-permission
 		*blocked = false

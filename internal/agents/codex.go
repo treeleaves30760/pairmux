@@ -1,13 +1,9 @@
 package agents
 
 import (
-	"context"
 	"crypto/sha256"
 	"fmt"
-	"os/exec"
-	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -16,34 +12,11 @@ import (
 // enable native hooks for a recognised release at or above 0.177.3.
 func codexHasHooks(version string) bool {
 	v, ok := strings.CutPrefix(strings.TrimSpace(version), "codex-cli ")
-	parts := strings.Split(v, ".")
-	if !ok || len(parts) != 3 {
+	if !ok {
 		return false
 	}
-	var n [3]uint64
-	for i, part := range parts {
-		value, err := strconv.ParseUint(part, 10, 64)
-		if err != nil {
-			return false
-		}
-		n[i] = value
-	}
-	return n[0] > 0 || n[1] > 177 || n[1] == 177 && n[2] >= 3
-}
-
-// ProbeVersion runs the program with just --version. A failed or slow
-// probe leaves the launch on notify alone.
-func ProbeVersion(program, cwd string, env []string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "--version")
-	cmd.Dir, cmd.Env = cwd, env
-	cmd.WaitDelay = 250 * time.Millisecond
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return string(out)
+	major, minor, patch, ok := parseRelease(v)
+	return ok && (major > 0 || minor > 177 || minor == 177 && patch >= 3)
 }
 
 // Codex checks the whole group, with default values filled in and keys
@@ -61,13 +34,7 @@ func codexHookHash(label, command string, timeout int) string {
 // codexHooks gives this run one group with one command per event. A review
 // names the layer, event, group and command it belongs to, so only these
 // five definitions in the session flags layer are marked as reviewed.
-func codexHooks(program string, o Options) []string {
-	if o.Version == nil {
-		o.Version = func(program string) string { return ProbeVersion(program, o.Cwd, nil) }
-	}
-	if !codexHasHooks(o.Version(program)) {
-		return nil
-	}
+func codexHooks(o Options) []string {
 	var flags, state []string
 	for _, ev := range []struct {
 		name, label string
