@@ -71,6 +71,7 @@ fields are omitted, but zero `exit_code`/`duration_ms` values are meaningful).
 | `agent` | object | v1.12.0+ on recognised programs. `tool` is `claude`, `codex` or `agy`, `hooks` is `active` or `none`, optional `state` is `idle`, `working` or `blocked` |
 | `exit_code` | int | shell command's exit code on `done` (`run` / completion wait), not pairmux's process exit code |
 | `duration_ms` | int | command or turn duration when the start is known |
+| `until` | string | v1.14.0+: `"matched"` or `"unmatched"` on `turn-end` when `--until` was given |
 | `output` | string | command-specific text, including a turn's final message, a report or a prompt |
 | `truncated` | object | present when `output` was elided: `{omitted_lines, omitted_bytes?, get_full}` |
 | `terminals` | array | the `ls` listing (one object per terminal) |
@@ -217,13 +218,15 @@ Truncated (a 300-line command, default head/tail):
 ### ask — send a task and get the worker's answer
 
 ```text
-pairmux ask <name>[,<name>...] (<text...> | --file F) [--steer] [--no-brief] [--timeout 300s]
+pairmux ask <name>[,<name>...] (<text...> | --file F) [--steer] [--no-brief] [--until RE] [--timeout 300s]
 ```
 
 v1.12.0+. `pairmux ask api "Review the new route and name any missing tests"` does `tell`, then
 `wait --turn`. Read `output` on `turn-end` and verify the evidence. The agent may still have a
 question. On `timeout`, inspect `peek api --screen` and resume with `wait api --turn`. Repeating
 `ask` sends the task twice. With no hooks, `ask` returns the settled screen on `stable`.
+v1.14.0+: `--until RE` validates `RE` before sending anything and skips interim turn ends whose
+full message does not match (applied per worker in a gather).
 
 With gather support (`pairmux wait --help` lists `--all`), `pairmux ask api,web "Which cases are missing?"`
 sends to both and waits for all submitted turns under one deadline. Read each `results` entry.
@@ -262,11 +265,12 @@ Check each row's `error` and `next`, including journal warnings. A `pasted` row 
 row reports `pending-approval` with the original `approval` and `E_BUSY`. Other deliveries
 proceed. Follow the row's `next` and never repeat a whole
 delivery. `tell` suggests a turn wait for only `delivered` and `sent` rows. Over MCP use
-`pairmux_ask` with `"terminal":"a,b"`, optional `no_brief:true` and `wait:false` for `tell`.
+`pairmux_ask` with `"terminal":"a,b"`, optional `no_brief:true`, `until` (v1.14.0+, while waiting),
+and `wait:false` for `tell`.
 
 ### wait — block until a condition
 ```text
-pairmux wait <name>[,<name>...] [--all] [--turn] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--done] [--note] [--human] [--notify] [--timeout 300s]
+pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--done] [--note] [--human] [--notify] [--timeout 300s]
 ```
 Give names or paths from one layer, separated by spaces or commas. Each distinct name
 counts once. By default the first outcome wins and `terminal` says which worker answered.
@@ -279,7 +283,7 @@ counts once. By default the first outcome wins and `terminal` says which worker 
   also stops on `pending-approval`. Follow that row's `--human` wait separately. A `done`
   row can warn in `next` if recording the completion failed. Keep the other answers. Here and on `timeout`, follow `next` for just the `waiting` rows. It
   drops `--all` for one name. After a decision, resume the blocked worker separately.
-  MCP accepts `pairmux_wait` with `{"terminal":"a,b","turn":true,"all":true}`.
+  MCP accepts `pairmux_wait` with `{"terminal":"a,b","turn":true,"all":true}` (and optional `until` with `turn:true`, v1.14.0+).
 - `--turn` — v1.12.0+. Wait for an agent's answer or a prompt. The latest turn end since the last
   input returns even if it happened before the wait; while the agent has gone on into another turn
   by itself, the wait is for that one. `turn-end` carries the final message in
@@ -290,6 +294,15 @@ counts once. By default the first outcome wins and `terminal` says which worker 
   unreported dialog, especially with `notify` alone. The answer repeats
   until you act on the terminal again. Drop that name from a multi-worker wait as `next` suggests.
   Without hooks the fallback is `stable` after 2 s. Follow with `peek NAME --diff`.
+- `--until RE` — v1.14.0+ (requires `--turn`, also with `--all`). Match RE2 regex `RE` against
+  each normal turn end's full final message. Matching returns `until:"matched"`; non-matching is
+  passed over while waiting for a later turn. Non-normal outcomes (`turn-failed`, `blocked`,
+  `pending-approval`, `dead`, `stable`) return immediately with no `until`. If the screen holds
+  still for the turn-quiet window (30s default, `PAIRMUX_TURN_QUIET`) after a non-matching end
+  and no process the agent started since your message is still running, returns it with
+  `until:"unmatched"` (a detached job is not seen; if the process table cannot be read, the still
+  screen alone decides and `next` says so). On `timeout`, `next` counts passed-over ends and
+  names any live child process or newer turn. Not applied on hookless terminals.
 - `--idle MS` — after `MS` ms of output silence, refresh terminal state and resolve only when it is
   `idle`, `awaiting-input`, or `dead` (default condition, 800ms). A quiet running command keeps waiting.
 - `--stable MS` — v1.8.0+: resolve with `status:"stable"` once the **rendered screen text** has been

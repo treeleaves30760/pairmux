@@ -108,6 +108,35 @@ turn so `agent.state` returns to `idle` and the next `tell` or `ask` is accepted
 this is the screen rather than the agent's final message. In a `--all` gather, such a row
 settles as `stable` without stopping the other workers.
 
+### Wait past interim turns with `--until`
+
+Some agent CLIs end a turn while a command they started is still running, with a sentence such
+as "the tests are now running", and start the next turn by themselves when the command
+finishes. `ask` and `wait --turn` then return the interim sentence, not the result.
+
+Ask for a fixed closing line in the brief, for example by ending `brief.md` with
+`End with a line starting STATUS:`, and give that line's pattern to `--until` (v1.14.0+):
+
+```bash
+pairmux ask worker --file brief.md --until '(?m)^STATUS:'
+```
+
+`--until` takes a Go regular expression and matches it against the turn's whole final message.
+A turn that ends without matching is passed over and pairmux waits for the next one; the turn
+that matches is returned with `until: "matched"`.
+
+When a turn ends without matching, the screen holds still for 30 seconds (`PAIRMUX_TURN_QUIET`
+changes this), and no process the agent started since your message is still running, pairmux
+returns that turn with `until: "unmatched"`: the agent looks finished, without the closing line
+you asked for. A job that detached itself from the agent is not seen. Where the process table
+cannot be read, the still screen alone decides and `next` says how to raise `PAIRMUX_TURN_QUIET`
+and wait again.
+
+`blocked`, `turn-failed`, `pending-approval`, `dead` and `stable` are not affected by `--until`
+and return at once. On a timeout, `next` says how many turns were passed over. A turn that was
+passed over is not marked as read, so `pairmux wait worker --turn` without `--until` still
+returns the latest one.
+
 ## Report upward
 
 Use `report` for an update a worker sends without being asked, even while it is still working.

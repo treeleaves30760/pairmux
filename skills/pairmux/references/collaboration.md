@@ -244,3 +244,23 @@ pane should call `pairmux report "..."` the same way; they need no socket or nam
 The older explicit form, `pairmux --socket <owner> note <own name> "..."`, still works. A pane can
 never note, drive or kill anything else above its own layer (`E_SCOPE`); see
 [hierarchy.md](hierarchy.md).
+
+## Waiting past interim turns with `--until` (v1.14.0+)
+
+Some agent CLIs end a turn while a background build or test command is still running and then
+start a follow-up turn by themselves. Ask for a fixed closing line in the brief (for example
+`End with a line starting STATUS:`) and pass its RE2 regex to `ask` or `wait --turn`:
+
+```bash
+pairmux ask worker --file brief.md --until '(?m)^STATUS:'
+```
+
+Normal turn ends whose full final message does not match are passed over until a matching end
+arrives (`until:"matched"`). If the worker finishes without writing that line, its screen holds
+still for the turn-quiet window (30s by default, `PAIRMUX_TURN_QUIET`), and no process the agent
+started since your message is still running, pairmux returns that turn end with
+`until:"unmatched"`. A job that detached itself from the agent is not seen; where the process
+table cannot be read, the still screen alone decides and `next` says so. `blocked`, `turn-failed`,
+`pending-approval`, `dead` and `stable` still return immediately. On `timeout`, `next` names any
+live child process or newer turn; plain `pairmux wait worker --turn` without `--until` returns the
+latest passed-over turn end at once while no newer turn has started.
