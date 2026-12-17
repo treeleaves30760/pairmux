@@ -87,7 +87,9 @@ func (c *Ctx) cmdNew(args []string) int {
 	}
 	// The program's base environment: this command's own, or with
 	// --env-stdin exactly what arrives on stdin (secrets included — it is
-	// never logged, echoed or written down).
+	// never logged or echoed; the built-in backend sends it over the local
+	// socket, while tmux hands it off through a 0600 .pane-env file that
+	// __pane-exec unlinks on read).
 	var baseEnv []string
 	if fromStdin {
 		if baseEnv, err = readEnvStdin(); err != nil {
@@ -151,6 +153,20 @@ func (c *Ctx) cmdNew(args []string) int {
 	if hasPane && !pane.Dead {
 		return c.fail(output.CodeExists, fmt.Sprintf("terminal %q already exists", name), "pairmux ls")
 	}
+	// A program terminal's command cannot be held for approval — there is no
+	// terminal to hold it in yet — so a matching rule refuses it instead. An
+	// argv is matched as the shell command line that would run it. Checked
+	// before reclaiming a dead pane or archiving its directory, so a refused
+	// launch leaves existing history untouched.
+	if program {
+		gated := cmdOverride
+		if hasArgv {
+			gated = quotedArgv(progArgv)
+		}
+		if rc, refused := c.gateNewCmd(gated); refused {
+			return rc
+		}
+	}
 	if hasPane && pane.Dead {
 		_ = c.Mux.KillWindowOf(pane.PaneID) // reclaim the dead window before reusing the name
 	}
@@ -171,19 +187,6 @@ func (c *Ctx) cmdNew(args []string) int {
 		removePaneEnv(dir)
 		if err := os.Rename(dir, prev); err != nil {
 			return c.fail(output.CodeInternal, "archive previous terminal dir: "+err.Error(), "")
-		}
-	}
-
-	// A program terminal's command cannot be held for approval — there is no
-	// terminal to hold it in yet — so a matching rule refuses it instead. An
-	// argv is matched as the shell command line that would run it.
-	if program {
-		gated := cmdOverride
-		if hasArgv {
-			gated = quotedArgv(progArgv)
-		}
-		if rc, refused := c.gateNewCmd(gated); refused {
-			return rc
 		}
 	}
 
@@ -912,7 +915,7 @@ func (c *Ctx) cmdPeek(args []string) int {
 
 	var body, altNext string
 	var trunc *output.TruncInfo
-	if diff && term.Alive {
+	if diff && !noLog && term.Alive {
 		out, err := c.Mux.CapturePane(term.PaneID, 0)
 		if err != nil {
 			return c.muxErr(err)
@@ -947,7 +950,7 @@ func (c *Ctx) cmdPeek(args []string) int {
 	if status == core.StatusAwaitingInput {
 		next = awaitingNext(name, prompt)
 	}
-	if diff && term.Alive && status == core.StatusRunning {
+	if diff && !noLog && term.Alive && status == core.StatusRunning {
 		next = peekDiffNext(name, asS)
 	} else if noLog && !(screenFlag && term.Alive) {
 		next = noLogNext(name, term.Alive)

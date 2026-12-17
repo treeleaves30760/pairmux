@@ -199,3 +199,77 @@ func TestPruneNothing(t *testing.T) {
 		t.Fatalf("envelope = %+v", e)
 	}
 }
+
+func TestPruneOrphanLayerChecksNestedJournals(t *testing.T) {
+	t.Setenv("PAIRMUX_TMPDIR", t.TempDir())
+	old := time.Now().Add(-10 * 24 * time.Hour)
+
+	mkParentAndLayer := func(t *testing.T) (*Ctx, *bytes.Buffer, string, string) {
+		t.Helper()
+		var buf bytes.Buffer
+		root := t.TempDir()
+		c := &Ctx{Mux: &fakeBuiltin{}, JSON: true, StateDir: root, Stdout: &buf}
+		ns := state.SocketDirFor(root, c.Mux.Backend(), c.Mux.SocketName())
+		parentDir := filepath.Join(ns, "parent")
+		pj, err := journal.Open(parentDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pj.WriteMeta(core.Meta{Name: "parent", Socket: c.Mux.SocketName(), Mode: core.ModeHooks}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pj.RawPath(), []byte("parent"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(pj.RawPath(), old, old)
+		_ = os.Chtimes(parentDir, old, old)
+
+		childSock := state.ChildSocket(c.Mux.SocketName(), "parent")
+		layerDir := state.SocketDirFor(root, c.Mux.Backend(), childSock)
+		subDir := filepath.Join(layerDir, "sub")
+		sj, err := journal.Open(subDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sj.WriteMeta(core.Meta{Name: "sub", Socket: childSock, Mode: core.ModeHooks}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(sj.RawPath(), []byte("sub"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Make the layer directory itself look old while sub's journal is fresh.
+		_ = os.Chtimes(layerDir, old, old)
+		return c, &buf, layerDir, subDir
+	}
+
+	t.Run("newer nested journal keeps layer", func(t *testing.T) {
+		c, buf, layerDir, _ := mkParentAndLayer(t)
+		if rc := c.cmdPrune([]string{"--older-than", "7d"}); rc != 0 {
+			t.Fatalf("rc=%d %s", rc, buf.String())
+		}
+		if !isDir(layerDir) {
+			t.Fatal("prune removed an orphan layer containing a newer nested journal")
+		}
+		if !strings.Contains(decode(t, buf).Output, "newer than --older-than") {
+			t.Fatalf("expected newer-than skip reason in %s", buf.String())
+		}
+	})
+
+	t.Run("locked nested journal keeps layer", func(t *testing.T) {
+		c, buf, layerDir, subDir := mkParentAndLayer(t)
+		release, err := (&journal.Journal{Dir: subDir}).AcquireWriteLock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if rc := c.cmdPrune(nil); rc != 0 {
+			t.Fatalf("rc=%d %s", rc, buf.String())
+		}
+		if !isDir(layerDir) {
+			t.Fatal("prune removed an orphan layer containing a locked nested journal")
+		}
+		if !strings.Contains(decode(t, buf).Output, "write lock held") {
+			t.Fatalf("expected write-lock-held skip reason in %s", buf.String())
+		}
+	})
+}

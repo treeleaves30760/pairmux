@@ -92,28 +92,28 @@ func (c *Ctx) pruneSweep(olderThan time.Duration, dryRun bool) int {
 	}
 	var cands []pruneCandidate
 	seen := map[string]bool{}
-	add := func(name, dir string) {
+	add := func(name, dir string, layer bool) {
 		if seen[dir] {
 			return
 		}
 		seen[dir] = true
-		cands = append(cands, pruneCandidate{name: name, dir: dir})
+		cands = append(cands, pruneCandidate{name: name, dir: dir, layer: layer})
 	}
 	for _, t := range terms {
 		if prev := t.Dir + ".prev"; isDir(prev) {
-			add(t.Name+".prev", prev)
+			add(t.Name+".prev", prev, false)
 		}
 		if !t.Alive && isDir(t.Dir) {
-			add(t.Name, t.Dir)
+			add(t.Name, t.Dir, false)
 			for _, l := range c.orphanLayers(c.Mux.SocketName(), t.Name, t.Name+"/", 0) {
-				add(l.name, l.dir)
+				add(l.name, l.dir, l.layer)
 			}
 		}
 	}
 	if ents, err := os.ReadDir(c.namespaceDir()); err == nil {
 		for _, ent := range ents {
 			if ent.IsDir() && strings.HasSuffix(ent.Name(), ".prev") {
-				add(ent.Name(), filepath.Join(c.namespaceDir(), ent.Name()))
+				add(ent.Name(), filepath.Join(c.namespaceDir(), ent.Name()), false)
 			}
 		}
 	}
@@ -138,31 +138,42 @@ func (c *Ctx) orphanLayers(socket, name, prefix string, depth int) []pruneCandid
 	for _, n := range state.LayerNames(c.StateDir, c.Mux.Backend(), child) {
 		out = append(out, c.orphanLayers(child, n, prefix+n+"/", depth+1)...)
 	}
-	return append(out, pruneCandidate{name: prefix + "* (layer " + child + ")", dir: dir})
+	return append(out, pruneCandidate{name: prefix + "* (layer " + child + ")", dir: dir, layer: true})
 }
 
 // pruneCandidate is one directory prune considered. A non-empty skip is the
 // reason it was (or would be) kept.
 type pruneCandidate struct {
-	name string
-	dir  string
-	size int64
-	skip string
+	name  string
+	dir   string
+	layer bool
+	size  int64
+	skip  string
 }
 
 // filterPruneCandidates sizes each candidate and marks the ones that must be
 // kept: a held write lock (another process may still be settling events), or
-// activity newer than --older-than.
+// activity newer than --older-than. For an orphaned child layer, every nested
+// journal directory inside it must be unlocked and old enough before the layer
+// may be removed.
 func filterPruneCandidates(cands []pruneCandidate, olderThan time.Duration) []pruneCandidate {
 	out := make([]pruneCandidate, 0, len(cands))
 	for _, cand := range cands {
 		cand.size = dirSize(cand.dir)
-		if pid := lockHolderPID(cand.dir); pid > 0 {
+		pid := lockHolderPID(cand.dir)
+		if cand.layer && pid == 0 {
+			pid = nestedLockHolderPID(cand.dir)
+		}
+		if pid > 0 {
 			cand.skip = fmt.Sprintf("write lock held by pid %d", pid)
 		} else if pid < 0 {
 			cand.skip = "write lock held"
 		} else if olderThan > 0 {
-			if at := pruneAge(cand.dir); !at.IsZero() && time.Since(at) < olderThan {
+			at := pruneAge(cand.dir)
+			if cand.layer {
+				at = layerPruneAge(cand.dir)
+			}
+			if !at.IsZero() && time.Since(at) < olderThan {
 				cand.skip = "newer than --older-than"
 			}
 		}
@@ -170,6 +181,39 @@ func filterPruneCandidates(cands []pruneCandidate, olderThan time.Duration) []pr
 	}
 	sort.Slice(out, func(i, k int) bool { return out[i].name < out[k].name })
 	return out
+}
+
+// nestedLockHolderPID checks every directory inside an orphaned layer for a
+// held write lock.
+func nestedLockHolderPID(dir string) int {
+	var held int
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || p == dir {
+			return nil
+		}
+		if pid := lockHolderPID(p); pid != 0 {
+			held = pid
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return held
+}
+
+// layerPruneAge is the newest activity anywhere inside an orphaned layer: the
+// layer directory itself and every journal/archive directory nested in it.
+func layerPruneAge(dir string) time.Time {
+	newest := pruneAge(dir)
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || p == dir {
+			return nil
+		}
+		if at := pruneAge(p); at.After(newest) {
+			newest = at
+		}
+		return nil
+	})
+	return newest
 }
 
 // pruneAge is a directory's last activity: raw.log's mtime when present, else

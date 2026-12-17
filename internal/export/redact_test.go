@@ -50,6 +50,16 @@ func dropOnly(t *testing.T, s string) string {
 	return out
 }
 
+func TestSecretPromptCaptureGroupsMaskAnswer(t *testing.T) {
+	for _, pattern := range []string{`(Vault) unlock:`, `(?P<name>Vault) (un(lock)):`, `(Other:)|Vault unlock:`} {
+		t.Setenv("PAIRMUX_SECRET_PROMPT_RE", pattern)
+		got, r := redactChunks(t, RedactOptions{Identity: testIdentity}, []byte("Vault unlock: abc"), []byte("def\nnext"))
+		if got != "Vault unlock: ******\nnext" || r.Counts["secret-prompt-env"] != 1 {
+			t.Errorf("%s: got %q, counts %v", pattern, got, r.Counts)
+		}
+	}
+}
+
 func TestRulesMaskAndKeepWidth(t *testing.T) {
 	cases := []struct {
 		name, in, secret, rule string

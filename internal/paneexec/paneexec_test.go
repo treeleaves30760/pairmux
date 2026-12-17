@@ -171,6 +171,19 @@ func TestWriteEnvFileIsPrivateAndConsumedOnRead(t *testing.T) {
 	}
 }
 
+func TestMalformedHandoffRemovedBeforeDecodeError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".pane-env")
+	if err := os.WriteFile(path, []byte("K=unfinished"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readEnvFile(path); err == nil {
+		t.Fatal("accepted a truncated handoff")
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("failed handoff survived the read: %v", err)
+	}
+}
+
 func TestLookPathUsesTheGivenPATH(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("execvp-style lookup is Unix-only")

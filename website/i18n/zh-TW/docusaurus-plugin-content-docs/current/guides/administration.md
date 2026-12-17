@@ -246,7 +246,7 @@ pairmux prune --older-than 7d
 | `PAIRMUX_TMPDIR` | 供內建後端存放通訊端、鎖和診斷紀錄的根目錄，請用短路徑。 |
 | `PAIRMUX_SHELL` | 為新的互動式 shell 覆寫 `SHELL` 和平台預設值。 |
 | `PAIRMUX_POLICY` | 明確指定政策檔的路徑，檔案必須存在。 |
-| `PAIRMUX_SECRET_PROMPT_RE` | 額外用來辨認機密提示的 Go 正規表示式。無效的規則會被忽略，`doctor` 會回報問題。為了匯出時正確遮蔽，請用非擷取群組。 |
+| `PAIRMUX_SECRET_PROMPT_RE` | 額外用來辨認機密提示的 Go 正規表示式。無效的規則會被忽略，`doctor` 會回報問題。 |
 | `PAIRMUX_CONSOLE_PROBE` | 在 Windows 上設為 `0`、`off`、`false` 或 `no`，會停用偵測提示用的主控台輔助程式。 |
 | `PAIRMUX_AGENT_HOOKS` | 在執行 `pairmux new` 的環境裡設為 `0`，即可停用自動加入的 agent hook。即使使用 `--env-stdin` 也適用。 |
 | `PAIRMUX_CODEX_HOOKS` | 設為 `notify` 只保留 Codex 回合結束通知。pairmux 從啟動的程式所用的環境讀取這個值。使用 `--env-stdin` 時，必須把它放進管線傳入的資料裡。 |

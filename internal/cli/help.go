@@ -114,7 +114,7 @@ var commandHelp = map[string]*cmdHelp{
 		about: "Show recent output and the derived status. Read-only: no lock, nothing recorded.",
 		flags: []helpFlag{
 			hf("screen", "", "the rendered screen (for full-screen programs) instead of the output tail;\n6+ blank rows in a row show as one \"… N blank rows …\" line"),
-			hf("diff", "", "the screen rows that changed since this caller's previous --diff"),
+			hf("diff", "", "the screen rows that changed since this caller's previous --diff\n(falls back to --screen on --no-log terminals without saving a baseline)"),
 			hf("as", "ID", "with --diff: whose previous look to compare with (default $PAIRMUX_PEEK_AS,\nthe pairmux terminal you run in, else default)"),
 			hf("tail", "N", "output lines to show (default 60)"),
 		}},

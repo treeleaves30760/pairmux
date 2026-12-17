@@ -223,6 +223,41 @@ func TestGateNewCmd(t *testing.T) {
 	}
 }
 
+func TestRefusedNewPreservesDeadTerminal(t *testing.T) {
+	for _, action := range []string{"ask", "deny"} {
+		t.Run(action, func(t *testing.T) {
+			withPolicy(t, action+" refused\n")
+			var buf bytes.Buffer
+			c, pane, j := auditTerminal(t, &buf)
+			pane.panes[0].Dead = true
+			m := &killFake{fakeBuiltin: *pane.fakeBuiltin, backend: pane.Backend()}
+			c.Mux = m
+			prev := j.Dir + ".prev"
+			if err := os.Mkdir(prev, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			files := map[string]string{j.RawPath(): "current", filepath.Join(prev, "raw.log"): "older",
+				filepath.Join(j.Dir, paneEnvFile): "leftover"}
+			for path, value := range files {
+				if err := os.WriteFile(path, []byte(value), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if rc := c.cmdNew([]string{"--name", "t", "--cmd", "refused"}); rc != 1 || decode(t, &buf).Error.Code != output.CodePolicy {
+				t.Fatal(buf.String())
+			}
+			if len(m.calls) != 0 {
+				t.Errorf("refused launch reclaimed the pane: %v", m.calls)
+			}
+			for path, value := range files {
+				if b, err := os.ReadFile(path); err != nil || string(b) != value {
+					t.Errorf("refused launch changed %s: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
 func TestApproverRefusal(t *testing.T) {
 	clearAgentEnv(t)
 	old := approverStdinIsPerson
@@ -452,4 +487,134 @@ func TestRequestedAgo(t *testing.T) {
 	if got := requestedAgo("garbage"); got != "" {
 		t.Errorf("requestedAgo(garbage) = %q", got)
 	}
+}
+
+type tellReplayMux struct {
+	fakeBuiltin
+	pasted    []string
+	keys      []string
+	showPaste bool
+	screen    string
+}
+
+func (m *tellReplayMux) SendPaste(_ string, text string) (bool, error) {
+	m.pasted = append(m.pasted, text)
+	if m.showPaste {
+		m.screen = "❯ " + text + "\n"
+	}
+	return true, nil
+}
+
+func (m *tellReplayMux) SendKeys(_ string, keys ...string) error {
+	m.keys = append(m.keys, keys...)
+	return nil
+}
+
+func (m *tellReplayMux) CapturePane(string, int) (string, error) {
+	return m.screen, nil
+}
+
+func TestApproveReplaysHeldTell(t *testing.T) {
+	clearAgentEnv(t)
+	oldTTY := approverStdinIsPerson
+	t.Cleanup(func() { approverStdinIsPerson = oldTTY })
+	approverStdinIsPerson = func() bool { return true }
+	withPolicy(t, "ask deploy\n")
+
+	setup := func(t *testing.T, showPaste bool) (*Ctx, *bytes.Buffer, *tellReplayMux, *journal.Journal) {
+		t.Helper()
+		var buf bytes.Buffer
+		c := builtinCtx(t, &buf, "worker")
+		m := &tellReplayMux{fakeBuiltin: *c.Mux.(*fakeBuiltin), showPaste: showPaste, screen: "❯ \n"}
+		c.Mux = m
+		j, err := journal.Open(c.terminalDir("worker"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := j.WriteMeta(core.Meta{Name: "worker", PaneID: "%0", Socket: c.Mux.SocketName(),
+			Agent: "claude", AgentHooks: hooksActive}); err != nil {
+			t.Fatal(err)
+		}
+		return c, &buf, m, j
+	}
+
+	t.Run("busy recheck then brief paste and enter", func(t *testing.T) {
+		c, buf, m, j := setup(t, true)
+		if rc := c.cmdTell([]string{"worker", "deploy to staging"}, false); rc != 0 {
+			t.Fatalf("tell rc=%d %s", rc, buf.String())
+		}
+		if e := decode(t, buf); e.Status != "pending-approval" {
+			t.Fatalf("tell = %+v", e)
+		}
+		req, err := approval.Load(j.Dir)
+		if err != nil || req == nil || req.Tell == nil {
+			t.Fatalf("stored request = %+v, %v", req, err)
+		}
+		// Agent becomes busy while approval is pending: approve must hold off.
+		if err := j.AppendEvent(core.Event{Type: core.EvTurnStart}); err != nil {
+			t.Fatal(err)
+		}
+		buf.Reset()
+		if rc := c.cmdApprove([]string{"worker"}); rc != 1 {
+			t.Fatalf("approve while busy rc=%d %s", rc, buf.String())
+		}
+		if e := decode(t, buf); e.Error == nil || e.Error.Code != output.CodeBusy || !approval.Pending(j.Dir) || len(m.pasted) != 0 {
+			t.Fatalf("busy approve = %+v, pending=%v, pasted=%d", e, approval.Pending(j.Dir), len(m.pasted))
+		}
+		// Turn finishes: approve now replays via bracketed paste with brief + Enter.
+		if err := j.AppendEvent(core.Event{Type: core.EvTurnEnd}); err != nil {
+			t.Fatal(err)
+		}
+		buf.Reset()
+		if rc := c.cmdApprove([]string{"worker"}); rc != 0 {
+			t.Fatalf("approve rc=%d %s", rc, buf.String())
+		}
+		if e := decode(t, buf); e.Status != "approved" {
+			t.Fatalf("approve = %+v", e)
+		}
+		if len(m.pasted) != 1 || !strings.HasPrefix(m.pasted[0], tellBrief("worker")) || !strings.HasSuffix(m.pasted[0], "deploy to staging") {
+			t.Fatalf("pasted = %q", m.pasted)
+		}
+		if len(m.keys) != 1 || m.keys[0] != "Enter" {
+			t.Fatalf("keys = %v, want [Enter]", m.keys)
+		}
+		evs, _ := j.Events()
+		foundSent := false
+		for _, ev := range evs {
+			if ev.Type == core.EvSent && ev.Text == "tell+brief" {
+				foundSent = true
+			}
+		}
+		if !foundSent {
+			t.Fatalf("expected EvSent tell+brief in %+v", evs)
+		}
+	})
+
+	t.Run("invisible paste skips enter and warns", func(t *testing.T) {
+		c, buf, m, j := setup(t, false)
+		if rc := c.cmdTell([]string{"worker", "deploy to staging"}, false); rc != 0 {
+			t.Fatalf("tell rc=%d %s", rc, buf.String())
+		}
+		buf.Reset()
+		if rc := c.cmdApprove([]string{"worker"}); rc != 0 {
+			t.Fatalf("approve rc=%d %s", rc, buf.String())
+		}
+		e := decode(t, buf)
+		if len(m.pasted) != 1 || len(m.keys) != 0 {
+			t.Fatalf("pasted=%d keys=%v, want 1 paste and no Enter", len(m.pasted), m.keys)
+		}
+		if !strings.Contains(e.Output, "Enter was NOT pressed") {
+			t.Fatalf("approve output should warn about unsubmitted paste: %+v", e)
+		}
+		evs, _ := j.Events()
+		foundUnsub := false
+		for _, ev := range evs {
+			if ev.Type == core.EvSent && ev.Text == "tell+brief+unsubmitted" {
+				foundUnsub = true
+			}
+		}
+		if !foundUnsub {
+			t.Fatalf("expected EvSent tell+brief+unsubmitted in %+v", evs)
+		}
+	})
 }

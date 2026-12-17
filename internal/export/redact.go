@@ -41,6 +41,10 @@ type Rule struct {
 	// lower, when set, is re without case folding, for the lowercased line:
 	// the same matches, much faster than (?i).
 	lower *regexp.Regexp
+	// group is the 1-based capture group to mask (0: group 1 when present,
+	// else the whole match). Used when a user-supplied prefix may contain its
+	// own capture groups before the trailing answer group.
+	group int
 }
 
 // withLower derives the fast form of a case-insensitive rule whose pattern
@@ -98,7 +102,7 @@ func builtinRules() []Rule {
 	}
 	if extra := detect.SecretPromptExtra(); extra != nil {
 		if re, err := regexp.Compile(`(?m)(?:` + extra.String() + `)[ \t]*([^\n]*)`); err == nil {
-			rules = append(rules, Rule{Name: "secret-prompt-env", re: re, fill: fillSecret, field: true})
+			rules = append(rules, Rule{Name: "secret-prompt-env", re: re, fill: fillSecret, field: true, group: re.NumSubexp()})
 		}
 	}
 	return rules
@@ -265,13 +269,17 @@ type interval struct {
 func (r *Redactor) match(view []byte, viewTok []int32, skipLine func(start, end int) bool) []interval {
 	var out []interval
 	add := func(ri int, base int, locs [][]int) {
+		g := r.rules[ri].group
+		if g == 0 {
+			g = 1
+		}
 		for _, m := range locs {
 			s, e := m[0], m[1]
-			if len(m) >= 4 {
-				s, e = m[2], m[3]
+			if len(m) >= 2*(g+1) {
+				s, e = m[2*g], m[2*g+1]
 			}
-			if r.rules[ri].field && len(m) >= 4 && m[2] > m[0] {
-				anc := int(viewTok[base+m[2]-1])
+			if r.rules[ri].field && len(m) >= 2*(g+1) && m[2*g] > m[0] {
+				anc := int(viewTok[base+m[2*g]-1])
 				iv := interval{a: anc + 1, b: anc, rule: ri, anchor: anc}
 				if s >= 0 && e > s {
 					iv.a, iv.b = int(viewTok[base+s]), int(viewTok[base+e-1])
