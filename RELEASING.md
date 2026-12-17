@@ -364,6 +364,52 @@ and `install.ps1`), so the website was not rebuilt. No tag or artifact was
 rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
 the release 2026-12-02, the day it was published.
 
+**v1.14.0 published and accepted (2026-12-18).** One call returns an agent's
+real final message: `--until RE` on `ask` and `wait --turn` passes over a turn
+that ends while a command the agent started is still running (PR #89, merge
+`5001bd7`). It was written by one model and reviewed line by line by another
+over three rounds. The second round's build passed every unit and integration
+test and was still wrong for the CLI it was written for: tried against a real
+agy, it reported `unmatched` 32 seconds into a 65-second wait, because agy's
+screen does not move while its command runs. The third round added the check
+for a live process started by the agent since the message, and the same trial
+then returned the final message in one call, as did one with Claude Code and a
+background command. Codex, and real agents on Linux and Windows, were not
+tried. The annotated tag is on merged-main commit `39b30c2` (PR #90), whose
+[CI 50156732181](https://github.com/treeleaves30760/pairmux/actions/runs/50156732181), [Docs 50156732399](https://github.com/treeleaves30760/pairmux/actions/runs/50156732399) and
+[Tap credential 50158277021](https://github.com/treeleaves30760/pairmux/actions/runs/50158277021) runs passed before tagging. Locally, with
+Go 1.26.12, all twenty steps of the validation passed on the
+release-preparation tree: formatting, `go vet` for three systems, `go test
+-race ./...`, the integration suite on both backends, the packaging tests,
+`shellcheck`, the install and `uv` update tests, `goreleaser check`, a snapshot
+build of all nine assets and the website build. The run started on `5050c9c`;
+`c817737`, three lines in the skill's troubleshooting page, was added while it
+ran, and the skill tests were run again on it. `skills/pairmux/` is
+byte-identical to `pairmux-skills` main at `667da57`, published as v0.12.0.
+[Release run 50158385393](https://github.com/treeleaves30760/pairmux/actions/runs/50158385393) passed `validate`, `windows-smoke` and `publish` on its
+first attempt: nine GitHub assets, six PyPI wheels and the Homebrew cask (tap
+commit `5870736`). The release was published at 2026-12-17T21:21:13Z, which is
+2026-12-18 in the timezone the tagged `ChangeLog.md` dates it in. `gh
+attestation verify FILE --repo treeleaves30760/pairmux --signer-workflow
+treeleaves30760/pairmux/.github/workflows/release.yml --source-ref
+refs/tags/v1.14.0 --source-digest 39b30c2a789ded57cbcc5b266cdcc3de2150253b`
+passed for each of the nine downloaded release assets and each of the six
+wheels downloaded from PyPI, and the four cask hashes match the verified
+archives.
+[Published-release acceptance 50161207861](https://github.com/treeleaves30760/pairmux/actions/runs/50161207861) was dispatched once PyPI's simple
+index listed all six wheels from the dispatching machine, four minutes after
+the upload. Five of its seven jobs passed on the first attempt. Both
+`public-uv` jobs failed on a copy of the index from before the upload: on
+macOS `uv tool install pairmux==1.14.0` found "no version" one second after
+the job's own inventory step had counted six wheels, and on Ubuntu the pinned
+install found 1.14.0 and the upgrade after it resolved 1.13.1. Rerunning only
+those two jobs passed. The wait PR #87 added reads the index with one `Accept`
+header and uv asks with another; PyPI's CDN keeps a copy per header for up to
+ten minutes. PR #92 makes the first job wait until the newest wheel is older
+than such a copy can be. The manual clean-machine smoke tests of checklist
+step 7 were not run beyond what that workflow covers. No tag or artifact was
+rebuilt or overwritten after PyPI publication.
+
 **v1.13.1 published and accepted (2026-12-18).** Fixes only. A turn whose end
 the agent's CLI never reports no longer holds `wait --turn`, `ask` or a gather
 until the timeout: after 30 seconds of an unchanged screen the wait records
