@@ -229,7 +229,7 @@ pins GitHub Actions to commit hashes. For a version tag it runs checks and build
 listing and SHA-256 sums. It builds six wheels from the same binaries and checks their `RECORD`
 entries. The workflow runs the Linux x86-64 wheel and tests the preserved Windows x86-64 wheel
 and zip before publication. The publish job uses the saved artifacts without rebuilding.
-For releases after 1.12.0 it generates a signed GitHub build provenance attestation for
+From 1.13.0 it generates a signed GitHub build provenance attestation for
 the archives, RPMs, `checksums.txt` and wheels before staging a GitHub draft. It then
 uploads the wheels to PyPI, publishes the release and updates the Homebrew cask for stable tags.
 
@@ -250,7 +250,7 @@ The manifest covers four tarballs, two zips and two RPMs. For a wheel use the SH
 published by PyPI for that file, or a digest your organisation recorded when it approved it.
 Someone who replaces both the file and its checksum can make the hashes match.
 
-For **releases after 1.12.0**, use [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify)
+For **1.13.0 and later releases**, use [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify)
 to verify the original archive, RPM or wheel before extraction. You can also verify
 `checksums.txt` itself.
 

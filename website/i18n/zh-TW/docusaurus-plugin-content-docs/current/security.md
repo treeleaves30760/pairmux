@@ -210,7 +210,7 @@ pairmux 只使用 Go 標準函式庫。每次有人提出或更新 pull request�
 驗證時會比對壓縮檔內容和建置出的執行檔，並檢查 RPM 的檔案清單與 SHA-256 檢查碼。
 接著用同一批執行檔製作六個 wheel，檢查各自的 `RECORD` 項目。
 發布前會執行 Linux x86-64 wheel，並測試保存下來的 Windows x86-64 wheel 和 zip。
-發布作業直接使用已保存的產物，不會重新建置。發布 1.12.0 之後的版本時，工作流程會先透過
+發布作業直接使用已保存的產物，不會重新建置。從 1.13.0 起，工作流程會先透過
 GitHub Actions 為壓縮檔、RPM、`checksums.txt` 和 wheel 簽發建置來源證明，再建立 GitHub 發行草稿。
 接著把 wheel 上傳到 PyPI、正式發布這一版，最後在標籤為穩定版時更新 Homebrew cask。
 
@@ -230,7 +230,7 @@ GitHub Actions 為壓縮檔、RPM、`checksums.txt` 和 wheel 簽發建置來源
 SHA-256，或組織核准該檔案時另外記下的摘要。
 如果有人同時換掉檔案和檢查碼，兩者還是可能相符。
 
-若下載的是 **1.12.0 之後的版本**，請用 [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) 驗證下載的原始檔案。
+若下載的是 **1.13.0 或更新的版本**，請用 [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) 驗證下載的原始檔案。
 壓縮檔、RPM 或 wheel 都要在解開之前驗證。也可以驗證 `checksums.txt` 本身。
 
 ```sh
