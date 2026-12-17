@@ -364,6 +364,40 @@ and `install.ps1`), so the website was not rebuilt. No tag or artifact was
 rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
 the release 2026-12-02, the day it was published.
 
+**v1.12.0 published and accepted (2026-12-17).** A release for agents that run
+other coding agents. `new` installs per-run hooks in Claude Code, Codex and agy,
+so a turn's start, end, failure and permission prompt are recorded in the
+terminal's journal. `ask` and `tell` deliver a prompt and say how it was taken,
+`wait --turn` waits for the turn to end or stop at a prompt, and `new`, `ls` and
+`peek` carry an additive `agent` object (PR #73, merge `8ac6da9`). `attach` shows
+its keys with `Ctrl-b ?` (PR #72, merge `9f966ef`). PR #74 (merge `49ff989`)
+pins website dependencies whose new advisories failed the Docs audit. Before the
+change was merged the hooks were checked by hand on both backends with Claude
+Code 2.1.351 (plugin directory, floor 2.1.76) and Codex 0.177.3 (native hooks,
+`notify` as the fallback), and an independent review found three defects in the
+hook command (no lock, a stale blocked marker, a late Codex notification), fixed
+with tests in `d3e7fbd`. Codex 0.178.0 was compared at source level only: the
+files that compute the trusted-hook hashes are unchanged from 0.177.3. The
+annotated tag is on merged-main commit `beae821`, whose
+[CI 50059551360](https://github.com/treeleaves30760/pairmux/actions/runs/50059551360) and [Docs 50059551067](https://github.com/treeleaves30760/pairmux/actions/runs/50059551067) passed before tagging,
+as did the [tap credential check 50059609803](https://github.com/treeleaves30760/pairmux/actions/runs/50059609803). The local validation suite
+passed in full, including `TestStreamBackpressure*` (muxd), which had failed on
+this macOS machine for v1.11.0. `skills/pairmux/` is byte-identical to
+`pairmux-skills` v0.10.0 (merge `84fa767`), released the same day.
+[Release run 50060864338](https://github.com/treeleaves30760/pairmux/actions/runs/50060864338) passed `validate`, `windows-smoke` and `publish` on its
+first attempt: nine GitHub assets, six PyPI wheels and the Homebrew cask (tap
+commit `729e06d`). The release was published at 2026-12-17T13:21:41Z.
+[Published-release acceptance 50063153462](https://github.com/treeleaves30760/pairmux/actions/runs/50063153462) was dispatched about three minutes
+after publication, as soon as PyPI's JSON API reported 1.12.0. Six of its seven
+jobs passed on the first attempt. `windows-native` failed in `uv tool install`
+with "there is no version of pairmux==1.12.0": PyPI's simple index, which uv
+reads, was still serving the cached page. Rerunning only that job passed, as in
+v1.0.0 and v1.9.0. The JSON API is therefore not a sufficient signal; wait for the simple
+index (`https://pypi.org/simple/pairmux/`) to list the new wheels before
+dispatching. The manual clean-machine smoke tests of checklist step 7 were not
+run beyond what that workflow covers. No tag or artifact was rebuilt or
+overwritten after PyPI publication.
+
 **v1.11.0 published and accepted (2026-12-09).** A release for agents that drive
 another coding agent's terminal UI. `new --size` now works on tmux: the window is
 resized before the start gate is released, the size is recorded in
@@ -719,6 +753,16 @@ issue tracker, release archive, and source of the changelog.
 
 After the stable release and tap publication succeed, dispatch the
 `Published release acceptance` workflow with its exact canonical `vX.Y.Z` tag.
+Dispatch it once PyPI's simple index, which uv reads, lists the new wheels;
+the JSON API can name the new version a few minutes earlier:
+
+```sh
+curl -s -H 'Accept: application/vnd.pypi.simple.v1+json' https://pypi.org/simple/pairmux/ \
+  | grep -o 'pairmux-X\.Y\.Z-[^"]*\.whl' | sort -u
+```
+
+A job that still fails with "there is no version of pairmux==X.Y.Z" read a
+cached page: rerun only that job (`gh run rerun <run> --failed`).
 It consumes public artifacts only; it never rebuilds or publishes. It records
 release/PyPI sources and checksums, and requires the installed binary to match
 the selected native bytes, an exact version, healthy JSON `doctor`, and a live
