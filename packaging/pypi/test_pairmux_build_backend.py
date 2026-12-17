@@ -375,7 +375,7 @@ class GoBuildTest(unittest.TestCase):
             with self.assertRaises(backend.BuildError) as caught:
                 backend.go_build(Path("/checkout"), "linux", "amd64", "1", Path("/tmp"), {})
         message = str(caught.exception)
-        self.assertIn("install Go 1.25+ from https://go.dev/dl/", message.replace("Install", "install"))
+        self.assertIn("install Go 1.26+ from https://go.dev/dl/", message.replace("Install", "install"))
         self.assertIn("GitHub Releases", message)
         self.assertIn("PAIRMUX_PREBUILT_BINARY", message)
 

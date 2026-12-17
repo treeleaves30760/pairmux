@@ -30,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The compatibility tables cover release platforms and agent hooks. `SECURITY.md` explains
   how to report a vulnerability privately.
 
+### Security
+
+- **Built with Go 1.26.** Go 1.25 stopped receiving security fixes, and the first scan found
+  standard-library advisories in `net/http`, `crypto/x509` and `mime/multipart` that are
+  fixed only in Go 1.26. In pairmux they are reachable from the code that sends push and
+  webhook notifications. Releases through 1.12.0 were built with Go 1.25; upgrade to the
+  next release. Building from source now needs Go 1.26 or newer. macOS 12 remains supported.
+
 ## [1.12.0] - 2026-12-17
 
 Agents driving other coding agents get a channel that works: `ask` sends a message to the agent in

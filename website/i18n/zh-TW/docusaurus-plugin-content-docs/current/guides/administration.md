@@ -93,7 +93,7 @@ python -m pip install --no-index --no-deps ./FILE.whl
 
 ## 離線建置 {#build-offline}
 
-先備妥完整的原始碼目錄樹，包括 `skills/` 和其他會嵌入執行檔的檔案，以及本機的 Go 1.25 以上版本工具鏈。
+先備妥完整的原始碼目錄樹，包括 `skills/` 和其他會嵌入執行檔的檔案，以及本機的 Go 1.26 以上版本工具鏈。
 `go.mod` 沒有第三方模組。在 macOS 或 Linux 上，先確認 `~/.local/bin` 在 PATH 裡，
 而且目標位置還沒被占用。接著在專案根目錄執行以下指令。
 

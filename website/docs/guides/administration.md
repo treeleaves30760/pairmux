@@ -99,7 +99,7 @@ repositories.
 
 ## Build offline
 
-Stage the full source tree, including `skills/` and other embedded files, and a local Go 1.25+
+Stage the full source tree, including `skills/` and other embedded files, and a local Go 1.26+
 toolchain. `go.mod` has no third-party modules. On macOS or Linux check that `~/.local/bin`
 is on PATH and that the destination is free. From the repository root, run the following.
 

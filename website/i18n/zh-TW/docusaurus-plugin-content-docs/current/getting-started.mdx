@@ -73,7 +73,7 @@ tmux >= 3.2，在 Windows 上只能透過 WSL 執行。
   沒有 tmux 時使用內建多工器。Windows 一律使用內建多工器。詳見[基本概念：終端機後端](./concepts.md#terminal-backends)。
 - 正式發布的 pairmux 執行檔是靜態連結的 Go 二進位檔，不必另裝服務。tmux 沿用自己的伺服器，
   內建伺服器則在需要時啟動，閒置後自行結束。`mcp serve` 是你主動啟動的前景行程。
-  安裝 PyPI wheel 需要 Python 3.9+。從原始碼建置需要 Go 1.25+（macOS／Linux 還要有 `make`）。
+  安裝 PyPI wheel 需要 Python 3.9+。從原始碼建置需要 Go 1.26+（macOS／Linux 還要有 `make`）。
 
 ## 安裝 {/* #install */}
 
@@ -220,7 +220,7 @@ install -m 0755 bin/pairmux "$HOME/.local/bin/pairmux"
 pairmux version
 ```
 
-Windows 通常沒有 `make`，請用 Go 1.25+ 建置，並把 `pairmux.exe` 所在的目錄加入 PATH。
+Windows 通常沒有 `make`，請用 Go 1.26+ 建置，並把 `pairmux.exe` 所在的目錄加入 PATH。
 
 ```powershell
 go build -o pairmux.exe ./cmd/pairmux
@@ -300,7 +300,7 @@ uv tool install --offline --reinstall .   # 之後拉回變更，再重新建置
 
 `pip install git+https://github.com/treeleaves30760/pairmux` 可以直接從 GitHub 做同樣的事。
 
-如果 PATH 裡有 `go`，後端會用 **Go 1.25+** 建置執行檔。沒有 Go 時，則把
+如果 PATH 裡有 `go`，後端會用 **Go 1.26+** 建置執行檔。沒有 Go 時，則把
 `PAIRMUX_PREBUILT_BINARY` 指定的現成執行檔封裝進去，例如 GitHub Release 的 zip 裡的
 `pairmux.exe`。執行檔的作業系統和架構必須符合本機。後端只檢查 Mach-O／ELF／PE 標頭，
 不會執行該檔案。作業系統或架構不符、使用相對路徑，或找不到檔案，都會被拒絕。

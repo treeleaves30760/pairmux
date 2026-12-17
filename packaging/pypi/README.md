@@ -277,7 +277,7 @@ dependencies** (`requires = []`), so pip and uv need no index at all. It reuses
 `build_wheels.py` for metadata, header checks and the wheel writer, but always
 produces a host-only **development** wheel; it is never part of a release.
 
-**With Go 1.25+** ([go.dev/dl](https://go.dev/dl/)) on PATH, from the clone:
+**With Go 1.26+** ([go.dev/dl](https://go.dev/dl/)) on PATH, from the clone:
 
 ```bash
 python -m pip install .                    # into the active environment
