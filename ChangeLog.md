@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On those outcomes or a timeout, `results` keeps the answers and `next` waits only for the
   remaining workers. Shells support `--done --all`. The MCP tools accept the same lists.
 
+- **Go vulnerability scans and release attestations.** CI checks all six release targets
+  with `govulncheck` on pull requests, pushes to `main` and a weekly schedule. For releases
+  after 1.12.0, use `gh attestation verify` to check the origin of an archive, RPM,
+  `checksums.txt` or PyPI wheel before installing.
+
 - **Traditional Chinese documentation for Taiwan.** Choose 繁體中文 in the site navigation
   for the introduction, concepts, security, compatibility, skills, integrations and all guides.
   The CLI reference, changelog and APT migration page remain in English.
@@ -24,6 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   terminal, what pairmux keeps on disk and how to pin and upgrade a build behind a proxy.
   The compatibility tables cover release platforms and agent hooks. `SECURITY.md` explains
   how to report a vulnerability privately.
+
+### Security
+
+- **Built with Go 1.26.** Go 1.25 stopped receiving security fixes, and the first scan found
+  standard-library advisories in `net/http`, `crypto/x509` and `mime/multipart` that are
+  fixed only in Go 1.26. In pairmux they are reachable from the code that sends push and
+  webhook notifications. Releases through 1.12.0 were built with Go 1.25; upgrade to the
+  next release. Building from source now needs Go 1.26 or newer. macOS 12 remains supported.
 
 ## [1.12.0] - 2026-12-17
 

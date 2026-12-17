@@ -44,6 +44,10 @@ brew install --cask treeleaves30760/pairmux/pairmux
 
 透過正向代理伺服器可以連到公開的 PyPI。若要使用內部套件索引，需要換一個安裝指令。
 
+把 wheel、RPM 或壓縮檔匯入鏡像站之前，請先[驗證下載的檔案](../security.md#verifying-a-download)。
+先比對 SHA-256。若是 1.12.0 之後的版本，還要確認 GitHub 建置來源證明中的標籤和 commit
+都符合組織核准的版本。記下摘要，再確認從鏡像站下載的檔案內容完全相同。
+
 | 操作 | 要設定什麼 |
 | --- | --- |
 | 終端機操作和 MCP | 使用本機通訊端和標準輸入輸出。需要網路的 agent 或程式請另外設定代理伺服器。 |
@@ -89,7 +93,7 @@ python -m pip install --no-index --no-deps ./FILE.whl
 
 ## 離線建置 {#build-offline}
 
-先備妥完整的原始碼目錄樹，包括 `skills/` 和其他會嵌入執行檔的檔案，以及本機的 Go 1.25 以上版本工具鏈。
+先備妥完整的原始碼目錄樹，包括 `skills/` 和其他會嵌入執行檔的檔案，以及本機的 Go 1.26 以上版本工具鏈。
 `go.mod` 沒有第三方模組。在 macOS 或 Linux 上，先確認 `~/.local/bin` 在 PATH 裡，
 而且目標位置還沒被占用。接著在專案根目錄執行以下指令。
 

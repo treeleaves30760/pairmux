@@ -192,7 +192,7 @@ class BuildWheelsTest(unittest.TestCase):
             "### From a source checkout, without PyPI",
             "`python -m pip install .`",
             "`uv tool install .`",
-            "Go 1.25+",
+            "Go 1.26+",
             "`PAIRMUX_PREBUILT_BINARY`",
             "development version and are not\n`pairmux update` targets",
             "packaging/pypi/README.md#install-from-a-source-checkout",

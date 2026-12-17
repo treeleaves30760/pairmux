@@ -203,6 +203,19 @@ stored input to the original pane. Denial drops it. An agent can also withdraw t
 with `deny`. Requests have no expiry. Check the live context before approving.
 See [Approval policy](./guides/approval-policy.md).
 
+## Checks for known vulnerabilities
+
+pairmux uses only the Go standard library. On pull requests, pushes to `main` and once a
+week, [govulncheck](https://github.com/treeleaves30760/pairmux/blob/main/.github/workflows/govulncheck.yml)
+checks the source against the Go vulnerability database. It uses the Go version selected
+from `go.mod` and scans macOS, Linux and Windows on both amd64 and arm64, including tests
+with the `integration` build tag.
+
+A call path to a known vulnerable symbol fails the scan. The log also lists affected
+imports with no call path. This checks the standard library the code uses. It does
+not audit the compiler, cover vulnerabilities missing from the database or certify
+binaries built with a different Go version.
+
 ## How to verify a release
 
 The [release workflow](https://github.com/treeleaves30760/pairmux/blob/main/.github/workflows/release.yml)
@@ -211,9 +224,12 @@ pins GitHub Actions to commit hashes. For a version tag it runs checks and build
 `CGO_ENABLED=0`. Validation checks archive contents against the built binaries, the RPM file
 listing and SHA-256 sums. It builds six wheels from the same binaries and checks their `RECORD`
 entries. The workflow runs the Linux x86-64 wheel and tests the preserved Windows x86-64 wheel
-and zip before publication. The publish job uses the saved artifacts without rebuilding. It
-stages a GitHub draft, uploads the wheels to PyPI, publishes the release, then updates the
-Homebrew cask for stable tags.
+and zip before publication. The publish job uses the saved artifacts without rebuilding.
+For releases after 1.12.0 it generates a signed GitHub build provenance attestation for
+the archives, RPMs, `checksums.txt` and wheels before staging a GitHub draft. It then
+uploads the wheels to PyPI, publishes the release and updates the Homebrew cask for stable tags.
+
+### Verifying a download
 
 Download the archive or RPM and `checksums.txt` from the **same**
 [GitHub release](https://github.com/treeleaves30760/pairmux/releases). Before extracting or
@@ -228,6 +244,34 @@ filename. Stop if the row is missing or the digest differs. Replace `FILE` with 
 
 The manifest covers four tarballs, two zips and two RPMs. For a wheel use the SHA-256
 published by PyPI for that file, or a digest your organisation recorded when it approved it.
+Someone who replaces both the file and its checksum can make the hashes match.
+
+For **releases after 1.12.0**, use [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify)
+to verify the original archive, RPM or wheel before extraction. You can also verify
+`checksums.txt` itself.
+
+```sh
+gh attestation verify FILE --repo treeleaves30760/pairmux
+```
+
+`--repo` checks the repository. To require the release workflow, tag and commit too,
+replace `vX.Y.Z` and `COMMIT_SHA` with the tag and full commit hash you approved.
+
+```sh
+gh attestation verify FILE --repo treeleaves30760/pairmux \
+  --signer-workflow treeleaves30760/pairmux/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z --source-digest COMMIT_SHA
+```
+
+Stop if verification fails. A successful check with these flags confirms that the
+repository's release workflow at that commit attested to producing a file with this
+digest. It cannot establish that the source is bug-free or that a package manager
+delivered the same bytes.
+
+- **PyPI** — Verify the downloaded wheel directly. Check that the SHA-256 of the wheel
+  you install or distribute matches the digest of that attested wheel.
+- **Homebrew** — Start with the SHA-256 of the verified release tarball. Both the
+  cask's `sha256` for your platform and the hash of the tarball Homebrew fetched must match.
 
 ## Limits
 
@@ -239,9 +283,8 @@ published by PyPI for that file, or a digest your organisation recorded when it 
 - Journals are plaintext and editable by the account. They are unsuitable as tamper-proof
   audit logs. A handoff does not hide echoed input, stop observation or revoke access after login.
 - The [release process](https://github.com/treeleaves30760/pairmux/blob/main/RELEASING.md)
-  publishes no release signatures, software bill of materials (SBOM) or build provenance
-  attestations. A checksum cannot authenticate a download if someone replaces both the file
-  and its checksum. The macOS binary is not notarised. The cask removes its quarantine attribute.
+  provides no separate file signatures or software bill of materials (SBOM).
+  The macOS binary is not notarised. The cask removes its quarantine attribute.
 
 ## Team hardening checklist
 

@@ -47,6 +47,10 @@ For a former Debian installation, see [Migrating from APT](../migrating-from-apt
 A forward proxy can provide access to public PyPI. An internal package index needs a different
 installation command.
 
+Before importing a wheel, RPM or archive into a mirror, [verify the download](../security.md#verifying-a-download).
+Check the SHA-256 and, for releases after 1.12.0, the GitHub attestation against the approved
+tag and commit. Record the digest and check that the mirror serves the same bytes.
+
 | Operation | What to configure |
 | --- | --- |
 | Terminal operations and MCP | Local sockets and stdio. Configure the proxy separately for any agent or program that needs the network. |
@@ -95,7 +99,7 @@ repositories.
 
 ## Build offline
 
-Stage the full source tree, including `skills/` and other embedded files, and a local Go 1.25+
+Stage the full source tree, including `skills/` and other embedded files, and a local Go 1.26+
 toolchain. `go.mod` has no third-party modules. On macOS or Linux check that `~/.local/bin`
 is on PATH and that the destination is free. From the repository root, run the following.
 

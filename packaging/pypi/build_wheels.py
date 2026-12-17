@@ -82,7 +82,7 @@ METADATA_VERSION = "2.1"
 # manylinux tags are compressed (two sub-tags joined by "."); that expands into
 # multiple WHEEL "Tag:" lines, see expand_tags().
 PLATFORM_TAGS = {
-    # Go 1.25 emits LC_BUILD_VERSION minos 12.0 for both Darwin targets. The
+    # Go 1.26 emits LC_BUILD_VERSION minos 12.0 for both Darwin targets. The
     # builder parses every Mach-O and rejects a mismatch so a future Go
     # toolchain cannot silently produce an over-permissive wheel tag.
     ("darwin", "arm64"): "macosx_12_0_arm64",

@@ -18,7 +18,7 @@ host-only *development* wheel:
   example, extracted from a GitHub Release archive) is packaged as-is after
   the same Mach-O/ELF/PE header checks the release wheels use, against the
   host platform; it is never executed here. Otherwise the backend runs
-  ``go build`` (Go 1.25+, ``CGO_ENABLED=0``, the host GOOS/GOARCH) into a
+  ``go build`` (Go 1.26+, ``CGO_ENABLED=0``, the host GOOS/GOARCH) into a
   temporary directory outside the checkout. Nothing is downloaded by this
   backend; Go itself resolves its toolchain as you configured it.
 * **Version.** ``git describe`` of the latest canonical ``vX.Y.Z`` tag becomes
@@ -63,7 +63,7 @@ UNKNOWN_VERSION = "0.0.0.dev0+unknown"
 RELEASES_URL = "https://github.com/treeleaves30760/pairmux/releases"
 
 GO_MISSING_HINT = (
-    "`go` was not found on PATH. Install Go 1.25+ from https://go.dev/dl/ "
+    "`go` was not found on PATH. Install Go 1.26+ from https://go.dev/dl/ "
     "or download a prebuilt binary from GitHub Releases (%s), extract "
     "pairmux (pairmux.exe on Windows) and set %s to its absolute path."
     % (RELEASES_URL, PREBUILT_ENV)
@@ -315,7 +315,7 @@ def go_build(root: Path, goos: str, goarch: str, stamp: str, out_dir: Path,
     if result.returncode != 0:
         raise BuildError(
             "go build failed (exit %d; Go's errors are above). pairmux needs Go "
-            "1.25+ (see go.mod); an untagged commit may also simply not build. "
+            "1.26+ (see go.mod); an untagged commit may also simply not build. "
             "Check out a release tag, or set %s to the absolute path of a "
             "prebuilt binary from %s" % (result.returncode, PREBUILT_ENV, RELEASES_URL)
         )
