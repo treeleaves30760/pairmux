@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-17
+
 Agents driving other coding agents get a channel that works: `ask` sends a message to the agent in
 a terminal and returns the agent's own final message, with the turn's end reported by the agent's
 CLI rather than guessed from the screen. A person who attaches to a terminal is shown how to get
@@ -34,8 +36,9 @@ help: `Ctrl-b ?` lists the keys.
   ask for permission. The latest turn that ended since the driver's last input returns at once;
   when the agent has gone on into another turn by itself, the wait is for that one, and `next`
   says how many earlier turns ended. Given several terminals it returns the first to finish and
-  names the rest in `next`. A long message is cut in the middle and `truncated.get_full` names the file that holds all of it. On a
-  terminal without hooks it falls back to the screen holding still for two seconds, and says so.
+  names the rest in `next`. A long message is cut in the middle and `truncated.get_full` names
+  the file that holds all of it. On a terminal without hooks it falls back to the screen holding
+  still for two seconds, and says so.
 - **`new` gives a coding agent's CLI hooks for that one run.** The command recognises `claude`,
   `codex` and `agy` after `--` or in a simple `--cmd` line, including behind `alc`, `env`,
   `exec` and `NAME=value`. Claude Code 2.1.76 or newer loads a plugin from the terminal's
@@ -1678,7 +1681,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.12.0...HEAD
+[1.12.0]: https://github.com/treeleaves30760/pairmux/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/treeleaves30760/pairmux/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/treeleaves30760/pairmux/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/treeleaves30760/pairmux/compare/v1.8.0...v1.9.0
