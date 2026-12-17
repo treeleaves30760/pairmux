@@ -93,8 +93,9 @@ python -m pip install --no-index --no-deps ./FILE.whl
 
 ## 離線建置 {#build-offline}
 
-先備妥完整的原始碼目錄樹，包括 `skills/` 和其他會嵌入執行檔的檔案，以及本機的 Go 1.26 以上版本工具鏈。
-`go.mod` 沒有第三方模組。在 macOS 或 Linux 上，先確認 `~/.local/bin` 在 PATH 裡，
+先備妥完整的原始碼目錄樹，包括 `skills/` 和其他會嵌入執行檔的檔案，以及本機的 Go 工具鏈，
+版本不得低於 `go.mod` 裡 `go` 那一行（目前是 1.26.12）。下面的指令不會自動下載工具鏈，
+所以較舊的修補版會停下來，並在錯誤訊息裡指出需要的版本。`go.mod` 沒有第三方模組。在 macOS 或 Linux 上，先確認 `~/.local/bin` 在 PATH 裡，
 而且目標位置還沒被占用。接著在專案根目錄執行以下指令。
 
 ```bash
@@ -166,6 +167,7 @@ $env:PAIRMUX_STATE_DIR = Join-Path $env:LOCALAPPDATA 'pairmux\state'
 每個端點各有自己的 `.sockets/<hash>/` 目錄。更改後端、通訊端名稱或執行階段根目錄，
 看到的終端機可能就換成另一批。要找原本的終端機，請用原來的設定。
 內建通訊端的路徑上限為 100 位元組。路徑過長時，請選一個路徑較短且可寫入的執行階段根目錄。
+在 Unix 上，內建通訊端從建立起就只限本人存取。若無法將權限設為 `0600`，伺服器就不會啟動。
 
 **尚未在網路檔案系統上測試。** 終端機紀錄和核准用的鎖在 Unix 上使用 `flock`，
 Windows 上使用 `LockFileEx`。狀態和通訊端請留在本機，限同一台主機上的同一個使用者使用。
@@ -226,6 +228,11 @@ pairmux prune --older-than 7d
 通知設定和自訂的提示正規表示式。腳本裡請檢查 `pairmux --json doctor` 回傳的 `status`。
 即使指令成功結束，個別問題仍可能列在 `issues` 裡。若找不到某個終端機，
 請比對兩個環境中的後端、通訊端名稱和目錄設定。
+
+若內建伺服器出問題，請查看 `pairmux --json doctor` 裡的 `server_logs.current` 和
+`server_logs.previous`。檔案存在時才會列出路徑。若伺服器當機，下次啟動時會把最後 1 MiB
+存成 `<socket>.log.1`。若封存失敗，請到 `<socket>.log` 查看警告。此時若紀錄檔超過 4 MiB，
+伺服器只會保留最後 2 MiB。
 
 ## 環境變數 {#environment-variables}
 

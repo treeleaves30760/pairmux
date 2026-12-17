@@ -457,6 +457,7 @@ func (a *tuiApp) draw() {
 		a.overlay(lines, w, "Keys · click anywhere to close", helpLines(), nil)
 	case modeConfirm:
 		a.hits = a.hits[:0]
+		a.confirm.fit(w, h)
 		body := a.confirm.body
 		if body == nil {
 			body = wrap(a.confirm.msg, min(64, w-8))
@@ -829,7 +830,11 @@ func (a *tuiApp) hintFor(n treeNode) tline {
 		if s := requestedAgo(n.Approval.RequestedAt); s != "" {
 			ago = " (" + s + ")"
 		}
-		return tline{{" " + gl("⚑", "?") + " " + n.Path + " asks to run " + output.PrintableLine(n.Approval.Command) + ago + " — y to approve or deny", stAwait}}
+		verb := "run"
+		if n.Approval.Kind == "send" {
+			verb = "send"
+		}
+		return tline{{" " + gl("⚑", "?") + " " + n.Path + " asks to " + verb + " " + output.PrintableLine(n.Approval.Display()) + ago + " — y to approve or deny", stAwait}}
 	}
 	switch n.Status {
 	case core.StatusAwaitingInput:

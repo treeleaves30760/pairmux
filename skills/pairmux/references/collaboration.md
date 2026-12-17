@@ -175,17 +175,20 @@ for an exact turn boundary. Raw-mode inferred `awaiting-input` is not proof that
 
 ## Approval holds
 
-*v1.8.0+.* A human can keep an approval policy: rules matched against every `run` command and
-`send --text` text. When one matches, nothing is typed and the reply is:
+A human can set an approval policy. It checks `run`, `send --text`, printable lines in
+`send --hex`, `tell` and `ask` before the brief, and the initial program command in `new --cmd`
+or `new --`. An `ask` or `deny` match at launch returns `E_POLICY` because there is no terminal
+yet to hold a request. On an existing terminal, an `ask` match holds the input for that
+terminal without typing anything. Other workers in the same call can still receive their input.
 
 ```json
 {"schema":"pairmux.v1","ok":true,"status":"pending-approval","terminal":"deploy","mode":"hooks","approval":{"id":"ce2aa9361fc7","kind":"run","command":"git push --force origin main","action":"ask","reason":"force push rewrites remote history","source":"/home/me/.config/pairmux/policy:13"},"next":["a human must approve this first — do NOT retry it, and do NOT run it another way (your own shell, a script, send)","pairmux wait deploy --human --notify --timeout 600s   # wakes when a human decides"]}
 ```
 
-**Do exactly what `next` says: block on the handoff wait.** It is `ok:true` and exits 0, but the
-command has **not** run. A weak move here is to retry, rephrase, split it, put it in a script, type it
-with `send --key`, or run it in your own shell tool; every one of these defeats the human's decision.
-The policy is a guardrail for cooperative agents, so it relies on you not doing that.
+**Follow `next` and block on the handoff wait.** A newly held request on its own has `ok:true`
+and exits 0, but the command has **not** run. The policy is a guardrail against mistakes by a cooperating agent. It is
+not a sandbox. An agent can split a command across calls. Named keys, attached input and commands
+inside scripts are outside the check. Never retry or route around a hold.
 
 ```bash
 pairmux wait deploy --human --notify --timeout 600s
@@ -194,15 +197,23 @@ pairmux wait deploy --human --notify --timeout 600s
 | outcome | meaning | next action |
 |---------|---------|-------------|
 | `done` + `exit_code` + output | approved; the wait followed the command to completion (decision in `notes`) | read it as a `run` result; do not run it again |
-| `approved` | an approved `send --text` was delivered | continue observing the program |
+| `approved` | an approved `send` was delivered | continue observing the program |
 | `denied` | the human refused (reason in `output`) | change approach or ask the human; never rerun it another way |
 | `withdrawn` | an agent withdrew the request before a human decided; nothing ran | not a human refusal; if still needed, run it again to ask |
+| `human-done` with a partial delivery warning | input may already have arrived | first `peek NAME --screen`, do not retry |
 | `timeout` | nobody decided yet | repeat the longer wait in `next`; the request stays pending (no expiry) |
 
-While a request is pending, every other `run` and `send --text` on that terminal fails with `E_BUSY`
-(its `next` is the same wait); `send --key` still works for Ctrl-C. Use another terminal only for
-unrelated work, never to run the held command. `E_POLICY` means a `deny` rule refused the command
-outright, or the policy file is broken and refuses everything; tell the human, do not edit the file.
+With several workers, check each `results` row. A `pending-approval` row with `E_BUSY` means
+the worker already had a request. The new message was refused there. Other deliveries proceed.
+`wait --turn --all` stops early on `pending-approval`. Follow the held row's `--human` hint
+separately, keep the answers already in and resume only `waiting` rows. Check each row's
+`next` for journal warnings. Never send the batch again.
+
+While a request is pending, `run`, `send --text`, `send --hex`, `tell` and `ask` there fail with
+`E_BUSY`. So do `--enter`, even with empty text, and `--key` lists containing `Enter`, `KPEnter`,
+`C-m` or `C-j`. Other named keys such as `C-c` still work. Use another terminal only for
+unrelated work, never to run the held command. `E_POLICY` can mean a rule refused the input,
+a program launch matched `ask`, or the policy file is broken. Tell the human and leave the file alone.
 `approve` is refused from agents with `E_HUMAN_ONLY`, and a coordinator cannot approve its
 sub-agents' requests either: only a person approves (`pairmux approve <name>`, or `y` in the `tui`).
 An agent's `pairmux deny` only withdraws its own request (`withdrawn`); do it only if the user asks.

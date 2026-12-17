@@ -184,7 +184,13 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 			defer wg.Done()
 			defer func() { <-slots }()
 			deliver(i)
-			rows[i].Terminal = names[i] // errors too
+			row := &rows[i]
+			row.Terminal = names[i] // errors too
+			// E_BUSY refuses this delivery. The request in the row is the
+			// earlier one, which the caller still needs to hand off.
+			if row.Error != nil && row.Error.Code == output.CodeBusy && row.Approval != nil {
+				row.Status = "pending-approval"
+			}
 		}()
 	}
 	wg.Wait()
@@ -275,13 +281,16 @@ func (c *Ctx) tellOne(name, text string, steer, noBrief bool) int {
 	if bracketed && !c.pasteVisible(term.PaneID, before, text) {
 		// Nothing was submitted. The paste is recorded all the same: the
 		// driver acted, and what it typed is on that screen somewhere.
-		_ = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts + "+unsubmitted"})
-		return c.emit(output.Envelope{Status: "pasted", Terminal: name, Mode: string(term.Mode),
+		env := output.Envelope{Status: "pasted", Terminal: name, Mode: string(term.Mode),
 			Agent: agentInfo(term.Meta, true, j), Next: []string{
 				"the message was pasted but did not show up in an input box, so Enter was NOT pressed: a dialog, a menu or a still-starting program may have the keyboard",
 				fmt.Sprintf("pairmux peek %s --screen", name),
 				fmt.Sprintf("pairmux send %s --enter   # only if the screen shows the message waiting to be sent", name),
-			}})
+			}}
+		if err := j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts + "+unsubmitted"}); err != nil {
+			env.Next = append(env.Next, journalWarning(name, "unsubmitted paste", err))
+		}
+		return c.emit(env)
 	}
 	// Recorded before Enter, so whatever the agent's CLI reports about the
 	// turn this starts is recorded after it.
@@ -289,7 +298,10 @@ func (c *Ctx) tellOne(name, text string, steer, noBrief bool) int {
 	if now, err := j.Events(); err == nil {
 		sentAt = len(now)
 	}
-	_ = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts})
+	if err := j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts}); err != nil {
+		return c.fail(output.CodeInternal, "message pasted but could not record it, Enter was NOT pressed: "+err.Error(),
+			fmt.Sprintf("pairmux peek %s --screen   # inspect the input before doing anything else, do not paste again", name))
+	}
 	if bracketed {
 		time.Sleep(pasteSettle)
 	}
@@ -317,17 +329,23 @@ func (c *Ctx) tellOne(name, text string, steer, noBrief bool) int {
 // tellBusy refuses a message to an agent that would not take it as a turn
 // of its own: one stopped at a prompt, or in the middle of a turn.
 func (c *Ctx) tellBusy(name string, meta core.Meta, evs []core.Event, j *journal.Journal) (int, bool) {
-	if ev, ok := blockedNow(evs); ok {
+	ev, blocked := blockedNow(evs)
+	if !blocked && !turnInProgress(evs, j, meta) {
+		return 0, false
+	}
+	// A held request still needs a decision even if the agent is also
+	// busy. Point to that request before suggesting --steer or a turn wait.
+	if rc, pending := c.checkPendingApproval(name, j.Dir); pending {
+		return rc, true
+	}
+	if blocked {
 		return c.fail(output.CodeBusy,
 			fmt.Sprintf("%s is stopped at a prompt of its own (%s): a message would be typed into it", name, firstLine(ev.Text)),
 			blockedHint(name, ev.Tool)), true
 	}
-	if turnInProgress(evs, j, meta) {
-		return c.fail(output.CodeBusy,
-			fmt.Sprintf("%s is in the middle of a turn", name),
-			fmt.Sprintf("pairmux wait %s --turn   # then send; or add --steer to put this into the turn it is working on", name)), true
-	}
-	return 0, false
+	return c.fail(output.CodeBusy,
+		fmt.Sprintf("%s is in the middle of a turn", name),
+		fmt.Sprintf("pairmux wait %s --turn   # then send; or add --steer to put this into the turn it is working on", name)), true
 }
 
 // toldBefore reports whether the terminal's agent has already been sent a

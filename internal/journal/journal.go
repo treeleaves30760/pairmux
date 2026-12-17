@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -155,6 +156,16 @@ func (j *Journal) EventSize() (int64, bool) {
 // A single Write call keeps the line intact under concurrent O_APPEND writers.
 // The event timestamp defaults to now (UTC) when the caller left it zero.
 func (j *Journal) AppendEvent(ev core.Event) error {
+	return j.appendEvent(ev, false)
+}
+
+// AppendEventSync records an event that must reach disk before an action
+// can proceed. Approval requests and decisions use this path.
+func (j *Journal) AppendEventSync(ev core.Event) error {
+	return j.appendEvent(ev, true)
+}
+
+func (j *Journal) appendEvent(ev core.Event, durable bool) error {
 	if ev.TS.IsZero() {
 		ev.TS = time.Now().UTC()
 	}
@@ -164,15 +175,48 @@ func (j *Journal) AppendEvent(ev core.Event) error {
 	}
 	line = append(line, '\n')
 
-	f, err := os.OpenFile(j.indexPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if len(line) > maxEventLine {
+		return fmt.Errorf("journal: event exceeds the index line limit")
+	}
+	f, err := os.OpenFile(j.indexPath(), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return fmt.Errorf("journal: open index.jsonl: %w", err)
 	}
-	defer f.Close()
-	if _, err := f.Write(line); err != nil {
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return fmt.Errorf("journal: stat index.jsonl: %w", err)
+	}
+	line, err = separateLine(f, fi.Size(), line)
+	if err == nil {
+		_, err = f.Write(line)
+	}
+	if err == nil && durable {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return fmt.Errorf("journal: append event: %w", err)
 	}
 	return nil
+}
+
+// A torn line would swallow the next record. If the index shrank between
+// Stat and ReadAt, separate the new record anyway. Events skips blank lines,
+// including any extra separator left by another concurrent appender.
+func separateLine(f *os.File, size int64, line []byte) ([]byte, error) {
+	if size != 0 {
+		var last [1]byte
+		if _, err := f.ReadAt(last[:], size-1); err != nil && err != io.EOF {
+			return nil, fmt.Errorf("journal: read index tail: %w", err)
+		}
+		if last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
+	}
+	return line, nil
 }
 
 // Events reads all parseable events from index.jsonl in order. Unparseable

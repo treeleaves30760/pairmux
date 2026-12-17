@@ -59,8 +59,12 @@ const (
 	// EvApproval records that an approval policy rule held a command back for
 	// a human's decision instead of sending it (Text says which). Like EvSent
 	// it marks the agent acting: the notes delivered with that reply are seen.
-	// The decision itself is an EvNote carrying Decision.
+	// The later decision note is what wakes the waiting agent.
 	EvApproval EventType = "approval"
+	// EvAuthorization records an approval, denial or withdrawal before the
+	// pending request is cleared. It does not wake wait. The later EvNote
+	// reports the decision after clearing and, for approval, delivery.
+	EvAuthorization EventType = "authorization"
 	// EvTurnStart, EvTurnEnd and EvTurnBlocked are what a coding agent's own
 	// CLI says about its turns, through the hooks new installs for the run
 	// (pairmux hook): the agent took a prompt, finished answering it, or
@@ -82,8 +86,8 @@ type Event struct {
 	Offset   int64     `json:"offset,omitempty"` // byte offset into raw.log
 	ExitCode *int      `json:"exit_code,omitempty"`
 	Text     string    `json:"text,omitempty"` // command line, or note body
-	// Decision marks an EvNote as a human's answer to an approval request:
-	// "approved" or "denied". Empty on every other event.
+	// Decision is "approved", "denied" or "withdrawn" on EvAuthorization
+	// and the corresponding EvNote. Empty on other events.
 	Decision string `json:"decision,omitempty"`
 	// Tool, Turn, File and Reason belong to the turn events (see EvTurnEnd):
 	// the agent CLI that reported, its own id of the turn when it gives one,

@@ -50,7 +50,7 @@ func (c *Ctx) killAllServer() int {
 		return rc
 	}
 	running := c.Mux.HasSession()
-	names, layers, rc, failed := c.killAllTerminals()
+	names, layers, warnings, rc, failed := c.killAllTerminals()
 	if failed {
 		return rc
 	}
@@ -69,6 +69,9 @@ func (c *Ctx) killAllServer() int {
 	if err == nil {
 		server = serverStopped
 	} else if !state.IsNoServer(err) {
+		if len(warnings) > 0 {
+			err = fmt.Errorf("%w. %s", err, strings.Join(warnings, " "))
+		}
 		return c.muxErr(fmt.Errorf("terminals killed (%s), but stopping the server failed: %w",
 			strings.Join(names, ", "), err))
 	} else if running {
@@ -81,7 +84,7 @@ func (c *Ctx) killAllServer() int {
 		next[0] = c.leftoverNext(server, leftover)
 	}
 	return c.emit(output.Envelope{Status: "killed", Server: server,
-		Output: strings.Join(names, "\n"), Next: next})
+		Output: strings.Join(names, "\n"), Next: append(next, warnings...)})
 }
 
 // leftoverNext replaces the first next step when the server is gone but some
@@ -102,7 +105,7 @@ func (c *Ctx) killAllServerNext(server string, layers []string) []string {
 	if server == serverStopped {
 		line = fmt.Sprintf("server of endpoint %q stopped; the next pairmux new starts a fresh one", c.Mux.SocketName())
 		if c.Mux.Backend() == mux.BackendBuiltin {
-			line = fmt.Sprintf("server of endpoint %q stopped: no process, socket, lock or log left; the next pairmux new starts a fresh one", c.Mux.SocketName())
+			line = fmt.Sprintf("server of endpoint %q stopped: no process, socket, lock or log left from this run; the next pairmux new starts a fresh one", c.Mux.SocketName())
 		}
 	}
 	return append([]string{line}, c.killAllNext(layers)...)

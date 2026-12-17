@@ -634,13 +634,7 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 		}
 		if t.completionHit != nil {
 			env := t.completed(!spec.human || t.approved != "")
-			if t.completionCmd > 0 {
-				for _, n := range settleReported(t.j, t.completionCmd, *t.completionHit) {
-					if n != t.approved { // attached below, once
-						env.Notes = append(env.Notes, n)
-					}
-				}
-			}
+			t.settleReply(&env)
 			if t.approved != "" {
 				env.Notes = append(env.Notes, t.approved)
 			}

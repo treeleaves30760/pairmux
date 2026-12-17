@@ -47,7 +47,7 @@ CLI 只允許它操作自己管理的層級和底下各層。`pairmux report` �
 | `index.jsonl` | 事件，包括 `run` 指令文字、位移量、結束碼、留言、核准請求與決定、回合預覽和權限提示。一般的 `sent` 事件會記下輸入形式，例如 `text+enter`。 |
 | `meta.json` | 名稱、窗格、終端機裝置、shell、工作目錄、通訊端、建立時間、模式、紀錄和 agent hook 設定。有結束紀錄時會存在 `exit.json`。 |
 | `turns/` | agent 的最終訊息，以 Markdown 儲存。寫入訊息時只保留最近 200 份檔案，較舊的會刪除。索引裡仍可能留有預覽。 |
-| `approval.json` | 一筆待核准請求，含暫緩的文字原文、相關按鍵、Enter 旗標、規則、請求人、時間、窗格和請求 ID。做出決定後會清除這個檔案。 |
+| `approval.json` | 一筆待核准請求，含暫緩的文字原文或 `--hex` 的原始位元組、相關按鍵、Enter 旗標、規則、請求人、時間、窗格和請求 ID。做出決定後會清除這個檔案。 |
 | `peek/` | `peek --diff` 依呼叫端分別儲存畫面各列，最多保留 16 份比較基準。超過 30 分鐘視為過期，但時間到了不會刪檔。 |
 | 其他檔案 | 寫入、送出和核准用的鎖、hook 檔和標記，以及限制通知頻率的 `push.stamp`。tmux 後端還會用 `.pane-env` 暫存啟動環境。 |
 
@@ -67,13 +67,15 @@ CLI 只允許它操作自己管理的層級和底下各層。`pairmux report` �
 | 位置 | 如何選擇和保護 |
 | --- | --- |
 | Unix 上的 tmux | pairmux 呼叫 `tmux -L <name>`。tmux 在 `$TMUX_TMPDIR/tmux-<uid>/` 或 `/tmp/tmux-<uid>/` 下管理通訊端。 |
-| Unix 上的內建後端 | 依序取 `$PAIRMUX_TMPDIR`、`$TMUX_TMPDIR`、`/tmp` 中第一個有值的位置，再接上 `pairmux-<uid>/`。建立時權限為 `0700`。用戶端和伺服器都會確認目錄屬於目前的使用者，而且群組和其他人都無權存取。伺服器會嘗試將通訊端權限設為 `0600`。 |
+| Unix 上的內建後端 | 依序取 `$PAIRMUX_TMPDIR`、`$TMUX_TMPDIR`、`/tmp` 中第一個有值的位置，再接上 `pairmux-<uid>/`。建立時權限為 `0700`。用戶端和伺服器都會確認目錄屬於目前的使用者，而且群組和其他人都無權存取。通訊端從建立起就只限本人存取。若無法將權限設為 `0600`，伺服器就不會啟動。 |
 | Windows 上的內建後端 | `%LOCALAPPDATA%\pairmux\run` 或 `%PAIRMUX_TMPDIR%\run`。建立時使用受保護的 DACL，授予目前使用者和 SYSTEM 完整存取權。若目錄已存在，pairmux 會確認擁有者是目前使用者或權杖的預設擁有者，不會檢查既有的 DACL。 |
 | 使用者設定 | 優先用 `$XDG_CONFIG_HOME/pairmux`（環境變數必須設為絕對路徑）。否則在 Windows 上優先用 `%APPDATA%\pairmux`，其餘情況用 `~/.config/pairmux`。 |
 
 內建後端的目錄會為每個端點存放一個 `.sock` 通訊端、`.lock` 和 `.start` 鎖，以及一份 `.log` 診斷紀錄。
 Unix 上的鎖定檔和紀錄檔建立時權限為 `0600`。連續約 30 秒沒有終端機也沒有用戶端連線時，
-伺服器會結束，並嘗試移除通訊端、鎖和紀錄。若當機或檔案仍開著，就可能留下這些檔案。
+伺服器會結束，通常也會移除通訊端、鎖和目前的紀錄檔。若伺服器當機，下次啟動時會把
+最後 1 MiB 存成 `.log.1`。正常結束時會保留這份封存檔。若封存失敗，伺服器會提出警告並保留
+目前的紀錄檔，超過 4 MiB 時只保留最後 2 MiB。`pairmux doctor` 會列出這兩個檔案中實際存在的路徑。
 Windows 的主控台偵測程式也會在系統暫存目錄的 `pairmux-console` 底下快取讀取結果。
 
 `pairmux policy init` 建立 `policy`。`pairmux notify add` 會寫入 `notify.conf`，
@@ -164,23 +166,26 @@ pairmux 也會先套用開頭的變數指派和 `env -u` 指定的移除操作�
 ## 核准與政策 {#approvals-and-policy}
 
 每個使用者可以自行決定是否建立 `policy` 檔。每行包含 `ask`、`deny` 或 `allow`、
-一個 Go 正規表示式，以及選填的 `# reason`。以第一條符合的規則為準。
-`allow` 放行符合的整段輸入，`deny` 以 `E_POLICY` 拒絕，`ask` 則暫緩輸入，等人決定。
-只有 `allow` 要求整段文字完全符合。沒符合任何規則就放行。檔案格式有誤、讀取失敗，
+一個 Go 正規表示式，以及選填的 `# reason`。每段受檢查的文字都以第一條符合的規則為準。
+`deny` 會以 `E_POLICY` 拒絕輸入，`ask` 則暫緩輸入，等人決定。只有 `allow` 要求整段文字完全符合。
+沒符合任何規則就放行。檢查十六進位輸入時，任一行符合 `deny` 就會拒絕整次呼叫。
+沒有 `deny` 時，只要有一行符合 `ask` 就會暫緩整次呼叫。`allow` 只放行符合的那一行。檔案格式有誤、讀取失敗，
 或 `PAIRMUX_POLICY` 明確指定的檔案不存在時，需要檢查政策的操作都會停止。
 
 <!-- policy-coverage -->
 
-pairmux 在送出指令或訊息時檢查文字，包括 `run`、非空的 `send --text` 和 `ask` 或 `tell` 裡的訊息。
-啟動程式時，會檢查 `--cmd` 的指令列，或 `--` 後依 shell 規則加上引號的引數清單。
-因為這時還沒有終端機可保留請求，符合 `ask` 或 `deny` 的啟動操作都會被拒絕。
-檢查時不會把分次寫入的內容拼回一整行 shell 指令。`send` 只有在 `--text` 非空時才檢查政策
-和待核准的請求。即使有請求暫緩中，`send --hex` 仍然可用，沒給 `--text` 或文字為空時，
-`send --key` 和 `send --enter` 也能用。attach 後親自輸入也會略過這些檢查。
-暫緩的 `send` 在清單和 TUI 中只顯示文字，沒列出核准後也可能送出的按鍵和 Enter。
-核准前請先檢查終端機目錄下 `approval.json` 的 `keys` 和 `enter`。
+pairmux 會檢查 `run`、非空的 `send --text`、單次 `send --hex` 中每行可列印的文字，
+以及 `tell` 和 `ask` 加入開場說明前的訊息。啟動程式時也會檢查 `new --cmd` 的指令列或
+`new --` 後依 shell 規則加上引號的引數。符合 `ask` 或 `deny` 都會拒絕啟動。規則不比對
+具名按鍵，也不檢查 attach 後親自鍵入的內容。pairmux 不會把分次呼叫送出的文字拼成一條指令。
 
-`pending-approval` 表示這次要求的輸入已暫緩。agent 用 `pairmux wait deploy --human` 等待。
+有請求待核准時，這個終端機會擋下後續的 `run`、`send --text`、`send --hex`、`tell` 和 `ask`，
+也會擋下 `--enter` 及包含 `Enter`、`KPEnter`、`C-m` 或 `C-j` 的按鍵清單。`C-c` 等其他按鍵仍可用。
+對於暫緩的 `send`，`ls` 和 TUI 會以引號標出文字或位元組，依序列出按鍵，並顯示最後是否
+加按 Enter，以及這筆輸入是否會送出。
+
+`pending-approval` 表示有請求待核准。一次傳給多個終端機時，若該列還有 `E_BUSY`，表示
+原本就有待核准的請求，這次的新訊息遭到拒絕。agent 用 `pairmux wait deploy --human` 等待。
 請在你自己的互動式 shell 中查看 `pairmux --json ls`，再用 `pairmux approve deploy --id REQUEST_ID`
 或 `pairmux deny deploy --id REQUEST_ID` 做決定。在 TUI 裡可以選取該列，按 `y` 檢視，
 再按 `y` 或 `n` 決定。核准後會把保存的輸入送到原本的窗格，拒絕則會捨棄。

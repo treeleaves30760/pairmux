@@ -42,10 +42,12 @@ var ErrLocked = errors.New("approval: approval.lock is held by another process")
 type Request struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"` // KindRun or KindSend
-	// Command is the exact text that was held back: the command for run, the
-	// --text for send. It is what the rule matched and what approve sends.
+	// Command is the text held back, or a readable rendering of a byte send.
 	Command string `json:"command"`
-	// Keys and Enter complete a held-back send, replayed after Command.
+	// Bytes holds an entire --hex send, including any submits. When present
+	// it is the only input replayed, even for non-UTF-8 or control bytes.
+	Bytes []byte `json:"bytes,omitempty"`
+	// Keys and Enter complete a held-back text send, replayed after Command.
 	Keys  []string `json:"keys,omitempty"`
 	Enter bool     `json:"enter,omitempty"`
 

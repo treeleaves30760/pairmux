@@ -49,7 +49,7 @@ the root remain readable for the conventional default tmux endpoint.
 | `index.jsonl` | Events including `run` command text, offsets, exit codes, notes, approval requests and decisions, turn previews and permission prompts. An ordinary `sent` event records the form of input, such as `text+enter`. |
 | `meta.json` | Name, pane, terminal device, shell, working directory, socket, creation time, mode, logging and agent hook settings. `exit.json` holds an exit record when available. |
 | `turns/` | Final agent messages as Markdown. Writing a message trims old files beyond 200. Previews can remain in the index. |
-| `approval.json` | One pending request, including the exact held text, associated keys and Enter flag, rule, requester, time, pane and request ID. The decision clears this file. |
+| `approval.json` | One pending request, including the held text or original hex bytes, associated keys and Enter flag, rule, requester, time, pane and request ID. The decision clears this file. |
 | `peek/` | `peek --diff` saves screen rows per caller. It keeps up to 16 baselines and treats one older than 30 minutes as stale. That time limit does not erase the file. |
 | Other files | Write, send and approval locks, hook files and markers, and `push.stamp` for notification rate limiting. On tmux, `.pane-env` briefly holds the launch environment. |
 
@@ -71,14 +71,17 @@ The default socket name is `pairmux`. `--socket` overrides `PAIRMUX_SOCKET`.
 | Location | How it is chosen and protected |
 | --- | --- |
 | tmux on Unix | pairmux calls `tmux -L <name>`. tmux manages the socket under `$TMUX_TMPDIR/tmux-<uid>/` or `/tmp/tmux-<uid>/`. |
-| Built-in on Unix | `$PAIRMUX_TMPDIR`, else `$TMUX_TMPDIR`, else `/tmp`, followed by `pairmux-<uid>/`. Created `0700`. Both client and server check for a directory owned by the user with no group or other access. The server attempts `0600` on the socket. |
+| Built-in on Unix | `$PAIRMUX_TMPDIR`, else `$TMUX_TMPDIR`, else `/tmp`, followed by `pairmux-<uid>/`. Created `0700`. Both client and server check for a directory owned by the user with no group or other access. The socket is private from creation. Startup fails if the server cannot set mode `0600`. |
 | Built-in on Windows | `%LOCALAPPDATA%\pairmux\run` or `%PAIRMUX_TMPDIR%\run`. Creation uses a protected DACL granting full access to the current user and SYSTEM. For an existing directory pairmux checks the owner against the user or token's default owner. It does not check the existing DACL. |
 | User config | `$XDG_CONFIG_HOME/pairmux` if the variable is an absolute path, otherwise `%APPDATA%\pairmux` on Windows when available, otherwise `~/.config/pairmux`. |
 
 The built-in directory holds a `.sock` socket, `.lock` and `.start` locks and a diagnostic `.log`
 per endpoint. Lock and log files are created `0600` on Unix. The server exits after about
-30 seconds without terminals or clients and tries to remove its socket, lock and log. A crash
-or open file can leave these behind. The Windows console probe also caches readings under
+30 seconds without terminals or clients and normally removes its socket, lock and current log.
+After a crash the next server saves the last 1 MiB as `.log.1`. Clean exits leave that archive
+in place. If archiving fails, the server warns and keeps the current log, retaining its newest
+2 MiB if it exceeds 4 MiB. `pairmux doctor` lists both paths when present.
+The Windows console probe also caches readings under
 `pairmux-console` in the system temporary directory.
 
 `pairmux policy init` creates `policy`. `pairmux notify add` writes `notify.conf`, which can
@@ -177,25 +180,26 @@ the setting. See [Compatibility](./compatibility.md) for the platform and versio
 ## Approvals and policy
 
 The per-user `policy` file is optional. Each line contains `ask`, `deny` or `allow`, a Go
-regular expression and an optional `# reason`. The first match wins. `allow` lets the whole
-matching input through. `deny` refuses it with `E_POLICY`. `ask` holds input for a decision.
-Only `allow` requires a whole-text match. Unmatched text passes. A malformed file, a read
-error or a missing explicit `PAIRMUX_POLICY` file stops the operations that check it.
+regular expression and an optional `# reason`. The first match wins for each text checked.
+`deny` refuses input with `E_POLICY`. `ask` holds it for a decision. Only `allow` requires a
+whole-text match. Unmatched text passes. For hex input, a `deny` on any checked line refuses
+the whole call. Otherwise any `ask` holds it. An `allow` covers only its own line. A malformed
+file, a read error or a missing explicit `PAIRMUX_POLICY` file stops the operations that check it.
 
 <!-- policy-coverage -->
 
-pairmux checks text at the point where a command or message is submitted. That includes
-`run`, nonempty `send --text` and the message in `ask` or `tell`. For a program launch, it
-checks the `--cmd` line or the shell-quoted argument list after `--`. Both `ask` and `deny`
-refuse a matching launch because there is no terminal to hold it in yet. The check does not
-reconstruct a shell line from separate writes. `send` checks the policy and pending requests
-only when `--text` is nonempty. While a request is held, `send --hex` still works, as do
-`send --key` and `send --enter` when `--text` is absent or empty. Typing while attached
-also bypasses these checks. For a held `send`, the listing and TUI show the text but omit
-the keys and Enter that approval can also send. Check `keys` and `enter` in the terminal's
-`approval.json` before approving.
+pairmux checks `run`, nonempty `send --text`, printable lines in one `send --hex` call and the
+message in `tell` or `ask` before adding the brief. It also checks `new --cmd` and the shell-quoted
+arguments after `new --`. Both `ask` and `deny` refuse a matching launch. The rules do not match
+named keys, inspect typing while attached or assemble a command split across calls.
 
-`pending-approval` means the requested input was held. The agent waits with
+A pending request blocks further input from `run`, `send --text`, `send --hex`, `tell` and `ask` on
+that terminal. It also blocks `--enter` and key lists containing `Enter`, `KPEnter`, `C-m` or `C-j`.
+Other keys such as `C-c` still work. For a held `send`, `ls` and the TUI show quoted text or bytes,
+the keys in order, any final Enter and whether the input submits.
+
+`pending-approval` identifies a held request. In a batch, `E_BUSY` on that row means the
+request was already there and the new delivery was refused. The agent waits with
 `pairmux wait deploy --human`. From your own interactive shell, inspect `pairmux --json ls`
 and use `pairmux approve deploy --id REQUEST_ID` or `pairmux deny deploy --id REQUEST_ID`.
 In the TUI, press `y` on the row to review, then `y` or `n` to decide. Approval sends the

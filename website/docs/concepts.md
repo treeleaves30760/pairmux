@@ -133,8 +133,13 @@ others can access it, because anyone who can reach the socket can type into your
 check it before every connection too, as tmux does: a socket in a directory someone else prepared
 would receive your environment and keystrokes. On Windows the directory is created with an ACL
 admitting only you and SYSTEM (so even a `PAIRMUX_TMPDIR` on a shared drive stays private) and is
-refused if another account owns it. A server that exits cleanly removes its socket, lock and log. Socket
-paths are limited to about 100 bytes: an overly long socket name gets a digest name instead,
+refused if another account owns it. On Unix the socket is private from the moment it is created
+and the server requires mode 0600. A clean exit normally removes the socket, lock and current
+log. After a crash the next server saves the last 1 MiB of the old log as `.log.1`. If rotation
+fails, the server warns and continues. At that startup it keeps the newest 2 MiB of a log larger
+than 4 MiB. `pairmux doctor` lists both logs when present.
+
+Socket paths are limited to about 100 bytes: an overly long socket name gets a digest name instead,
 and a directory that is itself too deep fails with a hint to set `PAIRMUX_TMPDIR` to a short writable
 directory. On Windows the server runs from a private copy, `pairmux-muxd-<hash>.exe`, in this
 directory, so an upgrade can replace the installed `pairmux.exe` while terminals are open.
@@ -151,8 +156,14 @@ When a terminal is created, the pane's **raw output bytes** stream into a journa
       raw.log       # raw output bytes (mode 0600)
       index.jsonl   # {ts, type, cmd_id, offset, exit_code?, text?} — one event per line
                     # type: created | cmd_start | cmd_end | note | sent
+                    #       approval | authorization | turn_start | turn_end | turn_blocked
       meta.json     # name, pane id, shell, mode, socket
 ```
+
+An `approval` records a request. An `authorization` records the decision (`approved`, `denied`
+or `withdrawn`) before the request is cleared. It does not wake `wait` or prove delivery. The
+later `note` wakes the agent after clearance and, for approval, after delivery. A failed write
+to the terminal can instead produce a warning note.
 
 The journal is what makes three otherwise-hard problems easy:
 

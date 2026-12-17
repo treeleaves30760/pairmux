@@ -10,34 +10,58 @@ commands, and `run` and `send` never return `pending-approval`.
 
 A handoff starts when a program asks for something, such as a password or a `[y/N]`. Many dangerous
 commands never ask: `git push --force`, `rm -rf ~/projects`, `terraform destroy`, `kubectl delete`,
-`DROP TABLE`. An approval policy is a short list of rules that pairmux checks before `run` types a
-command, or before `send --text` sends text. When an `ask` rule matches, nothing is typed. The
-command is held for a person to approve or deny, and the agent blocks on the same `wait --human` it
-uses for any handoff.
+`DROP TABLE`. An approval policy checks the command given to `run`, text from `send --text`,
+printable lines from `send --hex` and messages from `tell` and `ask` before the brief is added.
+An `ask` rule holds the input for a person to approve or deny. Nothing is typed while the agent
+blocks on `wait --human`. For `new --cmd` or an argument list after `new --`, pairmux checks the
+program command at creation and refuses both `ask` and `deny` matches because there is no terminal
+yet to hold the request.
 
 The policy is off until you create the file. Without it pairmux behaves exactly as before.
 
-## What this is not
+## What the policy can see
 
-This is a guardrail for agents that follow pairmux's instructions. It is not a sandbox, and it does
-not protect against an agent that tries to get around it. The agent runs as your user, so it can:
+The policy is a guardrail against mistakes by a cooperating agent. It is **not a sandbox**.
+pairmux checks one call at a time. An agent can split a command across calls, for example by
+sending `rm ` and `-rf` separately. Neither call contains `rm -rf`. The agent also runs as your
+user, so it can
 
 - run the command through its own shell tool instead of pairmux;
 - edit or delete the policy file, or point `PAIRMUX_POLICY` at another one;
 - unset the environment variables that `approve` checks;
-- split the command, put it in a script, or spell it so no rule matches.
+- put the command in a script or spell it so no rule matches.
 
-Some input is never matched at all:
+The rules do not inspect
 
 - anything a person types in an attached pane;
 - commands inside a script: `./deploy.sh` is matched as the text `./deploy.sh`, not as what the
   script runs;
-- input sent with `send --key`, which is keystrokes, not text;
+- named keys and `--enter` on its own. The [pending-request rule](#details) still blocks submits.
 - whatever a program terminal (`new --cmd`) does once it has started. Its own command line is
   matched when it is created (see below).
 
-What the policy does reliably is catch the ordinary case: an agent that would have typed a force
-push into a pairmux terminal is stopped and has to ask.
+### Hex input
+
+The bytes in one `send --hex` call are joined before matching. pairmux checks printable UTF-8
+text and tabs, treats CR and LF as submits, and checks the last line even without a submit.
+A match in any of three readings counts.
+
+1. Drop control bytes without interpreting escape sequences. Keep the letter after a bare ESC.
+2. Remove complete CSI, OSC and SS3 sequences first, including cursor keys and bracketed-paste
+   markers. pairmux recognizes both ESC and C1 forms, including UTF-8 encoded C1 controls.
+   It also removes the two-byte cursor save and restore sequences (ESC 7 and ESC 8).
+3. On the second reading, start a new line at Ctrl-U or Ctrl-C. Backspace and DEL erase one
+   character on that line. Ctrl-W erases trailing whitespace and the preceding word.
+
+This guardrail does not simulate a line editor or inspect input already in the pane. It cannot
+reconstruct edits made with arrow keys, Ctrl-A, Ctrl-K or Alt-Backspace.
+
+For example, with the rule `ask ^rm -rf$`, `pairmux send work --hex 726d20 2d7266 0d` holds
+the whole call. Each nonempty line in each version gets its own first matching rule. A `deny` on any line
+refuses the whole call. Otherwise any `ask` holds it. An `allow` covers only its own line.
+Approval sends the original bytes once, including the original line endings. A held request
+stores those bytes in the terminal's state directory, and the displayed input can appear in
+the journal. Keep secrets out of agent input.
 
 ## Turn it on
 
@@ -96,8 +120,8 @@ double every backslash. pairmux uses only the Go standard library, which has no 
 ### A broken policy stops everything
 
 If the file cannot be read, or any line is malformed (an unknown action, a missing or invalid
-regexp), every `run` and `send --text` fails with `E_POLICY` and names the file and line. pairmux
-never falls back to running unprotected. `pairmux policy` shows the error.
+regexp), every gated command fails with `E_POLICY` until the file is fixed. `pairmux policy`
+shows the error. Named keys remain available subject to the pending-request rule.
 
 ### The starter rules
 
@@ -165,9 +189,19 @@ approval, and an [off-desk push](./human-collaboration.md#reach-me-when-im-away)
 **3. A person sees it.** `pairmux ls` shows
 `[approval: git push --force origin main, requested 2m ago]` on the row.
 `pairmux watch` flags it `??`, and the TUI marks it ⚑. `pairmux events --status pending-approval`
-reports new requests. In the TUI, select the row and press `y`. The dialog shows the exact command,
-the rule, the reason, who asked, and how long ago it was requested. Press `y` to approve, `n` to deny (it asks for a
-reason), or `esc` to decide later.
+reports new requests. In the TUI, select the row and press `y`. Check the command, whether it
+submits, the rule and the reason. When space permits the dialog also shows who asked and how long
+ago. Press `y` to approve, `n` to deny with a reason, or `esc` to decide later.
+
+If the dialog says `truncated`, use `pairmux ls --plain --tree` to read the full preview before
+deciding. `pairmux --json ls --tree` includes the full rule and reason. Approval previews show
+Unicode format characters such as the right-to-left override as visible escapes (`\u202e`).
+The JSON `command` field and the command sent on approval retain the original characters.
+
+For a held send, read the quoted preview in `ls` or the dialog. For example, `text "deploy"
+--key Left --enter (submits)` shows every key in order. `hex "deploy\r" (submits)` includes
+a carriage return. `hex "deploy" (no submit)` leaves the text on the input line. The preview
+describes the input bytes and keys. The receiving program decides how to handle them.
 
 **4a. Approve.** From your own shell:
 
@@ -183,7 +217,7 @@ decision is in `notes`:
 {"schema":"pairmux.v1","ok":true,"status":"done","terminal":"deploy","mode":"hooks","exit_code":0,"duration_ms":1840,"output":"...","notes":["approved by a human: git push --force origin main — running as command 7"],"next":["pairmux peek deploy"]}
 ```
 
-`log deploy --cmd 7` works as for any command. An approved `send --text` has no command to follow:
+`log deploy --cmd 7` works as for any command. An approved `send` has no command to follow, so
 the wait returns `status: approved` with the decision in `output`. (`approved` also comes back for a
 `run` in the rare case the wait cannot find the command's start in the journal; `log --cmd` then
 shows it.) If a command is still running in the terminal,
@@ -229,14 +263,19 @@ refuse it:
 
 ## Details
 
-- **One request per terminal.** While one is pending, every `run` and `send --text` on that terminal
-  fails with `E_BUSY`. Otherwise a later `cd` or `export` could change what the approved command
-  does. `send --key` still works, so an agent can still press `Ctrl-C`.
+- **One request per terminal.** While one is pending, `run`, `send --text`, `send --hex`, `tell`
+  and `ask` on that terminal fail with `E_BUSY`. So do `send --enter` (even with empty text)
+  and key lists containing `Enter`, `KPEnter`, `C-m` or `C-j`. Other named keys such as `C-c`
+  still work. `KPEnter` remains an invalid key outside a hold.
+- **Several workers.** If `tell` or `ask` encounters an existing request, that worker's row
+  shows `pending-approval`, its original `approval` and `E_BUSY`. Other deliveries proceed.
+  `wait --turn --all` also reports a held worker as `pending-approval` and returns early.
+  Use the row's `--human` wait separately and keep the other answers.
 - **No expiry.** A request stays pending until someone decides on it, even after the agent's wait
   times out. An approval after that still runs the command. The agent sees the decision in the
-  `notes` of its next `run` or `peek`, or from its next `wait --human`. Every place a person decides
-  shows the request's age ("requested 12m ago"): `ls`, `watch`, the TUI hint line and dialog. JSON
-  keeps the absolute `requested_at`. `approve` on a request older than an hour still runs it, and
+  `notes` of its next `run` or `peek`, or from its next `wait --human`. `ls`, `watch` and the TUI
+  hint show the request's age ("requested 12m ago"). The dialog shows it when space permits.
+  JSON keeps the absolute `requested_at`. `approve` on a request older than an hour still runs it, and
   its reply starts with `NOTE: this request was made 3h ago`.
 - **The TUI is gated too.** A line you send with `i`, or a `run`/`send` from the `:` command line,
   goes through the same policy, and a matching one is held; press `y` on the row to approve it.
@@ -256,8 +295,16 @@ refuse it:
   `(?m)`. `run` refuses newlines anyway.
 - **Concurrent decisions** are serialised by a lock file in the terminal's state directory. The
   second of two decisions finds nothing pending.
-- **Crashes.** The request is stored in the terminal's state directory and written atomically.
-  `approve` removes it before typing the command, so a crash at the wrong moment leaves the command
-  not run rather than runnable twice. If typing fails, the request is put back.
+- **Journal failures.** pairmux records the request before making it available for approval.
+  The `authorization` event records an approval, denial or withdrawal before clearing the
+  request. It does not wake `wait`. If recording fails, the command returns `E_INTERNAL` and
+  the request stays pending. Once the request is cleared, a `note` wakes the agent, after
+  delivery for an approval. If that note cannot be recorded, `next` warns the person that
+  the agent may still be waiting.
+- **Interrupted delivery.** `approve` clears the request before typing. It only restores the
+  request when it knows no input was sent. After a write attempt, even an error can mean bytes
+  reached the program. The request stays cleared. A warning note wakes `wait --human` with
+  `human-done`. Read `output` and check `pairmux peek NAME --screen` before doing anything else.
+  Do not retry. A crash can interrupt delivery before a note is written.
 - **Both backends** (tmux and built-in, so Windows too) behave the same. The gate is in the CLI, and
   MCP tools run the CLI.

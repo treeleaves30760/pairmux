@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Brief several workers and gather their answers.** `pairmux tell a,b --file brief.md`
   reports each delivery. `pairmux ask a,b "What did we miss?"` sends the same question
   to both and waits for their answers. `wait a,b --turn --all` collects turns in name order,
-  including answers already in. A permission prompt, failed turn or dead pane returns early.
+  including answers already in. A permission prompt, pending approval, failed turn or dead pane
+  ends the wait early.
   On those outcomes or a timeout, `results` keeps the answers and `next` waits only for the
   remaining workers. Shells support `--done --all`. The MCP tools accept the same lists.
 
@@ -30,13 +31,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The compatibility tables cover release platforms and agent hooks. `SECURITY.md` explains
   how to report a vulnerability privately.
 
+### Changed
+
+- **Held sends show what approval will type.** Listings show the input, keys and whether it
+  submits. Exports apply the same redaction to authorization markers and decision notes.
+- **Release acceptance requires an explicit tag.** The workflow no longer preselects `v0.6.0`.
+
+### Fixed
+
+- **Restarting the built-in server preserves the previous crash log.** The last 1 MiB is saved
+  as `.log.1`. On Unix a new server reconnects its log if the previous server removed it.
+  If archiving fails, startup continues and keeps the newest 2 MiB of logs larger than 4 MiB.
+  `pairmux doctor` shows the current and previous log paths when they exist.
+- **A partially delivered approval cannot be approved again.** If a write may have reached the
+  terminal, pairmux leaves the request cleared and warns the person and the waiting agent to
+  inspect the screen. Denial and withdrawal wake the agent only after the request is cleared.
+- **Journal failures are visible to the caller.** `tell` and `ask` withhold Enter if the paste
+  cannot be recorded. For input already sent, finished commands and killed terminals, `next`
+  warns about the missing record so the caller can avoid repeating the action. In a batch,
+  each terminal keeps its own error or warning in `results`.
+
 ### Security
 
 - **Built with Go 1.26.** Go 1.25 stopped receiving security fixes, and the first scan found
   standard-library advisories in `net/http`, `crypto/x509` and `mime/multipart` that are
   fixed only in Go 1.26. In pairmux they are reachable from the code that sends push and
   webhook notifications. Releases through 1.12.0 were built with Go 1.25; upgrade to the
-  next release. Building from source now needs Go 1.26 or newer. macOS 12 remains supported.
+  next release. Building from source now needs Go 1.26.12 or newer. macOS 12 remains supported.
+- **An approval must be recorded before pairmux types anything.** If the journal cannot record
+  a decision, `approve` and `deny` return `E_INTERNAL` and leave the request pending.
+- **The approval policy checks printable lines in `send --hex`.** A rule can hold or refuse the
+  entire call, including a command submitted with CR or LF. Approval sends the original bytes.
+  The check handles common escape sequences, line resets and deletions. It helps cooperating
+  agents avoid mistakes. It is not a sandbox. An agent can still split a command across calls.
+- **Approval previews show invisible Unicode formatting as escapes.** The dialog flags a
+  shortened preview and keeps the rule, reason, submit status and decision keys in view.
+- **A pending approval blocks Enter and submit keys.** Other named keys such as `C-c` still work.
+- **The built-in server creates its Unix socket with private permissions.** Startup fails if
+  pairmux cannot set mode 0600.
 
 ## [1.12.0] - 2026-12-17
 

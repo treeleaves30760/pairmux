@@ -52,15 +52,29 @@ const (
 type Approval struct {
 	ID          string `json:"id,omitempty"`
 	Kind        string `json:"kind,omitempty"`    // run or send
-	Command     string `json:"command,omitempty"` // the exact text held back
+	Command     string `json:"command,omitempty"` // held text or readable rendering of --hex
 	Action      string `json:"action,omitempty"`  // ask, deny or allow
 	Rule        string `json:"rule,omitempty"`    // the matching regexp as written
 	Reason      string `json:"reason,omitempty"`
 	Source      string `json:"source,omitempty"` // policy file:line
 	RequestedAt string `json:"requested_at,omitempty"`
 	Requester   string `json:"requester,omitempty"`
+	// Input is a quoted preview of a held send, including submit bytes,
+	// ordered keys and any final --enter. Command keeps its original value.
+	Input   string   `json:"input,omitempty"`
+	Keys    []string `json:"keys,omitempty"`
+	Enter   bool     `json:"enter,omitempty"`
+	Submits bool     `json:"submits,omitempty"`
 	// CmdID is the command number an approved run was started as (approve).
 	CmdID int `json:"cmd_id,omitempty"`
+}
+
+// Display returns what the approver will send or run.
+func (a *Approval) Display() string {
+	if a.Input != "" {
+		return ApprovalPreview(a.Input)
+	}
+	return ApprovalPreview(a.Command)
 }
 
 // AgentInfo describes the coding agent a terminal was started on (new
@@ -200,6 +214,12 @@ type ErrInfo struct {
 	Hint    string `json:"hint,omitempty"`
 }
 
+// ServerLogs lists existing built-in server logs for doctor's endpoint.
+type ServerLogs struct {
+	Current  string `json:"current,omitempty"`
+	Previous string `json:"previous,omitempty"`
+}
+
 // Envelope is the pairmux.v1 response. Schema and OK are always present; every
 // other field is omitted when empty. Next is always populated for non-final
 // states and for errors so an agent always has a concrete next step.
@@ -233,7 +253,8 @@ type Envelope struct {
 	Held bool `json:"held,omitempty"`
 	// Server is what kill --all --server did to the endpoint's multiplexer
 	// server: "stopped" (it is gone) or "not_running" (there was none).
-	Server string `json:"server,omitempty"`
+	Server     string      `json:"server,omitempty"`
+	ServerLogs *ServerLogs `json:"server_logs,omitempty"`
 	// Agent is the coding agent the terminal was started on, if any (new,
 	// tell, ask).
 	Agent *AgentInfo `json:"agent,omitempty"`
@@ -380,8 +401,8 @@ func human(e Envelope) string {
 		// Reserve the left margin for headers, even if the answer itself
 		// contains a blank line followed by a convincing status or header.
 		header, body, _ := strings.Cut(human(r), "\n")
-		if r.Status == "waiting" && r.Error != nil {
-			header = "waiting  terminal=" + r.Terminal + "  " + r.Error.Code
+		if (r.Status == "waiting" || r.Status == "pending-approval") && r.Error != nil {
+			header = r.Status + "  terminal=" + r.Terminal + "  " + r.Error.Code
 		}
 		fmt.Fprintf(&b, "\n--- %s ---\n", header)
 		for line := range strings.Lines(body) {
@@ -432,17 +453,17 @@ func human(e Envelope) string {
 	// Approval block: the request (or policy match) the reply is about.
 	if a := e.Approval; a != nil && len(e.Results) == 0 {
 		if a.Command != "" {
-			b.WriteString("command: " + a.Command + "\n")
+			b.WriteString("command: " + a.Display() + "\n")
 		}
 		if a.Rule != "" {
-			b.WriteString("rule:    " + a.Action + " " + a.Rule)
+			b.WriteString("rule:    " + ApprovalPreview(a.Action+" "+a.Rule))
 			if a.Source != "" {
-				b.WriteString("   (" + a.Source + ")")
+				b.WriteString("   (" + ApprovalPreview(a.Source) + ")")
 			}
 			b.WriteByte('\n')
 		}
 		if a.Reason != "" {
-			b.WriteString("reason:  " + a.Reason + "\n")
+			b.WriteString("reason:  " + ApprovalPreview(a.Reason) + "\n")
 		}
 	}
 
@@ -594,7 +615,7 @@ func writeTerminals(b *strings.Builder, rows []TerminalRow) {
 			cmd += "  [" + r.Agent.Label() + "]"
 		}
 		if r.Approval != nil {
-			cmd += "  [approval: " + r.Approval.Command
+			cmd += "  [approval: " + r.Approval.Display()
 			if ago := approvalAge(r.Approval.RequestedAt, time.Now()); ago != "" {
 				cmd += ", requested " + ago + " ago"
 			}

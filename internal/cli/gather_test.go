@@ -314,7 +314,7 @@ func TestTellSeveralPolicyAndFreeze(t *testing.T) {
 	buf.Reset()
 	rc = c.cmdTell([]string{"a,b", "--steer", "safe"}, false)
 	e = decode(t, buf)
-	checkRows(t, e, "a=error b=sent")
+	checkRows(t, e, "a=pending-approval b=sent")
 	if rc != 1 || e.Error.Code != output.CodeBusy || len(panes.messages["%a"]) > 0 || len(panes.messages["%b"]) != 1 {
 		t.Fatal(buf.String())
 	}

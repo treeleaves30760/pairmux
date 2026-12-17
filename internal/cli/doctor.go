@@ -58,6 +58,15 @@ func (c *Ctx) cmdDoctor(args []string) int {
 		checks = append(checks, ck)
 	}
 
+	logs := serverLogs(c.Mux.SocketName())
+	if logs != nil {
+		if logs.Current != "" {
+			checks = append(checks, doctorCheck{name: "built-in server log", ok: true, detail: logs.Current})
+		}
+		if logs.Previous != "" {
+			checks = append(checks, doctorCheck{name: "previous server log", ok: true, detail: logs.Previous})
+		}
+	}
 	body, issues, topFix := renderDoctor(checks)
 	status := "ok"
 	var next []string
@@ -67,7 +76,32 @@ func (c *Ctx) cmdDoctor(args []string) int {
 			next = []string{topFix}
 		}
 	}
-	return c.emit(output.Envelope{Status: status, Output: body, Next: next})
+	return c.emit(output.Envelope{Status: status, Output: body, Next: next, ServerLogs: logs})
+}
+
+// serverLogs also checks when auto-selection switched to tmux after a
+// built-in server crashed. Use the same short name as the spawner.
+func serverLogs(socket string) *output.ServerLogs {
+	dir, err := rundir.Verify()
+	if err != nil {
+		return nil
+	}
+	base, err := rundir.FileBase(socket)
+	if err != nil {
+		return nil
+	}
+	existing := func(suffix string) string {
+		path := filepath.Join(dir, base+suffix)
+		if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+			return path
+		}
+		return ""
+	}
+	logs := &output.ServerLogs{Current: existing(".log"), Previous: existing(".log.1")}
+	if logs.Current == "" && logs.Previous == "" {
+		return nil
+	}
+	return logs
 }
 
 // checkBackend reports which multiplexer this invocation uses and why, and
@@ -641,7 +675,7 @@ func removeProbeRuntimeFiles(sock string) {
 	if err != nil {
 		return
 	}
-	for _, ext := range []string{".lock", ".log", ".sock"} {
+	for _, ext := range []string{".lock", ".log", ".log.1", ".sock"} {
 		_ = os.Remove(filepath.Join(dir, base+ext))
 	}
 }

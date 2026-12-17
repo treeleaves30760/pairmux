@@ -22,7 +22,9 @@ Fix: `peek` to see what's running, then `wait` for it to finish — or open a **
 {"schema":"pairmux.v1","ok":false,"status":"error","error":{"code":"E_BUSY","message":"another writer holds the lock: … held by pid 22018 …","hint":"pairmux peek build"}}
 ```
 **An approval request is pending** (v1.8.0+) — the terminal holds a command the human's policy
-stopped; every `run`/`send --text` there is refused until a human decides:
+stopped. Until a decision, `run`, `send --text`, `send --hex`, `tell` and `ask` there return `E_BUSY`.
+So do `--enter` and key lists containing `Enter`, `KPEnter`, `C-m` or `C-j`. Other named keys
+such as `C-c` still work.
 ```json
 {"schema":"pairmux.v1","ok":false,"status":"error","next":["pairmux wait sh --human --notify --timeout 600s   # wait for the human's decision; do not retry"],"error":{"code":"E_BUSY","message":"an approval request is already pending on sh: git push --force origin main","hint":"…"}}
 ```
@@ -38,8 +40,15 @@ Do not build a sleep/retry polling loop. `ls` shows the holder pid inline.
 Read every `results` row, even on `ok:false`. Never resend the list. A delivery error,
 `pasted` or `pending-approval` has its own recovery steps. For an interrupted `ask` or
 `wait --all`, save completed answers and follow `next` for only the `waiting` workers.
-Handle `blocked` separately and resume that worker after the decision. On `turn-failed`
-or `dead` inspect the affected terminal before deciding how to proceed.
+Handle `blocked` separately and resume that worker after the decision. A turn gather also
+stops for `pending-approval`. Follow that row's `--human` hint. If a `tell` or `ask` row has
+both `pending-approval` and `E_BUSY`, the original request is still pending and the new
+message was refused there. On `turn-failed` or `dead` inspect the affected terminal first.
+
+If `tell` or `ask` cannot record the paste before submission, it withholds Enter and returns
+`E_INTERNAL` for that worker. Inspect `pairmux peek NAME --screen` first. Do not paste again.
+Check `next` on each row for journal warnings, including on `pasted` and `done`. If a command's
+completion could not be recorded, another wait can report the same result.
 
 If the wait fails, save the completed answers. A `waiting` row with an `error` still
 needs a wait. A failure to list the layer can leave the original `sent` or `delivered`
@@ -225,8 +234,8 @@ your owner for anything else with `pairmux report "..."`. Do not unset `PAIRMUX_
 
 `E_POLICY`: the human's approval policy refused the command with a `deny` rule (the message gives the
 reason), refused `new --cmd` because a rule matched it (open a shell terminal and `run` it there, which
-can be held for approval), or the policy file is unreadable/malformed — then every `run` and
-`send --text` fails until the human fixes it. `E_HUMAN_ONLY`: `approve` or `notify add` ran from an
+can be held for approval), or the policy file is unreadable/malformed. A broken file stops every
+[gated command](collaboration.md#approval-holds) until the human fixes it. `E_HUMAN_ONLY`: `approve` or `notify add` ran from an
 agent context. In every case tell the human and change approach; never edit the policy, unset agent
 variables, or run the command through another route.
 
@@ -266,7 +275,10 @@ length limit.
 directory" / "too deep" / "unsafe runtime directory" / permission error means: set `PAIRMUX_TMPDIR`
 to a short writable directory you own and retry (socket paths are limited to about 100 bytes; pairmux
 refuses a directory another user owns or can reach). If the server "did not start",
-read `<socket>.log` in that directory (the error names it) and run `pairmux doctor`.
+run `pairmux doctor` for the current log and any archived crash log (`server_logs.current` and
+`server_logs.previous`). A clean exit normally removes the current log. The next start after a
+crash saves the last 1 MiB as `<socket>.log.1`. If archiving fails, startup continues with a
+warning and keeps the current log, trimming it to the newest 2 MiB if it exceeds 4 MiB.
 
 Keep the same `PAIRMUX_BACKEND`, `PAIRMUX_TMPDIR`/`TMUX_TMPDIR`, `PAIRMUX_SOCKET`, and
 `PAIRMUX_STATE_DIR` in every process that needs to share a terminal.

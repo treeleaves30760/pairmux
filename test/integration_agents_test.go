@@ -427,3 +427,25 @@ func TestGatherSkipsUndeliveredPaste(t *testing.T) {
 		t.Fatalf("ask pressed Enter into a dialog:\n%s", screen.Output)
 	}
 }
+
+func TestGatherHeldMessage(t *testing.T) {
+	e := newEnv(t, "")
+	withApprovalPolicy(t)
+	newAgent(t, e, "cc", "claude")
+	newAgent(t, e, "cx", "codex")
+	held, code := pmx(t, e, "tell", "cc", "approve-me")
+	if code != 0 || held.Status != "pending-approval" || held.Approval == nil {
+		t.Fatalf("hold: %d %+v", code, held)
+	}
+	got, code := pmx(t, e, "ask", "cc,cx", "--timeout", "30s", "FINAL-SHARED")
+	if code != 1 || got.Error == nil || got.Error.Code != output.CodeBusy || len(got.Results) != 2 || got.Results[0].Status != "pending-approval" || got.Results[0].Approval == nil || got.Results[0].Approval.ID != held.Approval.ID || got.Results[1].Output != "DONE: FINAL-SHARED" {
+		t.Fatalf("ask: %d %+v", code, got)
+	}
+	got, code = pmx(t, e, "wait", "cc,cx", "--turn", "--all", "--timeout", "1s")
+	if code != 0 || got.Status != "pending-approval" || got.Approval == nil || got.Approval.ID != held.Approval.ID || len(got.Results) != 2 || got.Results[0].Status != "pending-approval" || got.Results[1].Status != "turn-end" {
+		t.Fatalf("wait: %d %+v", code, got)
+	}
+	if screen, _ := pmx(t, e, "peek", "cc", "--screen"); strings.Contains(screen.Output, "FINAL-SHARED") {
+		t.Fatalf("held agent received another message: %q", screen.Output)
+	}
+}

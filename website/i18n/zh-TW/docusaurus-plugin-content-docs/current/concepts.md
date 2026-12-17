@@ -131,7 +131,12 @@ pairmux 會拒絕使用，因為能連上通訊端的人就能在你的終端機
 和 tmux 一樣，用戶端每次連線前都會檢查目錄，以免把環境變數和按鍵送到別人準備好的通訊端。
 在 Windows 上，建立目錄時會設定只允許你和 SYSTEM 存取的 ACL（即使 `PAIRMUX_TMPDIR`
 在共用磁碟機上也能保持私密）。若目錄屬於其他帳號，pairmux 會拒絕使用。
-伺服器正常結束時會移除通訊端、鎖和紀錄。通訊端路徑上限約 100 位元組。
+在 Unix 上，通訊端從建立起就只限本人存取，伺服器要求的權限是 0600。正常結束時，
+伺服器通常會移除通訊端、鎖和目前的紀錄檔。若伺服器當機，下次啟動時會把舊紀錄檔的
+最後 1 MiB 存成 `.log.1`。若封存失敗，伺服器會提出警告並繼續啟動。此時若紀錄檔超過
+4 MiB，就只保留最後 2 MiB。`pairmux doctor` 會列出這兩個檔案中實際存在的路徑。
+
+通訊端路徑上限約 100 位元組。
 名稱太長時會改用雜湊摘要命名。如果目錄本身就太深，操作會失敗，並提示把 `PAIRMUX_TMPDIR`
 設成路徑較短、可寫入的目錄。Windows 伺服器執行的是此目錄下的私有副本
 `pairmux-muxd-<hash>.exe`，因此即使終端機還開著，升級時也能替換已安裝的 `pairmux.exe`。
@@ -150,8 +155,14 @@ pairmux 會拒絕使用，因為能連上通訊端的人就能在你的終端機
       raw.log       # 原始輸出位元組（權限 0600）
       index.jsonl   # {ts, type, cmd_id, offset, exit_code?, text?}，每行一個事件
                     # type: created | cmd_start | cmd_end | note | sent
+                    #       approval | authorization | turn_start | turn_end | turn_blocked
       meta.json     # 名稱、窗格 ID、shell、模式、通訊端
 ```
+
+`approval` 記錄核准請求。pairmux 會先用 `authorization` 記下決定（`approved`、`denied` 或
+`withdrawn`），再清除請求。這個事件不會喚醒 `wait`，也不能證明輸入已送達。清除請求後，
+後續的 `note` 才會喚醒 agent。若決定是核准，會等輸入送達才寫入這則留言。
+若寫入終端機失敗，則可能改成留下警告。
 
 有了這份紀錄，就能輕鬆處理三個原本棘手的問題。
 
