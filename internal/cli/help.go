@@ -229,7 +229,7 @@ var commandHelp = map[string]*cmdHelp{
 	"policy": {usage: policyUsage, word: true,
 		about: "The approval policy file: show it (default), check which rule a command matches (nothing\nis run), or init it with starter rules. Path: $PAIRMUX_POLICY, else the pairmux config dir.\nChecks run, send --text, printable lines in send --hex, tell and ask before the brief,\nand the initial program in new --cmd or new --. This guardrail for cooperating agents\ndoes not sandbox programs or combine separate calls."},
 	"doctor": {usage: doctorUsage, word: true,
-		about: "Probe the backend, the state directory, shell integration per shell, notifications and the\noff-desk notify targets. Show paths to current and previous built-in logs when present."},
+		about: "Probe the backend, the state directory, shell integration per shell, installed coding\nagent CLIs (claude, codex, agy), the approval policy, notifications and the off-desk\nnotify targets. Show paths to current and previous built-in logs when present."},
 	"update": {usage: updateUsage, word: true,
 		about: "Reinstall the running uv tool installation of pairmux from PyPI (latest stable release).\nNo flags. Other installs (Homebrew, RPM, pipx, manual) use their own manager."},
 	"skill": {usage: skillUsage, word: true,

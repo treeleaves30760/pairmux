@@ -973,6 +973,18 @@ names the selected backend, why it was chosen, and the built\-in socket path
 or the tmux version, and notes when tmux is not installed (not required).
 Further checks cover state namespace writability, live shell\-integration
 tiers (probed on an isolated throwaway endpoint of the selected backend),
+the coding agent CLIs on
+.B PATH
+.RI ( claude ,
+.IR codex ,
+.IR agy :
+whether each reports its turns to pairmux on this machine, found by running
+.IB program " \-\-version"
+and reading what
+.B new
+reads, without writing anything or starting an agent; never an issue),
+the approval policy (its path and number of rules, never a rule's text; a
+policy that cannot be read or parsed is an issue),
 notification support, and the off\-desk
 .B notify
 targets in effect (redacted).
