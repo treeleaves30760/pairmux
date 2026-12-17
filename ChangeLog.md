@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`pairmux attach` shows how to get help and detach.** On the built-in backend the hint
+  disappears after four seconds or on the first key. Press `Ctrl-b ?` for help, `Ctrl-b n` to
+  leave a note, `Ctrl-b s` for the session manager, or `Ctrl-b r` to redraw. These keys also
+  work with `--ignore-size`. On tmux the status line shows the configured prefix. If prefix
+  `?` still lists the stock bindings, it opens a pairmux menu with `N` for a note and `?`
+  for the full key list. The note item needs tmux 3.3 or newer: its popup runs `pairmux note`
+  directly, never through a shell, for the terminal pairmux recorded on the pane (not the
+  window's name, which a program can change). `PAIRMUX_ATTACH_HINT=0` disables the initial
+  hint and removes the tmux menu. `--quiet` adds neither and omits the manager shortcut; on
+  tmux, where every attached client shares the status line and the key table, it leaves what
+  another attach set up. `--stream` stays unchanged.
+- **The built-in attach client reads whole keys.** A key that closes the key list, the help
+  or a message is consumed entire — an arrow key, a mouse report, a multi-byte character or
+  a whole bracketed paste, also when it arrives in pieces — so no part of it reaches the
+  program. Mouse reporting is off while a layer is open. In the note editor an Escape
+  followed at once by another byte (Option-Backspace) is a key with no text, not a cancel,
+  and the text that arrives right behind the Enter that saves a note (the rest of a
+  multi-line paste on a terminal without bracketed paste) is dropped rather than typed into
+  the program. A bracketed paste whose end never arrives stops shielding `Ctrl-b` after
+  five seconds.
+- **`pairmux note NAME` prompts for one line when stdin and stdout are terminals.** An empty
+  line cancels. Scripts can still pass the message on the command line.
+
 ## [1.11.0] - 2026-12-09
 
 pairmux 1.11.0 is for agents that drive another coding agent's terminal UI. `new --size` now works

@@ -849,14 +849,39 @@ outer shell or use another terminal, because `switch-client` cannot cross from a
 to pairmux's named socket. While attached, windows follow the human's terminal size; a terminal
 created with `new --size` (v1.11.0+) returns to its own size once the last client has left.
 
+On pairmux's tmux server, the session's status line puts a hint before your global
+`status-right`. It uses your configured prefix (normally `Ctrl-b`). If prefix `?` still runs
+`list-keys -N`, it opens a **pairmux** menu. Press `d` to detach, `[` to scroll back (`q` leaves
+copy mode), `n` or `p` for the next or previous terminal, `w` to choose a terminal, `N` to leave
+a note for the terminal in the current window, or `?` for all tmux keys. The note item needs
+tmux 3.3 or newer (older ones get the menu without it): its popup runs `pairmux note` directly,
+with no shell in between, for the terminal pairmux recorded on the pane — never the window's
+name, which a program can change. A custom or unbound `?` stays as it is,
+and the hint only mentions detach. The status and menu settings are shared by clients on this
+server. Setup is best effort and does not prevent an attach.
+
 **Built-in backend.** Attaches *this* terminal straight to the pane — no session or window list, no
 status bar — on the alternate screen, so the human's own scrollback is preserved.
+The bottom row shows a hint for four seconds or until the first key, which works as usual.
+Press `Ctrl-b` to see the available keys until you press the next one.
 
 | keys | effect |
 |------|--------|
-| `Ctrl-b d` | detach (the same key as tmux) |
+| `Ctrl-b ?` | open help over the live screen |
+| `Ctrl-b d` | detach and leave the program running |
+| `Ctrl-b n` | leave a [note](#note) without typing it into the program |
+| `Ctrl-b s` | detach and open the [session manager](#tui), or return to it if you came from there |
+| `Ctrl-b r` | redraw the screen |
 | `Ctrl-b Ctrl-b` | send a literal `Ctrl-b` to the program |
 | `Ctrl-b` + any other key | dropped |
+
+In help, press `d`, `n`, `s` or `r` directly. Any other key closes help without reaching the
+program. The note editor accepts one line of up to 1,000 Unicode characters. Backspace or
+`Ctrl-h` removes the last character, `Ctrl-u` clears the line, and Enter saves it. An empty
+line, Esc, `Ctrl-c` or `Ctrl-g` cancels. Bracketed paste turns line breaks into spaces.
+While a hint, help or prompt is visible, the client repaints from a local copy of the
+program's screen. Effects outside the screen, such as bells and clipboard writes, do not
+pass through during that time.
 
 - With no name, opens the only live terminal; with several, fails with `E_BAD_ARGS` listing them.
 - Works inside tmux (there is no nesting refusal), but refuses to attach a pane to itself.
@@ -892,7 +917,13 @@ the corner is shared.
   client without the flag is attached; when every attached client has it, tmux sizes the window from
   them.
 
-**`--quiet`** (v1.9.0+) prints nothing of pairmux's own once the attach ends (no `[detached from …]` line, no
+**`--quiet`** shows no initial hint, sets up no tmux menu and omits the built-in
+`Ctrl-b s` shortcut. On tmux the status line and the key table belong to every attached
+client, so a quiet attach leaves in place what another attach set up; only
+`PAIRMUX_ATTACH_HINT=0` removes it. Set `PAIRMUX_ATTACH_HINT=1` to show the hint and tmux menu even with
+`--quiet`, or `PAIRMUX_ATTACH_HINT=0` to turn them off for an ordinary attach. The built-in
+prefix key list and help still work. A quiet attach (v1.9.0+) prints nothing of pairmux's
+own once the attach ends (no `[detached from …]` line, no
 exit message), for a program that wraps `attach` and reports the outcome itself. The terminal is
 still restored. On tmux, tmux's own `[detached (from session pairmux)]` line is discarded too: tmux
 runs as a child process with its standard output (where that line goes) discarded, instead of
@@ -1008,11 +1039,16 @@ pairmux report <text...>
 
 ### note
 
-Record a message for the agent driving a terminal. Unseen messages appear in the `notes` field of a subsequent `run` or `peek` envelope. `wait --human` instead resolves with the note text in `output`; an ordinary idle/pattern wait does not add a `notes` field. Native `attach` records nothing, so `note` is the explicit hand-back signal — the one way to tell the agent *what* you did rather than merely that it can carry on.
+Record a message for the agent driving a terminal. Unseen messages appear in the `notes` field of a subsequent `run` or `peek` envelope. `wait --human` resolves with the note text in `output`. An ordinary idle/pattern wait does not add a `notes` field. A note left while [attached](#attach) goes to the same journal.
 
 ```text
-pairmux note <name> <text...>
+pairmux note <name> [text...]
 ```
+
+When stdin and stdout are terminals, `pairmux note build` prompts with
+`note for the agent driving build: ` and reads one line. An empty line returns
+`cancelled` and records nothing. With `--json`, the prompt goes to stderr. If either
+stream is redirected, supply the text as an argument or the command exits with usage error 2.
 
 ```bash
 pairmux --json note build "use the staging token, not prod"

@@ -669,7 +669,7 @@ func (s *Screen) altScreen(v int, set bool) {
 		changed = changed || s.cursorState() != before
 	}
 	if changed {
-		s.out = s.appendRender(s.out)
+		s.out = s.appendRender(s.out, nil)
 	}
 }
 

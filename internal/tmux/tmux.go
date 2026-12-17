@@ -1,8 +1,8 @@
 // Package tmux is a thin exec wrapper around the tmux binary. Each method maps
 // to one tmux subcommand on a dedicated socket; the package holds no business
 // logic. All invocations use an argv array — never sh -c with interpolated
-// strings. The single exception is pipe-pane's command argument, which tmux
-// itself runs via sh (see PipePaneAppend).
+// strings. tmux itself runs the pipe-pane and note popup commands through a
+// shell (see PipePaneAppend and attachMenu).
 package tmux
 
 import (

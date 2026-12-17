@@ -346,7 +346,7 @@ skips its first line;
 stops once the process that started it has exited. New output alone is never
 a change.
 .TP
-.BR attach " [\fINAME\fR] [\fB\-\-ignore\-size\fR] [\fB\-\-quiet\fR]"
+.BR attach " [\fINAME\fR] [\fB\-\-ignore\-size\fR | \fB\-\-stream\fR] [\fB\-\-quiet\fR]"
 Hand control to a human. Standard input and output must be an interactive
 terminal. Attaching records no journal event and cannot itself satisfy
 .BR "wait \-\-human" ;
@@ -363,11 +363,33 @@ Detach with tmux's configured binding (default Ctrl\-b d). The command refuses
 to nest inside tmux; detach to an outer shell or use another terminal, because
 .B switch-client
 cannot cross to pairmux's separate named socket.
+On that server, the session status line shows the configured prefix.
+If prefix ? still runs
+.BR "list\-keys \-N" ,
+it opens a pairmux menu.
+Press d to detach, [ to scroll back (q to leave), n or p for the next or
+previous terminal, w to choose a terminal, N to leave a note for the terminal
+in the current window (tmux 3.3 or newer; the popup runs pairmux directly,
+with no shell, for the terminal pairmux recorded on the pane), or ? to list
+all tmux keys.
+A custom or unbound ? stays unchanged.
+The menu and status settings are shared by clients on that server.
 .IP
 On the built\-in backend, pairmux attaches this terminal directly to the pane,
 on the alternate screen so the human's scrollback is preserved, with no session
-list or status bar. Ctrl\-b d detaches; Ctrl\-b Ctrl\-b sends a literal Ctrl\-b;
-other keys after the Ctrl\-b prefix are dropped. Without
+list or status bar. A hint appears for four seconds or until the first key.
+Ctrl\-b shows a short list until the next key. Ctrl\-b ? opens help over
+the live screen. Ctrl\-b d detaches and leaves the program running.
+Ctrl\-b n opens a one\-line note editor. Ctrl\-b s opens the session
+manager or returns to it. Ctrl\-b r redraws the screen. Ctrl\-b Ctrl\-b
+sends a literal Ctrl\-b. Unbound keys after the prefix are dropped.
+In help, press d, n, s or r directly. Any other key closes help.
+.IP
+The note editor accepts up to 1000 Unicode characters. Backspace or Ctrl\-h
+deletes one character and Ctrl\-u clears the line. Enter saves the note.
+An empty line, Esc, Ctrl\-c or Ctrl\-g cancels.
+.IP
+Without
 .IR NAME ,
 the only live terminal is opened; with several, the command fails with
 .B E_BAD_ARGS
@@ -398,7 +420,17 @@ and tmux sizes the window from such clients when no other client is attached.
 .B \-\-quiet
 prints nothing of pairmux's own when the attach ends (on tmux, tmux's own
 detach line is discarded too), for a program that wraps attach and reports the
-outcome itself.
+outcome itself. It also shows no initial hint, sets up no tmux menu
+and disables Ctrl\-b s on the built\-in backend. On tmux, where every
+attached client shares the status line and the key table, it leaves in place
+what another attach set up.
+.IP
+.B \-\-stream
+on the built\-in backend passes every key to the program and draws no hint
+or help. It implies
+.B \-\-quiet
+and cannot be combined with
+.BR \-\-ignore\-size .
 .TP
 .BR watch " [\fB\-\-interval\fR \fIDUR\fR]"
 Show a live dashboard of all terminals; Ctrl\-C quits.
@@ -441,8 +473,12 @@ Windows 10 1809+ consoles with VT input; a console without it fails with
 .BR E_BAD_ARGS .
 With Quick Edit on, mouse clicks select text and the TUI receives none.
 .TP
-.BR note " \fINAME\fR \fITEXT\fR.\|.\|."
-Leave a message in the journal for the agent (or another human). Subsequent
+.BR note " \fINAME\fR [\fITEXT\fR.\|.\|.]"
+Leave a message in the journal for the agent (or another human).
+With interactive standard input and output, omit
+.I TEXT
+to enter one line at a prompt. An empty line cancels and records nothing.
+Otherwise the text is required. Subsequent
 .BR run " and " peek
 envelopes expose unseen messages in
 .IR notes ;
@@ -1140,6 +1176,13 @@ on Windows, else
 .IR ~/.config/pairmux .
 A missing file (or no home directory) means no policy; set, the file must
 exist.
+.TP
+.B PAIRMUX_ATTACH_HINT
+Set to 0 to hide the initial attach hint and disable the tmux menu, or
+to 1 to show them even with
+.BR \-\-quiet .
+The built\-in prefix key list and help remain available except with
+.BR \-\-stream .
 .TP
 .B PAIRMUX_NO_TUI
 When non\-empty, a bare
