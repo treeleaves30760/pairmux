@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -94,8 +95,15 @@ class PublishedInventoryContract:
                                       "url": url, "digests": {"sha256": hashlib.sha256(data).hexdigest()}})
         self.latest = dict(self.release)
         self.all_pypi = {"releases": {self.version: self.pypi["urls"]}}
+        # What the simple index lists on each successive read; the last entry repeats.
+        self.simple = [[wheel["filename"] for wheel in self.pypi["urls"]]]
+        self.simple_reads = 0
 
     def fetch(self, url):
+        if url == MODULE.SIMPLE_INDEX:
+            listed = self.simple[min(self.simple_reads, len(self.simple) - 1)]
+            self.simple_reads += 1
+            return json.dumps({"files": [{"filename": name} for name in listed]}).encode()
         if url.endswith("/releases/tags/" + self.tag):
             return json.dumps(self.release).encode()
         if url.endswith("/releases/latest"):
@@ -133,6 +141,33 @@ class PublishedInventoryContract:
                     patch("sys.stdout", io.StringIO()):
                 self.assertEqual(MODULE.main(), 0)
             return dict(line.split("=", 1) for line in github_output.read_text().splitlines())
+
+    def test_simple_index_that_catches_up_is_waited_for(self):
+        every = self.simple[0]
+        self.simple = [[], every[:1], every]
+        naps = []
+        with patch.object(MODULE.time, "sleep", naps.append):
+            self.verify()
+        self.assertEqual(naps, [MODULE.SIMPLE_INDEX_POLL] * 2)
+        self.assertEqual(self.simple_reads, 3)
+
+    def test_current_simple_index_costs_no_wait(self):
+        with patch.object(MODULE.time, "sleep", self.fail):
+            self.verify()
+        self.assertEqual(self.simple_reads, 1)
+
+    def test_simple_index_that_never_catches_up_fails_and_names_the_wheel(self):
+        every = self.simple[0]
+        self.simple = [every[1:]]
+        now = [0.0]
+
+        def nap(seconds):
+            now[0] += seconds
+
+        with patch.object(MODULE, "fetch", self.fetch):
+            with self.assertRaisesRegex(ValueError, "simple index still does not list " + re.escape(every[0])):
+                MODULE.await_simple_index(set(every), sleep=nap, clock=lambda: now[0])
+        self.assertEqual(now[0], MODULE.SIMPLE_INDEX_WAIT)
 
     def test_github_outputs_name_the_shape(self):
         outputs = self.outputs()
