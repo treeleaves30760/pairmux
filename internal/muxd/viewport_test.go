@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -245,10 +246,23 @@ func TestIgnoreSizeLeavesSizingStreamUnchanged(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		return human.bytes()
 	}
-	alone, beside := run(false), run(true)
+	alone, beside := withoutDoubledCR(run(false)), withoutDoubledCR(run(true))
 	if !bytes.Equal(alone, beside) {
 		t.Fatalf("sizing stream changed by an ignore-size client:\nalone  %q\nbeside %q", alone, beside)
 	}
+}
+
+// A row normally ends in \r\r\n: the script's own \r\n, with the \n turned
+// into \r\n by the kernel's line discipline. Under a flood one row can end
+// in \r\r\r\n instead. It was seen once, on a macOS runner, in the run
+// without the viewer (2026-12-17). The server passes a pane's bytes through
+// as they come, so the extra \r is the pty's, most likely a \r written again
+// after the output queue filled between it and its \n. A terminal shows the
+// same thing either way, and it says nothing about who is attached.
+var crRun = regexp.MustCompile(`\r+\n`)
+
+func withoutDoubledCR(stream []byte) []byte {
+	return crRun.ReplaceAll(stream, []byte("\r\n"))
 }
 
 // A server from an older pairmux answers the ignore-size attach as an
