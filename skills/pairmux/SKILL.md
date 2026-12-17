@@ -60,7 +60,8 @@ key-by-key readers (OpenSSH, `getpass`) are detected by wording only: a quiet cr
 |------|--------|--------------|
 | **Shell** — sequential commands sharing state | `pairmux new --name build` | `run`; `wait --done` for command completion |
 | **Program** — known REPL/TUI/server | `pairmux new --name repl --cmd "python3"` | `send` + `peek`; `wait --idle`, future `--pattern`, or explicit `--note` |
-| **Full-screen program** — another agent's UI, TUI | `pairmux new --name ui --size 160x200 --cmd "codex"` | `send`; `wait --stable 1500`; `peek --diff` (changed rows only); older turns: `send --key WheelUp`, `peek --screen` |
+| **Full-screen program** — a TUI | `pairmux new --name ui --size 160x200 --cmd "htop"` | `send`; `wait --stable 1500`; `peek --diff` (changed rows only); older output: `send --key WheelUp`, `peek --screen` |
+| **Coding agent** — Claude Code, Codex, agy | `pairmux new --name w --size 160x200 --cmd "claude --model <id>"` | `ask` (returns its final message); or `tell` + `wait --turn`. Never `send --text --enter` a task |
 
 `run` and `wait --done` are **shell-only**: a `--cmd` terminal reports `mode:"sentinel"` but has no shell
 completion marks. Program exit is `dead`, not `done`; an idle/prompt observation is not a completed REPL turn.
@@ -143,13 +144,12 @@ you stand you may drive your layer and everything below it, addressed by path (`
 `tests` in the layer `api` drives); `pairmux ls --tree` shows the subtree. **Nothing below can drive
 anything above or beside it** — such calls fail with `E_SCOPE` by design; never unset
 `PAIRMUX_SCOPE` or swap `--socket`/`PAIRMUX_SOCKET` to get around it. The one upward channel is
-`pairmux report "<outcome>"`, a note on your own row your creator reads or waits on with
-`wait <name> --note`. Agent CLIs are program terminals: `new --size 160x200 --cmd "codex"` (tall, so `peek --screen` shows whole turns), check startup with `peek`,
-`send` the task (include "run `pairmux report` when done"), then `wait a,b --note` — or watch the
-whole subtree with `events --tree --wait` instead of polling. Mid-turn, `wait a --stable 1500 --timeout 600s`
-returns once its screen stops changing (a spinner means still working; mask rows that change while idle
-with `--ignore-rows -1` or `--ignore RE`), then `peek a --diff` shows only changed rows — do not
-re-read the whole screen each time. `kill` ends a worker and its subtree.
+`pairmux report "<outcome>"`, a note on your own row your creator waits on with `wait <name> --note`.
+**Talk to an agent with `ask`, not `send`** (v1.12.0+). `new … --cmd "claude"` (also `codex`, `agy`) replies `agent.hooks: active`: its CLI then reports its turns. `pairmux ask w "<task>"` pastes the message whole,
+submits it, blocks, and returns the agent's own **final message** as `output` (`turn-end`); several at once: `tell a "<task>"`, `tell b "<task>"`, then `wait a,b --turn`. `send --text --enter` leaves the text
+unsent in most agents' input boxes. `blocked`: it stopped at a permission prompt — answer only within what the user authorized (`send w --key Enter`), else hand off (`wait w --human --notify`). `E_BUSY`: it is
+mid-turn — `wait w --turn`, or `tell --steer` to interrupt on purpose. A turn ending is not the task being done: read the message (it starts with DONE, BLOCKED or QUESTION) and check the evidence it names. With
+`hooks: none`, `ask` falls back to the screen holding still and says so. `kill` ends a worker and its subtree.
 
 **Replacing your host's sub-agents is opt-in.** Keep delegating through your host's native sub-agent
 mechanism (e.g. Claude Code's Task/Agent tool) as usual. Build a pairmux sub-agent tree instead only
@@ -200,9 +200,10 @@ pairmux peek repl
 |---------|---------|
 | `new [--name N] [--cwd D] [--size COLSxROWS] [--cmd "..."]` | shell, or known program entrypoint (tall `--size` for agent UIs) |
 | `run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]` | shell command; block until done/input/timeout |
-| `wait <name>[,<name>...] [--done] [--idle MS] [--stable MS] [--pattern RE] [--note] [--human] [--notify] [--timeout 300s]` | race only requested conditions |
+| `wait <name>[,<name>...] [--done] [--turn] [--idle MS] [--stable MS] [--pattern RE] [--note] [--human] [--notify] [--timeout 300s]` | race only requested conditions |
 | `peek <name> [--screen \| --diff \| --tail N]` | recent output/current screen/changed rows + derived state |
 | `send <name> [--text S] [--key K ...] [--enter]` | literal text / named keys to the current program |
+| `ask <name> "<msg>" [--timeout 300s]` · `tell <name> "<msg>" [--steer]` (`--file F` for long text) | message a coding agent: `ask` blocks for its final message, `tell` returns once delivered |
 | `log <name> [--cmd N \| --grep RE \| --range A:B\|A:end]` | retained history, not re-execution |
 | `ls [--tree]` · `kill <name> \| --all` · `prune [name] [--older-than 7d] [--dry-run]` | inventory (with sub-layers) / destructive lifecycle |
 | `events --tree --wait [--status S,S] [--timeout 30m]` | block until any terminal in your subtree changes state |

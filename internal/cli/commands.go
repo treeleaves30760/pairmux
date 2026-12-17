@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/treeleaves30760/pairmux/internal/agents"
 	"github.com/treeleaves30760/pairmux/internal/approval"
 	"github.com/treeleaves30760/pairmux/internal/backend"
 	"github.com/treeleaves30760/pairmux/internal/core"
@@ -33,13 +34,14 @@ import (
 // pipe-pane into the journal, and wait for the shell to become interactive.
 func (c *Ctx) cmdNew(args []string) int {
 	var name, cwd, cmdOverride, sizeS string
-	var fromStdin, bare, noLog, holdOutput bool
+	var fromStdin, bare, noLog, holdOutput, noAgentHooks, agentHooks bool
 	seen := map[string]bool{}
 	flagArgs, progArgv, hasArgv := splitProgramArgv(args)
 	pos, err := parseFlags(flagArgs, flagSpec{
-		bools: map[string]*bool{"env-stdin": &fromStdin, "bare": &bare, "no-log": &noLog, "hold-output": &holdOutput},
-		vals:  map[string]*string{"name": &name, "cwd": &cwd, "cmd": &cmdOverride, "size": &sizeS},
-		seen:  seen,
+		bools: map[string]*bool{"env-stdin": &fromStdin, "bare": &bare, "no-log": &noLog, "hold-output": &holdOutput,
+			"no-agent-hooks": &noAgentHooks, "agent-hooks": &agentHooks},
+		vals: map[string]*string{"name": &name, "cwd": &cwd, "cmd": &cmdOverride, "size": &sizeS},
+		seen: seen,
 	})
 	if err != nil {
 		return c.usage(newUsage, err.Error())
@@ -61,6 +63,14 @@ func (c *Ctx) cmdNew(args []string) int {
 	if (bare || noLog) && !program {
 		return c.fail(output.CodeBadArgs, "--bare and --no-log need a program terminal",
 			"pairmux new --name N [--bare] [--no-log] -- <program> [args...]")
+	}
+	if (noAgentHooks || agentHooks) && !program {
+		return c.fail(output.CodeBadArgs, "--agent-hooks and --no-agent-hooks need a program terminal",
+			"pairmux new --name N --no-agent-hooks --cmd \"claude\"")
+	}
+	if noAgentHooks && agentHooks {
+		return c.fail(output.CodeBadArgs, "--agent-hooks and --no-agent-hooks are mutually exclusive",
+			"pairmux new --name N --bare --agent-hooks -- claude")
 	}
 	if holdOutput && !program {
 		// An interactive shell's new reads its output: it waits for the
@@ -177,6 +187,26 @@ func (c *Ctx) cmdNew(args []string) int {
 		}
 	}
 
+	// A coding agent's CLI is given hooks for this one run, so pairmux hears
+	// about its turns from the CLI itself (see turns.go). The approval rule
+	// above was matched against the argv as written; only the CLI's own
+	// arguments change here.
+	var agent agentPlan
+	if hasArgv {
+		agent = c.planAgentHooks(progArgv, dir, cwd, baseEnv, nil, bare, noAgentHooks, agentHooks)
+		progArgv = agent.argv
+	} else if program && runtime.GOOS != "windows" {
+		// --cmd is a command line for /bin/sh. Its agent gets hooks only when
+		// the line is one plain command, which can be rewritten word for word;
+		// one that a shell would expand or chain runs exactly as written.
+		if prefix, argv, ok := agents.CommandArgv(cmdOverride); ok {
+			agent = c.planAgentHooks(argv, dir, cwd, baseEnv, agents.CommandEnv(cmdOverride), bare, noAgentHooks, agentHooks)
+			if agent.hooks == hooksActive {
+				cmdOverride = agents.Rejoin(prefix, agent.argv)
+			}
+		}
+	}
+
 	shell := shellName()
 	var cmdVec []string
 	metaShell := shell
@@ -249,6 +279,10 @@ func (c *Ctx) cmdNew(args []string) int {
 	j, err := prepareTerminalJournal(dir)
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
+	}
+	if err := agent.writeFiles(); err != nil {
+		_ = os.RemoveAll(dir)
+		return c.fail(output.CodeInternal, "write the agent's hook configuration: "+err.Error(), "pairmux new --no-agent-hooks ...")
 	}
 
 	// A program terminal's command is held until the journal is capturing and
@@ -334,7 +368,8 @@ func (c *Ctx) cmdNew(args []string) int {
 	// is exactly the cost this avoids. A failure is not fatal — classification
 	// falls back to reading the wording of the prompt, as it always did.
 	paneTTY, _ := c.Mux.PaneTTY(paneID)
-	meta := core.Meta{Name: name, PaneID: paneID, Tty: paneTTY, Shell: metaShell, Mode: mode, Socket: c.Mux.SocketName(), CreatedAt: time.Now().UTC(), Cwd: metaCwd, NoLog: noLog}
+	meta := core.Meta{Name: name, PaneID: paneID, Tty: paneTTY, Shell: metaShell, Mode: mode, Socket: c.Mux.SocketName(), CreatedAt: time.Now().UTC(), Cwd: metaCwd, NoLog: noLog,
+		Agent: agent.tool, AgentHooks: agent.hooks, AgentStarts: agent.starts}
 	if err := j.WriteMeta(meta); err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
@@ -383,6 +418,9 @@ func (c *Ctx) cmdNew(args []string) int {
 		if holdOutput && current.Alive {
 			next = append(next, fmt.Sprintf("its output is held until a client attaches: pairmux attach %s --stream", name))
 		}
+		if agent.tool != "" && current.Alive {
+			next = append(next, agent.next(name)...)
+		}
 		if noLog {
 			next = append(next, noLogNext(name, current.Alive)...)
 		} else {
@@ -391,6 +429,7 @@ func (c *Ctx) cmdNew(args []string) int {
 		keepPane = true
 		e := output.Envelope{Status: string(status), Terminal: name, Mode: string(effMode), Next: next}
 		describeTerminal(&e, current)
+		e.Agent = agentInfo(meta, current.Alive, j)
 		return c.emit(e)
 	}
 	next = append(next, fmt.Sprintf("pairmux run %s \"echo hello\"", name))
@@ -910,6 +949,9 @@ func (c *Ctx) cmdPeek(args []string) int {
 		Status: string(status), Terminal: name, Mode: string(term.Mode),
 		Output: body, Truncated: trunc, Notes: readUnseenNotes(j),
 		Next: appendGuard(next, j, name),
+		// What ls says of the terminal's agent, for a caller that watches
+		// one terminal and has no use for the list.
+		Agent: agentInfo(term.Meta, term.Alive, j),
 	}
 	describeTerminal(&e, term)
 	return c.emit(e)
@@ -1324,6 +1366,7 @@ const journalSizeGuard = 256 << 20
 // outgrown the guard threshold. The rotation it suggests archives the old
 // journal as "<name>.prev"; prune is what actually returns the disk.
 func appendGuard(next []string, j *journal.Journal, name string) []string {
+	next = agentHints(next, j, name)
 	size := j.Size()
 	if size <= journalSizeGuard {
 		return next

@@ -11,7 +11,8 @@ resumed execution and shell completion can also end a handoff without a note.
   terminals, note, send, read output history and activity, run any command with readable output.
   Agents never launch it; to point the human at it, say "run `pairmux ls`".
 - **`pairmux watch`**: live dashboard (status, lock holder, command, last activity). `!!` means
-  awaiting-input, `xx` dead; `Ctrl-C` quits. The human operates the dashboard.
+  awaiting-input, `xx` dead; `Ctrl-C` quits. The human operates the dashboard. v1.12.0+: a coding
+  agent's row ends in `[claude working]`, `[codex idle]` or `[agy blocked]`, and `blocked` is `!!` too.
 - **`pairmux attach [name]`**: human takes the live pane. Detach with `Ctrl-b d` (tmux's configured
   binding; fixed on built-in). Built-in `Ctrl-b Ctrl-b` sends a literal `Ctrl-b`. tmux attachment
   refuses to nest inside tmux; built-in attachment works inside tmux, but not inside its own pane.

@@ -300,6 +300,11 @@ printf 'PATH=/usr/bin:/bin\0HOME=/home/me\0TERM=xterm-256color\0API_KEY=%s\0' "$
 - `--env-stdin` makes the NUL-separated records on stdin its environment, so the key never appears
   in argv or in a file; `--bare` keeps pairmux's own variables out, so the program behaves as it
   would outside pairmux. Together, the environment is exactly the records.
+- To get [agent turn events](../cli-reference.md#agent-hooks) with `--bare`, add `--agent-hooks`
+  (v1.12.0+). In this mode pairmux only adds flags. It leaves the host's arguments and the
+  files they name untouched. Claude Code 2.1.76 or newer loads a plugin from the terminal's
+  state directory through `--plugin-dir`, keeping the original `--settings` path across
+  restarts. A bare agy launch with its own `--settings` gets no hooks.
 - `--no-log` keeps nothing it prints on disk; watch it with `peek --screen`, `wait --stable` or
   `attach`.
 

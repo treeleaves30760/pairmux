@@ -1,0 +1,226 @@
+// Command fakeagent stands in for a coding agent's terminal UI in pairmux's
+// integration tests. Built under the name claude or codex, it takes the hook
+// configuration pairmux installs the way that CLI does and behaves like its
+// input box: it asks for bracketed paste, shows what is pasted or typed, and
+// on Enter "answers", running the hooks a real turn would run.
+//
+// What it is told to do is in the message itself, so a test needs no side
+// channel: SLOW makes the turn take a while, NEEDS-PERMISSION stops it at a
+// prompt until y is pressed. Started with --dialog it first shows a dialog
+// that takes no text and is dismissed by Enter, as a trust prompt is.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	pasteStart = "\x1b[200~"
+	pasteEnd   = "\x1b[201~"
+)
+
+type agent struct {
+	tool     string
+	hooks    map[string][]string // claude: event -> shell commands
+	notify   []string            // codex: the notify program's argv
+	dialog   bool
+	turns    int
+	composer strings.Builder
+}
+
+func main() {
+	a := &agent{tool: strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"), hooks: map[string][]string{}}
+	args := os.Args[1:]
+	if len(args) == 1 && args[0] == "--version" {
+		if a.tool == "claude" {
+			fmt.Println("2.1.351 (Claude Code)")
+		} else {
+			fmt.Println("codex-cli 0.176.0") // this fake speaks only notify
+		}
+		return
+	}
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--dialog":
+			a.dialog = true
+		case args[i] == "--plugin-dir" && i+1 < len(args):
+			a.readPlugin(args[i+1])
+			i++
+		case args[i] == "-c" && i+1 < len(args):
+			if v, ok := strings.CutPrefix(args[i+1], "notify="); ok {
+				// The value is a TOML array of basic strings, which pairmux
+				// writes in the subset that is also JSON.
+				_ = json.Unmarshal([]byte(v), &a.notify)
+			}
+			i++
+		}
+	}
+	stty := exec.Command("stty", "raw", "-echo")
+	stty.Stdin = os.Stdin
+	_ = stty.Run()
+
+	fmt.Print("\x1b[?2004h", a.tool, " ready\r\n")
+	if a.dialog {
+		fmt.Print("Trust this folder?\r\n> 1. Yes   2. No\r\n")
+	} else {
+		a.prompt()
+	}
+	a.loop()
+}
+
+func (a *agent) readPlugin(dir string) {
+	if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "plugin.json")); err != nil {
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "hooks", "hooks.json"))
+	if err != nil {
+		return
+	}
+	var doc struct {
+		Hooks map[string][]struct {
+			Hooks []struct{ Command string }
+		}
+	}
+	if json.Unmarshal(b, &doc) != nil {
+		return
+	}
+	for ev, groups := range doc.Hooks {
+		for _, g := range groups {
+			for _, h := range g.Hooks {
+				a.hooks[ev] = append(a.hooks[ev], h.Command)
+			}
+		}
+	}
+}
+
+func (a *agent) prompt() { fmt.Print("\r\n> ") }
+
+// hook runs the commands registered for a Claude Code hook event, each with
+// the payload on stdin, and waits for them as Claude Code does.
+func (a *agent) hook(event string, payload map[string]any) {
+	payload["hook_event_name"] = event
+	body, _ := json.Marshal(payload)
+	for _, command := range a.hooks[event] {
+		cmd := exec.Command("/bin/sh", "-c", command)
+		cmd.Stdin = bytes.NewReader(body)
+		_ = cmd.Run()
+	}
+}
+
+// notifyTurn runs Codex's notify program with the payload as its last
+// argument.
+func (a *agent) notifyTurn(input, reply string) {
+	if len(a.notify) == 0 {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{
+		"type": "agent-turn-complete", "thread-id": "thread-1", "turn-id": fmt.Sprintf("turn-%d", a.turns),
+		"input-messages": []string{input}, "last-assistant-message": reply,
+	})
+	_ = exec.Command(a.notify[0], append(a.notify[1:], string(body))...).Run()
+}
+
+func (a *agent) loop() {
+	in := make([]byte, 0, 4096)
+	buf := make([]byte, 4096)
+	awaitingPermission := make(chan struct{}, 1)
+	var blocked bool
+	for {
+		n, err := os.Stdin.Read(buf)
+		if err != nil {
+			return
+		}
+		in = append(in, buf[:n]...)
+		for len(in) > 0 {
+			switch {
+			case bytes.HasPrefix(in, []byte(pasteStart)):
+				end := bytes.Index(in, []byte(pasteEnd))
+				if end < 0 {
+					goto more // the rest of the paste is still coming
+				}
+				text := string(in[len(pasteStart):end])
+				in = in[end+len(pasteEnd):]
+				if a.dialog || blocked {
+					continue // a dialog takes no text
+				}
+				a.composer.WriteString(text)
+				fmt.Print(strings.ReplaceAll(text, "\n", "\r\n  "))
+			case in[0] == 0x1b && len(in) < len(pasteStart) && bytes.HasPrefix([]byte(pasteStart), in):
+				goto more // a marker split across reads
+			case in[0] == 0x03:
+				return
+			case in[0] == '\r':
+				in = in[1:]
+				switch {
+				case a.dialog:
+					a.dialog = false
+					fmt.Print("DIALOG-ACCEPTED\r\n")
+					a.prompt()
+				case blocked:
+				case a.composer.Len() > 0:
+					text := a.composer.String()
+					a.composer.Reset()
+					blocked = strings.Contains(text, "NEEDS-PERMISSION")
+					go a.turn(text, awaitingPermission, &blocked)
+				}
+			default:
+				c := in[0]
+				in = in[1:]
+				if blocked {
+					if c == 'y' {
+						awaitingPermission <- struct{}{}
+					}
+					continue
+				}
+				if a.dialog {
+					continue
+				}
+				a.composer.WriteByte(c)
+				_, _ = os.Stdout.Write([]byte{c})
+			}
+		}
+	more:
+	}
+}
+
+// turn is one turn of the agent: the hooks a real CLI would run around it,
+// and a reply made of the message's last line.
+func (a *agent) turn(text string, permission <-chan struct{}, blocked *bool) {
+	a.turns++
+	fmt.Print("\r\n")
+	a.hook("UserPromptSubmit", map[string]any{"prompt": text})
+	if a.tool == "codex" && a.turns == 1 {
+		// Codex names the thread in a turn of its own, reported like any other.
+		a.notifyTurn("Generate a concise title", `{"title":"A test thread"}`)
+	}
+	if strings.Contains(text, "SLOW") {
+		for i := 0; i < 15; i++ {
+			fmt.Print(".")
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if strings.Contains(text, "NEEDS-PERMISSION") {
+		fmt.Print("Allow the tool? [y/n] ")
+		// As Claude Code does: once as the prompt is drawn, and again in a
+		// notification (seconds later, there).
+		a.hook("PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "make deploy"}})
+		a.hook("Notification", map[string]any{"notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash"})
+		<-permission
+		*blocked = false
+		fmt.Print("allowed\r\n")
+		a.hook("PostToolUse", map[string]any{"tool_name": "Bash"})
+	}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	reply := "DONE: " + strings.TrimSpace(lines[len(lines)-1])
+	fmt.Print(strings.ReplaceAll(reply, "\n", "\r\n"), "\r\n")
+	a.hook("Stop", map[string]any{"last_assistant_message": reply, "stop_hook_active": false})
+	a.notifyTurn(text, reply)
+	a.prompt()
+}

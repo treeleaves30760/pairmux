@@ -529,6 +529,8 @@ func (s *Server) handle(req request) response {
 		return response{OK: true}
 	case opSendBytes:
 		return p.sendBytes(req)
+	case opSendPaste:
+		return p.sendPaste(req)
 	case "capture":
 		p.mu.Lock()
 		text := p.scr.Capture(req.History)

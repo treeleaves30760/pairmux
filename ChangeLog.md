@@ -7,8 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Agents driving other coding agents get a channel that works: `ask` sends a message to the agent in
+a terminal and returns the agent's own final message, with the turn's end reported by the agent's
+CLI rather than guessed from the screen. A person who attaches to a terminal is shown how to get
+help: `Ctrl-b ?` lists the keys.
+
 ### Added
 
+- **`pairmux ask <name> <text...>` and `pairmux tell <name> <text...>`.** `tell` delivers a message
+  to the coding agent in a terminal so that it arrives: as one bracketed paste, with Enter pressed
+  only once the screen shows the text (or the CLI's `[Pasted …]` placeholder) in an input box. It
+  answers `delivered` (the agent's CLI confirmed the turn started), `sent`, or `pasted` when the
+  text never showed — a dialog is in the way — and Enter was therefore not pressed. `ask` is `tell`
+  followed by `wait --turn`: one call that returns the agent's final message as `output`.
+  `--file F` (`-` for stdin) reads a long message from a file. The first message to a terminal
+  begins with one paragraph telling the agent which pairmux terminal it is in and to start its
+  final message with `DONE`, `BLOCKED` or `QUESTION` (`--no-brief` omits it). A message for an
+  agent that is mid-turn or stopped at a permission prompt is refused with `E_BUSY` — there the
+  text would be taken as the answer to the prompt — unless `--steer` sends it on purpose. A
+  message of a few letters (`ok`, `1`) counts as shown only at the end of a new line, the way an
+  input box shows it: a clock that moved on a dialog's screen is not it. Why not
+  `send --text S --enter`: measured against the current CLIs, Codex never submits text typed that
+  way and Claude Code swallows the Enter after long or multi-line text.
+- **`wait --turn` waits for an agent's turn to end.** It returns `turn-end` with the final message
+  and `duration_ms`, `turn-failed`, or `blocked` with the prompt's text when the agent stopped to
+  ask for permission. The latest turn that ended since the driver's last input returns at once;
+  when the agent has gone on into another turn by itself, the wait is for that one, and `next`
+  says how many earlier turns ended. Given several terminals it returns the first to finish and
+  names the rest in `next`. A long message is cut in the middle and `truncated.get_full` names the file that holds all of it. On a
+  terminal without hooks it falls back to the screen holding still for two seconds, and says so.
+- **`new` gives a coding agent's CLI hooks for that one run.** The command recognises `claude`,
+  `codex` and `agy` after `--` or in a simple `--cmd` line, including behind `alc`, `env`,
+  `exec` and `NAME=value`. Claude Code 2.1.76 or newer loads a plugin from the terminal's
+  state directory through `--plugin-dir`. The caller's `--settings` and other `--plugin-dir`
+  flags stay in place, so a host can update its settings file while the session runs. A
+  permission prompt is reported as Claude Code draws it (its `PermissionRequest` hook, about
+  six seconds ahead of its notification) with the tool and the command or file it asks for.
+  On Unix, a directly launched Codex 0.177.3+ reports turn starts, permission prompts,
+  resumption, turn ends and interrupts. For that run, pairmux marks only its own five
+  hooks as reviewed and writes nothing to `config.toml`. It keeps
+  `-c notify=…` as a fallback, chains the user's configured `notify` program and records each
+  turn end once. For agy, pairmux adds a `statusLine` command stacked on the default.
+  The hooks run `pairmux hook <tool> <event>`, which
+  records `turn_start`, `turn_end` and `turn_blocked` events on the terminal and keeps each final
+  message in `<terminal dir>/turns/`. Nothing is written outside the terminal's state directory,
+  and the user's own hooks keep running. The reply carries
+  `"agent":{"tool":…,"hooks":"active"|"none"}`; `ls` shows `[claude working]`, `[codex idle]`,
+  `[agy blocked]` and its JSON rows carry `agent.state`; `peek --json` carries the same `agent`
+  object, for a host that polls one terminal. `watch` shows the same label at the end of a row
+  and flags an agent stopped at a permission prompt with `!!`. `--no-agent-hooks` and
+  `PAIRMUX_AGENT_HOOKS=0` start the program exactly as given. So does `--bare` by default.
+  With `--bare --agent-hooks`, pairmux only adds flags. It never replaces or rewrites a host
+  argument, touches the files those arguments name or adds environment variables. A bare
+  agy launch with its own `--settings` therefore gets no hooks. With `--no-log`, hooks
+  record turn events without the agent's words.
+- **MCP: `pairmux_ask`, and `turn` on `pairmux_wait`.** `pairmux_ask` takes `terminal`, `message`,
+  `wait` (false returns once the message is delivered), `steer` and `timeout`.
+- **`mux.Paster`.** Both backends can paste text as a bracketed paste when, and only when, the
+  program in the pane asked for bracketed paste: the built-in server through a new `send-paste`
+  operation, tmux through `paste-buffer -p` after reading `#{bracket_paste_flag}`. A tmux before
+  3.7 has no such format: there `paste-buffer -p` still adds the markers only for a program that
+  asked, and `tell` looks for the text on the screen before pressing Enter either way. An older
+  built-in server types the text as before.
 - **`pairmux attach` shows how to get help and detach.** On the built-in backend the hint
   disappears after four seconds or on the first key. Press `Ctrl-b ?` for help, `Ctrl-b n` to
   leave a note, `Ctrl-b s` for the session manager, or `Ctrl-b r` to redraw. These keys also
@@ -31,6 +91,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   five seconds.
 - **`pairmux note NAME` prompts for one line when stdin and stdout are terminals.** An empty
   line cancels. Scripts can still pass the message on the command line.
+
+### Changed
+
+- **Next steps for a terminal that runs a coding agent point at `ask`.** `peek` and `wait` used to
+  suggest `pairmux send <name> --text ... --enter` there.
+
+### Known limits
+
+- Older Codex versions, Windows, launches through `alc`, an unknown version or caller-supplied
+  `-c hooks.*` settings leave Codex with `notify` alone. It reports only completed turns.
+  `tell` treats it as busy after a message while the screen keeps moving. On `timeout`, use
+  `peek --screen` to check for prompts. Even with native hooks, Codex's own question dialog
+  can go unreported. Pressing Esc during a turn or refusing a permission request with native
+  hooks ends the turn with `turn-failed` and an interruption notice.
+- If a future Codex shows **Hooks need review** under pairmux, choose **Continue without trusting**.
+  Turn ends still arrive through `notify`. Set `PAIRMUX_CODEX_HOOKS=notify` for subsequent
+  launches to skip native hooks.
+- A Claude Code permission request that a human refuses in the pane ends the turn without an
+  event: the terminal stays `blocked` until the next message (`tell --steer`).
+- Claude Code does not say which tool call a permission prompt belongs to. When it runs several
+  at once, another one finishing is taken as the prompt having been answered.
+- On Windows only Codex gets turn reporting (`new -- codex`). The hook commands pairmux
+  writes for Claude Code and agy require `sh`.
+- A terminal keeps the final messages of its latest 200 turns as files; an older turn keeps the
+  first 400 bytes in its event.
+- Terminals created by `alc` are `--bare`, so they have no hooks until `alc` passes
+  `--agent-hooks`.
 
 ## [1.11.0] - 2026-12-09
 

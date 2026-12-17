@@ -315,7 +315,18 @@ func rowChanges(a, b output.TerminalRow) []string {
 	if approvalID(a.Approval) != approvalID(b.Approval) {
 		out = append(out, "approval")
 	}
+	if agentLabel(a.Agent) != agentLabel(b.Agent) {
+		out = append(out, "agent")
+	}
 	return out
+}
+
+// agentLabel identifies a row's agent and its state for change detection.
+func agentLabel(a *output.AgentInfo) string {
+	if a == nil {
+		return ""
+	}
+	return a.Tool + "/" + a.Hooks + "/" + a.State
 }
 
 // approvalID identifies a row's pending request for change detection; an

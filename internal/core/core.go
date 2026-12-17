@@ -61,6 +61,17 @@ const (
 	// it marks the agent acting: the notes delivered with that reply are seen.
 	// The decision itself is an EvNote carrying Decision.
 	EvApproval EventType = "approval"
+	// EvTurnStart, EvTurnEnd and EvTurnBlocked are what a coding agent's own
+	// CLI says about its turns, through the hooks new installs for the run
+	// (pairmux hook): the agent took a prompt, finished answering it, or
+	// stopped to ask for a permission. Tool names the CLI. A turn end carries
+	// the start of the agent's final message in Text and, in File, the file
+	// in the terminal's directory holding all of it; Reason says why a turn
+	// ended when it did not simply finish. A blocked turn carries the CLI's
+	// own wording of what it asks.
+	EvTurnStart   EventType = "turn_start"
+	EvTurnEnd     EventType = "turn_end"
+	EvTurnBlocked EventType = "turn_blocked"
 )
 
 // Event is one line of index.jsonl.
@@ -74,6 +85,14 @@ type Event struct {
 	// Decision marks an EvNote as a human's answer to an approval request:
 	// "approved" or "denied". Empty on every other event.
 	Decision string `json:"decision,omitempty"`
+	// Tool, Turn, File and Reason belong to the turn events (see EvTurnEnd):
+	// the agent CLI that reported, its own id of the turn when it gives one,
+	// the file holding the whole final message, and why the turn ended
+	// ("error", "interrupted") when it did not complete.
+	Tool   string `json:"tool,omitempty"`
+	Turn   string `json:"turn,omitempty"`
+	File   string `json:"file,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // Meta is meta.json for one terminal.
@@ -98,4 +117,13 @@ type Meta struct {
 	// written to disk, so commands that read the output history (peek's
 	// tail, log, wait --pattern/--idle) have nothing to read and say so.
 	NoLog bool `json:"no_log,omitempty"`
+	// Agent names the coding agent CLI the terminal was started on (claude,
+	// codex, agy) when new recognised its program, and AgentHooks whether
+	// that run reports its turns to pairmux: "active", or "none" when no
+	// hooks could be installed for it. Both empty for any other terminal.
+	Agent      string `json:"agent,omitempty"`
+	AgentHooks string `json:"agent_hooks,omitempty"`
+	// AgentStarts distinguishes hooks that report starts and prompts from
+	// Codex's notify alone. Older terminals lack it even for Claude and agy.
+	AgentStarts bool `json:"agent_starts,omitempty"`
 }
