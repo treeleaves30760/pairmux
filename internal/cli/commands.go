@@ -603,11 +603,8 @@ func (c *Ctx) cmdRun(args []string) int {
 	}
 	defer release()
 
-	// Snapshot unseen notes BEFORE the settlement scan below writes anything:
-	// settlement appends an EvCmdEnd stamped now, which would otherwise eclipse
-	// a note that arrived while the previous command was still unsettled (e.g.
-	// the human answered a prompt in the pane, then left a note). Notes
-	// appended after this point are merged in at envelope time.
+	// Snapshot unseen notes before settlement appends an EvCmdEnd that
+	// would mark them seen. Merge in later notes when building the reply.
 	baseEvents, notes := notesBaseline(j)
 
 	bounded := shellhooks.SentinelHasBoundary(term.Meta.Shell)

@@ -644,7 +644,7 @@ func TestAuthorizationReaders(t *testing.T) {
 	t0 := time.Now()
 	auth := core.Event{TS: t0.Add(time.Second), Type: core.EvAuthorization, Decision: "approved", Text: "approved by a human: echo hi"}
 	evs := []core.Event{{TS: t0, Type: core.EvCmdStart, CmdID: 1}, {TS: t0, Type: core.EvTurnBlocked}, auth}
-	if _, ok := latestUnseenNoteEvent(evs); ok || !lastActedOn(evs).IsZero() || lastSentIndex(evs) != -1 || heldAfterEvents(evs, 1) {
+	if _, ok := latestUnseenNoteEvent(evs); ok || lastActionIndex(evs) != -1 || heldAfterEvents(evs, 1) {
 		t.Fatalf("authorization was treated as a note, action or new hold")
 	}
 	if _, ok := blockedNow(evs); !ok {

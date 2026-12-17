@@ -606,8 +606,8 @@ func TestNoteUsage(t *testing.T) {
 
 // TestNotesSurviveLazySettlement reproduces the acceptance ordering: a prior
 // command's cmd_start, a human note left while it was unsettled, then run's
-// settlement appending cmd_end with a fresh timestamp. The note must still
-// surface via the baseline-before-settlement collection cmdRun uses.
+// settlement appending cmd_end. Taking a baseline before settlement lets
+// cmdRun return the note in its reply.
 func TestNotesSurviveLazySettlement(t *testing.T) {
 	j, err := journal.Open(t.TempDir())
 	if err != nil {
@@ -631,12 +631,11 @@ func TestNotesSurviveLazySettlement(t *testing.T) {
 		t.Fatalf("baseline notes = %v", notes)
 	}
 
-	// ...then settlement appends cmd_end stamped now.
+	// ...then settlement appends cmd_end.
 	ec := 0
 	must(j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: 1, ExitCode: &ec}))
 
-	// The eclipse this fix addresses: a post-settlement TS-based collection
-	// misses the note entirely...
+	// Reading only after settlement misses the note entirely...
 	if got := readUnseenNotes(j); len(got) != 0 {
 		t.Fatalf("precondition: settlement cmd_end should eclipse the note for late collectors, got %v", got)
 	}

@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `.log.1`. On Unix a new server reconnects its log if the previous server removed it.
   If archiving fails, startup continues and keeps the newest 2 MiB of logs larger than 4 MiB.
   `pairmux doctor` shows the current and previous log paths when they exist.
+- **Notes stay visible when the clock repeats or moves backwards.** `wait --human` now
+  finds an approval decision or delivery warning recorded just after an action, even
+  when both share a timestamp. `peek`, `ls` and the TUI use the same journal order.
 - **A partially delivered approval cannot be approved again.** If a write may have reached the
   terminal, pairmux leaves the request cleared and warns the person and the waiting agent to
   inspect the screen. Denial and withdrawal wake the agent only after the request is cleared.

@@ -42,9 +42,8 @@ func (t *waitTarget) settleReply(e *output.Envelope) {
 // pending command is re-read under the lock, so several subscribers woken by
 // the one mark record it once.
 //
-// The cmd_end is stamped now, which closes every note left before it (see
-// lastActedOn). Those notes are returned so the envelope that reports the
-// completion delivers them, as run's envelope does after its own settlement.
+// Appending cmd_end marks all earlier notes seen. Snapshot the unseen
+// notes first so the completion reply can deliver them, as run does.
 func settleReported(j *journal.Journal, cmdID int, res detect.RunResult) ([]string, error) {
 	release, err := j.AcquireWriteLock()
 	if errors.Is(err, journal.ErrLocked) {

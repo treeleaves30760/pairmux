@@ -293,9 +293,9 @@ func activityLines(n treeNode) []string {
 	if len(evs) == 0 {
 		return append(out, "no activity recorded")
 	}
-	acted := lastActedOn(evs)
+	last := lastActionIndex(evs)
 	starts := map[int]time.Time{}
-	for _, ev := range evs {
+	for i, ev := range evs {
 		ts := stamp(ev.TS)
 		switch ev.Type {
 		case core.EvCreated:
@@ -319,7 +319,7 @@ func activityLines(n treeNode) []string {
 			out = append(out, fmt.Sprintf("%s    ↳ #%d %s", ts, ev.CmdID, res))
 		case core.EvNote:
 			seen := ""
-			if acted.IsZero() || ev.TS.After(acted) {
+			if i > last {
 				seen = "   (not seen by its agent yet)"
 			}
 			out = append(out, ts+"  ✉ note: "+ev.Text+seen)
