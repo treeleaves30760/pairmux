@@ -164,13 +164,7 @@ func reasonOr(reason, pattern string) string {
 
 // failApproval is fail with the policy match attached.
 func (c *Ctx) failApproval(code, msg, hint string, info *output.Approval) int {
-	e := output.Envelope{Status: "error", Error: &output.ErrInfo{Code: code, Message: msg, Hint: hint}, Approval: info}
-	c.rewriteAliases(&e)
-	if e.Error.Hint != "" {
-		e.Next = []string{e.Error.Hint}
-	}
-	output.Emit(c.Stdout, c.JSON, e)
-	return 1
+	return c.emit(output.Envelope{Status: "error", Error: &output.ErrInfo{Code: code, Message: msg, Hint: hint}, Approval: info})
 }
 
 // requestInfo renders a stored request for an envelope or a listing row.

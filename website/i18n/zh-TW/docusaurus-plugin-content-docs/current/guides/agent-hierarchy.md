@@ -56,8 +56,8 @@ pairmux kill api/tests
 ```
 
 回應也沿用相同的路徑。`terminal` 會是 `api/tests`，`next` 建議的每個指令也都會指定
-`api/tests`，照著做就不會跑錯層。一次 `wait` 可以指定**同一層**的多個終端機
-（`wait api/tests,api/lint`）。不同層的終端機要分開等。
+`api/tests`，照著做就不會跑錯層。每次執行 `wait`、`tell` 或 `ask`，都可以指定**同一層**的多個終端機，
+例如 `wait api/tests,api/lint --done --all`。不同層的終端機要分開下指令。
 
 ## 和 worker 對話 {#talking-to-a-worker}
 
@@ -82,6 +82,11 @@ pairmux wait a,b --turn --timeout 30m
 worker 的畫面。兩則訊息都送出後，`wait` 會在 `terminal` 欄位指出哪個 worker 最先完成或需要你決定。
 如果先收到 `a` 的 `turn-end`，請用 `pairmux wait b --turn` 收取另一個回答。讀過的回答在下次輸入前
 仍可取得。收到 `timeout` 時，先查看畫面，再繼續等。
+
+要一次收齊兩個回答，在等待回合結束的指令裡加上 `--all` 即可。
+要問兩個模型同一個問題，可以用 `pairmux ask a,b "Which empty-list cases are missing?"`。
+無論用哪種方式，都請依照指定終端機的順序逐一查看 `results` 裡的回答。
+如何運用這些回答，請看[協調工作的範例](#a-coordinator-recipe)。
 
 `blocked` 表示 agent CLI 正在等你做決定。請讀取 `output`，並用 `peek NAME --screen` 查看畫面。
 只回答你有權處理的提示。需要交給人類時，用 `wait NAME --human --notify` 交接，
@@ -157,18 +162,56 @@ pairmux peek lead --screen
 pairmux ask lead "Use pairmux workers for the /users API and web view. Verify both changes." --timeout 30m
 ```
 
-在 `lead` 裡，每個目錄各啟動一個 worker，並檢查兩邊的畫面。
-你可以在第二個終端機用 `pairmux tui` 觀看。
+在 `lead` 裡，從同一份工作樹的兩個不同目錄各啟動一個負責實作的 worker，
+再從儲存庫根目錄啟動第三個 worker，讓它只做審查，不修改檔案。
+交付工作前，逐一查看各終端機的畫面，確認用的是預期的模型、已經登入，而且輸入框已就緒。
 
 ```bash
 pairmux new --name api --cwd ./services/api --size 160x200 -- codex
-pairmux new --name web --cwd ./web --size 160x200 -- claude
+pairmux new --name web --cwd ./web --size 160x200 -- agy
+pairmux new --name review --size 160x200 -- claude
 pairmux peek api --screen
 pairmux peek web --screen
-pairmux tell api "Implement GET /users and test it. Include the commands and results."
-pairmux tell web "Build the /users view. Include a test for an empty response."
-pairmux wait api,web --turn --timeout 30m
+pairmux peek review --screen
 ```
+
+將以下內容存成 `brief.md`。第一則訊息會告訴每個 worker 自己的終端機名稱，
+所以一個檔案就能分派不同的工作。兩個 worker 修改程式碼時，負責審查的 worker 會讀取
+已提交的版本，避免審查到改了一半的檔案。
+
+```text
+Use your terminal name to pick one job. Do not commit.
+api   Implement GET /users in services/api. An empty result must be a JSON array.
+web   Build the users view in web. Show an empty state when the array is empty.
+review   Read the API and client at HEAD with git show. Identify one failure case
+         for each implementer. Label findings api and web. Do not edit files.
+Implementers, stay in your directory. Run the affected tests and give the results.
+```
+
+```bash
+pairmux --json tell api,web,review --file brief.md
+# 確認三列都顯示 delivered 或 sent 後，再開始等待
+pairmux --json wait api,web,review --turn --all --timeout 30m
+```
+
+即使發生錯誤，也請讀完 `results` 裡的三筆結果。假設 `review` 已經回答，`web` 停下來等候核准，
+而 `api` 還在工作，回應就會指出 `web` 的狀態是 `blocked`。請保留審查結果，並在授權範圍內處理
+權限提示。做出決定後，用 `wait web --turn` 繼續等。最外層的 `next` 也會列出只等 `api` 的指令。
+不要因為少了一個回答，就把工作說明重送給所有 worker。
+
+假設審查時發現，API 會把 nil slice 序列化成 `null`，而用戶端重新整理後仍會顯示一筆舊資料。
+請先逐一確認這兩個問題，再分別交給負責實作的 worker 處理，並收齊新的回答。
+
+```bash
+pairmux tell api "Review found a nil slice can encode as null. Return [] and test the response body."
+pairmux tell web "Review found stale rows after refresh. Test a populated list followed by [] and fix it."
+# 確認兩則訊息都已送出後，再開始等待。
+pairmux wait api,web --turn --all --timeout 30m
+```
+
+回報前，請檢查修改過的檔案和測試結果。若使用的版本還不支援 `--all`，請分別用 `tell`
+交付工作給每個 worker，再用 `wait api,web --turn` 收取第一個回答，然後依照 `next`
+的提示等另一個 worker 回答。
 
 `api` 這個 worker 可以用自己的 shell 終端機跑測試，再把結果寫進給 `lead` 的最後一則訊息。
 lead 也能直接用 `pairmux peek api/tests` 查看協助測試的終端機。

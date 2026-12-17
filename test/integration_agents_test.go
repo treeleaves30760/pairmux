@@ -319,3 +319,111 @@ func TestBareAgentHooks(t *testing.T) {
 		t.Fatalf("both flags: code=%d env=%+v", code, env)
 	}
 }
+
+// The same fake agents and assertions run with tmux and PAIRMUX_IT_BACKEND=builtin.
+func TestGatherAgents(t *testing.T) {
+	e := newEnv(t, "")
+	newAgent(t, e, "cc", "claude")
+	newAgent(t, e, "cx", "codex")
+
+	brief := filepath.Join(t.TempDir(), "brief.md")
+	if err := os.WriteFile(brief, []byte("first line\nFINAL-SHARED\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An extra word must not silently expand the recipients of a file.
+	bad, code := pmx(t, e, "tell", "cc", "cx", "--file", brief)
+	if code != 1 || bad.Error == nil || bad.Error.Code != output.CodeBadArgs {
+		t.Fatalf("mixed message and file: code=%d env=%+v", code, bad)
+	}
+	sent, code := pmx(t, e, "tell", "cc,cx,cc", "--file", brief)
+	if code != 0 || !sent.OK || sent.Status != "sent" || len(sent.Results) != 2 ||
+		sent.Results[0].Status != "delivered" || sent.Results[1].Status != "sent" {
+		t.Fatalf("tell: code=%d env=%+v", code, sent)
+	}
+	got, code := pmx(t, e, "wait", "cx", "cc", "--turn", "--all", "--timeout", "30s")
+	if code != 0 || got.Status != "gathered" || len(got.Results) != 2 ||
+		got.Results[0].Terminal != "cx" || got.Results[1].Terminal != "cc" {
+		t.Fatalf("wait: code=%d env=%+v", code, got)
+	}
+	for _, row := range got.Results {
+		if row.Status != "turn-end" || row.Output != "DONE: FINAL-SHARED" {
+			t.Fatalf("result: %+v", row)
+		}
+		screen := waitScreen(t, e, row.Terminal, "DONE: FINAL-SHARED")
+		if !strings.Contains(screen, `[pairmux] You are in pairmux terminal "`+row.Terminal+`"`) {
+			t.Errorf("wrong brief on %s:\n%s", row.Terminal, screen)
+		}
+	}
+
+	// The next message must supersede both earlier turn ends.
+	got, code = pmx(t, e, "ask", "cc,cx", "--timeout", "30s", "SLOW FINAL-SECOND")
+	if code != 0 || got.Status != "gathered" || len(got.Results) != 2 {
+		t.Fatalf("ask: code=%d env=%+v", code, got)
+	}
+	for _, row := range got.Results {
+		if row.Output != "DONE: SLOW FINAL-SECOND" {
+			t.Fatalf("stale answer: %+v", row)
+		}
+		if got := strings.Count(eventTypes(readEvents(t, e, row.Terminal)), "sent"); got != 2 {
+			t.Fatalf("%s received %d messages, want 2", row.Terminal, got)
+		}
+	}
+	// An error on the first target cannot prevent the second receiving
+	// the new message, or erase its answer.
+	got, code = pmx(t, e, "ask", "absent", "cx", "--timeout", "30s", "--", "FINAL-THIRD")
+	if code != 1 || got.OK || got.Error == nil || got.Error.Code != output.CodeNoTerminal ||
+		len(got.Results) != 2 || got.Results[0].Status != "error" || got.Results[1].Output != "DONE: FINAL-THIRD" {
+		t.Fatalf("partial ask: code=%d env=%+v", code, got)
+	}
+}
+
+func TestGatherPromptAndTimeout(t *testing.T) {
+	e := newEnv(t, "")
+	newAgent(t, e, "cc", "claude")
+	newAgent(t, e, "cx", "codex")
+	newAgent(t, e, "other", "claude")
+	if got, code := pmx(t, e, "ask", "cx", "--timeout", "30s", "READY"); code != 0 || got.Output != "DONE: READY" {
+		t.Fatalf("first answer: code=%d env=%+v", code, got)
+	}
+	got, code := pmx(t, e, "wait", "cc,cx,other", "--turn", "--all", "--timeout", "50ms")
+	if code != 0 || got.Status != "timeout" || len(got.Results) != 3 || got.Results[1].Output != "DONE: READY" ||
+		!strings.Contains(strings.Join(got.Next, "|"), "pairmux wait cc,other --turn --all") {
+		t.Fatalf("partial timeout: code=%d env=%+v", code, got)
+	}
+	if sent, code := pmx(t, e, "tell", "cc", "NEEDS-PERMISSION"); code != 0 || sent.Status != "delivered" {
+		t.Fatalf("tell: code=%d env=%+v", code, sent)
+	}
+	got, code = pmx(t, e, "wait", "cc,cx,other", "--turn", "--all", "--timeout", "30s")
+	if code != 0 || got.Status != "blocked" || got.Terminal != "cc" || len(got.Results) != 3 ||
+		!strings.Contains(got.Results[0].Output, "Bash: make deploy") || got.Results[1].Output != "DONE: READY" ||
+		got.Results[2].Status != "waiting" || !strings.Contains(strings.Join(got.Next, "|"), "pairmux wait other --turn") {
+		t.Fatalf("prompt: code=%d env=%+v", code, got)
+	}
+	got, code = pmx(t, e, "tell", "cc,other", "--no-brief", "NEXT")
+	if code != 1 || got.OK || got.Error == nil || got.Error.Code != output.CodeBusy ||
+		len(got.Results) != 2 || got.Results[1].Status != "delivered" {
+		t.Fatalf("partial tell: code=%d env=%+v", code, got)
+	}
+	if _, code := pmx(t, e, "send", "cc", "--text", "y"); code != 0 {
+		t.Fatal("answering fake permission prompt")
+	}
+	got, code = pmx(t, e, "wait", "cc,other", "--turn", "--all", "--timeout", "30s")
+	if code != 0 || got.Status != "gathered" || len(got.Results) != 2 ||
+		got.Results[0].Output != "DONE: NEEDS-PERMISSION" || got.Results[1].Output != "DONE: NEXT" {
+		t.Fatalf("resumed: code=%d env=%+v", code, got)
+	}
+}
+
+func TestGatherSkipsUndeliveredPaste(t *testing.T) {
+	e := newEnv(t, "")
+	newAgent(t, e, "dg", "claude", "--dialog")
+	newAgent(t, e, "cx", "codex")
+	got, code := pmx(t, e, "ask", "dg,cx", "--timeout", "10s", "--no-brief", "FINAL-PASTE")
+	if code != 0 || !got.OK || got.Status != "pasted" || got.Terminal != "dg" || len(got.Results) != 2 ||
+		got.Results[0].Status != "pasted" || got.Results[1].Output != "DONE: FINAL-PASTE" {
+		t.Fatalf("partial paste: code=%d env=%+v", code, got)
+	}
+	if screen, _ := pmx(t, e, "peek", "dg", "--screen"); strings.Contains(screen.Output, "DIALOG-ACCEPTED") {
+		t.Fatalf("ask pressed Enter into a dialog:\n%s", screen.Output)
+	}
+}

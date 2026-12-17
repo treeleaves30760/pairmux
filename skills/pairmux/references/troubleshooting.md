@@ -33,6 +33,22 @@ On `E_BUSY`, pairmux does not queue the task. Inspect `ls`/`peek`/`log`, then us
 appropriate blocking wait (`--done --idle 800` for the current shell command) or another terminal.
 Do not build a sleep/retry polling loop. `ls` shows the holder pid inline.
 
+## Some workers are missing from a gather
+
+Read every `results` row, even on `ok:false`. Never resend the list. A delivery error,
+`pasted` or `pending-approval` has its own recovery steps. For an interrupted `ask` or
+`wait --all`, save completed answers and follow `next` for only the `waiting` workers.
+Handle `blocked` separately and resume that worker after the decision. On `turn-failed`
+or `dead` inspect the affected terminal before deciding how to proceed.
+
+If the wait fails, save the completed answers. A `waiting` row with an `error` still
+needs a wait. A failure to list the layer can leave the original `sent` or `delivered`
+rows in place. Follow the outer `next` without sending again.
+
+Use one comma list for `tell` or `ask`, as in `tell a,b --file brief.md`. If
+`pairmux wait --help` lacks `--all`, send one `tell` per worker and collect answers
+with `wait a,b --turn`, dropping each name as it answers.
+
 ## `pasted` — Enter was withheld (v1.12.0+)
 
 `tell` or `ask` could not see the paste appear. Run `pairmux peek worker --screen`. If the

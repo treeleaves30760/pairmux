@@ -186,6 +186,10 @@ pairmux tell agent "Fix just that case and run the affected tests."
 pairmux wait agent --turn --timeout 10m
 ```
 
+For several ready workers, use `pairmux ask a,b "Which test failed?"` or `pairmux tell a,b --file brief.md`
+and `pairmux wait a,b --turn --all`. Inspect every `results` row, especially a `stable` screen
+from a worker without hooks. See [Waiting on workers](hierarchy.md#waiting-on-workers).
+
 An agent UI may treat a burst from `send --text … --enter` as a paste and keep the Enter
 inside the composer. Codex left the message unsent in testing. Claude Code can do the same
 for long or multi-line text. With bracketed paste enabled, `tell` and `ask` paste once and

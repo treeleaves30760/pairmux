@@ -74,4 +74,6 @@ If a wait times out, look with `pairmux peek worker --screen` before sending mor
 
 With no active hooks, `wait --turn` falls back to two seconds of unchanged screen text by
 default. `ask` returns the settled screen. A motionless screen can also mean the agent is
-waiting for you.
+waiting for you. This fallback applies separately to each worker in a
+[multi-terminal wait](./cli-reference.md#wait). A `gathered` reply can contain both
+`turn-end` and `stable` entries. Check the latter on screen.

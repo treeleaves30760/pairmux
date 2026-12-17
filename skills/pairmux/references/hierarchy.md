@@ -74,9 +74,29 @@ pairmux tell web "Check how the users view handles an empty list. List affected 
 pairmux wait api,web --turn --timeout 30m
 ```
 
+To collect both replies together, use `pairmux wait api,web --turn --all --timeout 30m`.
+For the same question, `pairmux ask api,web "Which edge cases are missing?"` does both
+steps. A longer brief can assign roles by terminal name.
+
+```bash
+# brief.md assigns api and web separate files and asks review to inspect HEAD read-only.
+pairmux tell api,web,review --file brief.md
+# Once all three messages have been submitted
+pairmux wait api,web,review --turn --all --timeout 30m
+# After checking the reviewer's findings, pass each to its owner.
+pairmux tell api "A nil slice may encode as null. Test for [] and fix the response."
+pairmux tell web "Refresh can leave stale rows. Test a populated list followed by []."
+pairmux wait api,web --turn --all --timeout 30m
+```
+
+Read every `results` entry even on error. On `gathered`, verify each answer. A prompt,
+failed turn or dead worker ends the gather immediately and `terminal` says which one.
+Keep completed entries and use `next` to re-wait only on `waiting` rows, also on timeout.
+For a CLI without `--all`, use the first-answer form above and drop each answer as it arrives.
+
 - Check each delivery. `delivered` confirms a turn. `sent` means pairmux pressed Enter
   without confirmation. On `pasted` pairmux withheld Enter. Inspect `peek NAME --screen`.
-- `terminal` names the worker. On `turn-end` read `output`. On `turn-failed` inspect the error.
+- In a first-answer wait, `terminal` names the worker. On `turn-end` read `output`. On `turn-failed` inspect the error.
   Follow `next` to wait for the others. Waiting again on the same name repeats the answer
   until the next input or the agent's next turn. On `timeout` inspect the pane, then resume the
   wait without resending.

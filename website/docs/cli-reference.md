@@ -49,7 +49,8 @@ Journals live in an isolated hash per endpoint under `<root>/.sockets/`: for tmu
 
 ## The envelope schema
 
-Two fields are always present — `schema` and `ok`. Everything else is omitted when empty.
+The top-level envelope always includes `schema` and `ok`. Each `results` row omits both.
+Check its `status` and look for `error` to identify a failure on that terminal.
 
 | field | type | meaning |
 |-------|------|---------|
@@ -68,10 +69,11 @@ Two fields are always present — `schema` and `ok`. Everything else is omitted 
 | `output` | string | Shaped terminal output: carriage-returns collapsed and ANSI stripped. `run` and `log --cmd` also drop the echoed command. `ask` and `wait --turn` can return the agent's own message or a prompt. Non-terminal commands use it for text results, including the update's old/new version, source index, and installed path. |
 | `truncated` | object | Present when `output` was elided; see below. |
 | `terminals` | array | The `ls` listing (one object per terminal). |
+| `results` | array | One reply per distinct terminal in the order named, for `wait --all` and multi-terminal `tell` and `ask`. Each has `terminal`, `status` and its own reply fields. |
 | `notes` | array of string | Unseen messages left via `pairmux note` or `pairmux report`. |
 | `events` | array | Fleet changes from `events --wait`; see [events](#events). |
 | `export` | object | v1.8.0+: the file `export` wrote: `path`, `format`, `bytes`, `timing`, `duration_ms`, `events`/`frames`, `markers`, `from_offset`/`to_offset`, `redacted`, `masked` (matches per rule), `dropped_sequences`. See [export](#export-v180). |
-| `approval` | object | v1.8.0+: a command an [approval policy](guides/approval-policy.md) rule matched: `id`, `kind` (`run`, `send`, or `new`), `command` (the exact text), `action`, `rule`, `reason`, `source` (file:line), `requested_at`, `requester`, and on `approve` the `cmd_id` it was started as. On `run`/`send` with status `pending-approval`, on `ls` rows with a request waiting, on `approve`/`deny`, on `policy check`, and on an `E_POLICY` error. |
+| `approval` | object | v1.8.0+: a command an [approval policy](guides/approval-policy.md) rule matched: `id`, `kind` (`run`, `send`, or `new`), `command` (the exact text), `action`, `rule`, `reason`, `source` (file:line), `requested_at`, `requester`, and on `approve` the `cmd_id` it was started as. On `run`, `send`, `tell` or `ask` with status `pending-approval`, on `ls` rows with a request waiting, on `approve`/`deny`, on `policy check`, and on an `E_POLICY` error. |
 | `notified` | array | v1.8.0+: how `wait --notify` (or `notify test`) summoned the human: one `{target, status, detail?}` per delivery; see [wait](#wait). |
 | `server` | string | v1.9.0+: what `kill --all --server` did to the endpoint's multiplexer server: `stopped` (it is gone) or `not_running` (there was none). See [kill](#kill). |
 | `next` | array of string | Ordered contextual hints. Obey prose safety entries, replace placeholders, then run the first applicable command. |
@@ -119,9 +121,23 @@ v1.12.0+. [`tell`](#tell) reports `delivered`, `sent` or `pasted`. [`ask`](#ask)
 [`wait --turn`](#wait) add `turn-end`, `turn-failed` and `blocked`. `ask` can stop at `pasted`,
 and both message commands can return `pending-approval`. Check `status` even on exit 0.
 
+With [several workers](#several-workers), `gathered` means all targets satisfied the condition. Read each
+`results` entry, including any `stable` screen fallback. A partial reply marks outstanding
+terminals `waiting`.
+
 ### Errors
 
-An error envelope has `ok:false`, `status:"error"`, and an `error` object with a stable `code`, a `message`, and a `hint` (mirrored into `next`).
+An error envelope has `ok:false` and an `error` object with a stable `code`, a `message`
+and a `hint`. Its status is `error` except when a multi-terminal `ask` also reports an
+interrupted or timed-out wait. In that case the outer `status` describes the wait and the
+failed delivery keeps its own `error` and `next` in `results`. On timeout the outer `next`
+also points to the first failed delivery before suggesting a wait for outstanding replies.
+
+If the wait itself fails, keep the answers already in `results`. An error on one worker
+appears on its `waiting` row. An error listing the whole layer appears only at the top.
+If the initial lookup fails after `ask` sent the messages, the rows still show the original
+delivery statuses. In each case, use the wait in `next` to collect the remaining answers
+without sending the messages again.
 
 ```bash
 pairmux --json peek nonexistent
@@ -507,14 +523,16 @@ pairmux --json peek build
 ### ask
 
 v1.12.0+. Send a message with [`tell`](#tell) and wait for the answer with [`wait --turn`](#wait).
-Use this when the next step depends on one worker's reply.
+Use this when the next step depends on the answer. For [several workers](#several-workers),
+`ask` delivers to each, then gathers the submitted turns with one deadline.
 
 ```text
-pairmux ask <name> (<text...> | --file F) [--steer] [--no-brief] [--timeout 300s]
+pairmux ask <name>[,<name>...] (<text...> | --file F) [--steer] [--no-brief] [--timeout 300s]
 ```
 
 ```bash
 pairmux --json ask worker "Which test covers an empty response? Give the file and test name."
+pairmux --json ask a,b "Which edge cases are missing?" --timeout 10m
 ```
 
 With hooks active, `turn-end` carries the worker's final message in `output` when available.
@@ -529,7 +547,7 @@ v1.12.0+. Give a worker a task without waiting for the answer. For example, send
 and wait for whichever worker answers first. Check each delivery before waiting.
 
 ```text
-pairmux tell <name> (<text...> | --file F) [--steer] [--no-brief]
+pairmux tell <name>[,<name>...] (<text...> | --file F) [--steer] [--no-brief]
 ```
 
 ```bash
@@ -569,6 +587,47 @@ On `pending-approval`, nothing was typed. Follow `next` for the human decision. 
 sends the held text and Enter as ordinary input, without the brief or paste check. Inspect the
 screen before using `wait NAME --turn`.
 
+#### Several workers
+
+**Unreleased.** Give `ask` or `tell` one comma list without spaces. Use names or paths in
+a single layer. Repeated names count once, in first occurrence order. A single distinct
+target keeps the original reply.
+
+```bash
+pairmux tell a,b,c --file brief.md
+pairmux ask a,b "What did we miss?"
+```
+
+Words after the first positional argument are message text. For example, `ask a b needs help`
+sends “b needs help” only to `a`. Combining those words with `--file` returns `E_BAD_ARGS`
+before any delivery. The file or stdin is read once. To use separate words for targets,
+close the list explicitly with `--`, as in `pairmux ask a b -- "What did we miss?"`.
+Place options before that boundary.
+
+Text output marks each terminal and status with a header and indents the answer.
+**Use `--json` to attribute answers mechanically** by reading `results[].terminal`
+alongside `results[].output`.
+
+Each terminal gets its own first-message brief, busy check and approval check.
+`--no-brief` and `--steer` apply to every target. A pending approval still freezes that terminal. Check every entry in
+`results` before sending anything else.
+
+- `tell` reports `delivered` if all confirmed, or `sent` if all submitted but any
+  confirmation is missing. `next` suggests a wait for just the submitted messages.
+- `ask` waits for the `sent` and `delivered` targets and returns their [wait](#wait)
+  results. A `pasted` or `pending-approval` entry stays in the array with its own
+  instructions. Either needs attention and retains exit 0 and `ok:true` on its own.
+  When the outer status is `pending-approval`, its `approval` object matches the named
+  worker’s request. Other requests have their own `approval.id` in `results`.
+- A delivery error such as `E_BUSY` or `E_NO_TERMINAL` leaves other deliveries in place.
+  The process exits 1 with `ok:false` and the first error in name order. A wait that
+  stops early or times out still reports that outcome at the top. Otherwise the first
+  error takes precedence, then the first `pasted` or `pending-approval`. **Never resend
+  the whole list** to recover one delivery.
+
+See [the coordinator recipe](guides/agent-hierarchy.md#a-coordinator-recipe) for two
+implementers and a reviewer.
+
 ### hook
 
 ```text
@@ -588,12 +647,27 @@ hooks keep the event without the message, prompt text or file.
 
 ### wait
 
-Block until the terminal satisfies a condition. It takes no lock and (v1.8.0+) records only the end of a command whose completion it reports, so a human and an agent can both wait on the same terminal. Several terminals of one layer may be named, separated by spaces or commas: the first to satisfy a condition ends the wait, and the reply names it.
+Block until the terminal satisfies a condition. It takes no lock and (v1.8.0+) records only the end of a command whose completion it reports, so a human and an agent can both wait on the same terminal. Name several terminals in one layer with spaces or commas. By default the first to satisfy a condition ends the wait and the reply names it.
 
 ```text
-pairmux wait <name>[,<name>...] [--turn] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout 300s]
+pairmux wait <name>[,<name>...] [--all] [--turn] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout 300s]
 ```
 
+- `--all` — **Unreleased.** Gather at least two distinct terminals under one deadline.
+  Use `pairmux wait a,b --turn --all` for workers or `pairmux wait build,test --done --all`
+  for shell commands. Only `--timeout` may accompany that pair of flags. Combining
+  conditions, `--human` or `--notify` returns `E_BAD_ARGS`. Hand off one prompt at a time.
+  - `gathered` means all targets satisfied the condition. Read `results` in name order.
+    Each entry has its own `status` and the usual fields such as `output`, `duration_ms`,
+    `truncated.get_full`, `notes` and, on `done`, `exit_code`. A nonzero shell exit still
+    counts as completion. Without hooks a worker can satisfy `--turn` with `stable`.
+  - `blocked`, `turn-failed` or `dead` ends the gather immediately. The outer `terminal`
+    identifies the worker. Inspect its entry for the prompt or failure and its own `next`.
+    If several need attention in one poll, the first in name order is named.
+  - On any early stop or `timeout`, keep the completed entries. The retry in `next` names
+    only `waiting` entries. For example, if `a` answered and `b` and `c` are still working,
+    a 30s timeout suggests `pairmux wait b,c --turn --all --timeout 1m`. For just `c`
+    it drops `--all`. Resume a blocked worker separately after the decision.
 - `--turn` — v1.12.0+. Wait for the latest turn end since the driver's last input or a current
   agent prompt. An answer already recorded returns at once and is available on repeated waits
   until the next input. An agent that goes on by itself (a background job reporting in, a
@@ -666,9 +740,9 @@ pairmux wait <name>[,<name>...] [--turn] [--idle MS] [--stable MS [--ignore-rows
   query or token), `status` (`sent`, `failed`, `skipped` when the same terminal was pushed less than
   60 seconds ago, or `cancelled` when the wait ended before the push finished) and an optional
   `detail`. A failed push never fails the wait. The desktop notification is not rate-limited.
-- `--timeout` — overall deadline (default `300s`). First condition satisfied wins. A `timeout` is an
-  outcome, not an error: its `next` repeats the *same* wait — every condition flag preserved — with
-  double the deadline, floored at `300s` for a handoff, because a handoff is paced by a person.
+- `--timeout` — overall deadline (default `300s`). On `timeout` the retry in `next` keeps
+  the same conditions and doubles the deadline, with a minimum of `300s` for a handoff.
+  A gather retries only the remaining names.
   A handoff (`--human`) that timed out means the human has not come, so its retry also has
   `--notify`, added when the first wait lacked it, with a `# --notify added: ...` comment saying why.
 
@@ -682,6 +756,8 @@ end in the index when it was observed rather than when the next `run` happens: i
 the wait saw the completion, and its `offset` is where the completion mark starts, as for an end `run`
 records. Every subscriber already waiting when the command finishes gets the completion; after
 that, the first wait to start gets it and later ones wait for the next command.
+A `--done --all` wait records its completions when it returns the results. Cancelling
+it before it returns leaves those completions available to another wait.
 
 :::caution A resolved handoff returns no output
 `--human` exists because a human is typing something the agent must not see. The span the command
@@ -744,7 +820,7 @@ second two can be followed by a five-minute migration, and the agent is released
 Nobody has answered yet — not a failure, and not a cue to act:
 
 ```json
-{"schema":"pairmux.v1","ok":true,"status":"timeout","terminal":"dbmigrate","mode":"hooks","next":["the human has not answered yet — do NOT type the secret","pairmux wait dbmigrate --human --notify --timeout 10m0s","pairmux peek dbmigrate"]}
+{"schema":"pairmux.v1","ok":true,"status":"timeout","terminal":"dbmigrate","mode":"hooks","next":["the human has not answered yet — do NOT type the secret","pairmux wait dbmigrate --human --notify --timeout 10m","pairmux peek dbmigrate"]}
 ```
 
 Subscribed to a command another agent started:
@@ -890,7 +966,7 @@ ok
 Every command that takes a terminal name also accepts a **path**: `worker/tests` is terminal `tests`
 in the layer that terminal `worker` drives, at any depth, relative to the current endpoint. Replies
 show the path in `terminal` and in their `next` commands. `new --name worker/lint` creates directly in
-that layer. One `wait` may name several terminals of a single layer.
+that layer. A multi-terminal `wait`, `tell` or `ask` names terminals of a single layer.
 
 ### events
 
@@ -1674,8 +1750,11 @@ advertises `pairmux_new`, `pairmux_run`, `pairmux_peek`, `pairmux_wait`, `pairmu
 
 `pairmux_ask` requires `terminal` and `message`. It waits by default. Pass `timeout` as a Go
 duration while waiting or set `wait:false` to use `tell` and omit `timeout`. Optional `steer:true`
-has the same effect as `--steer`. To collect the answer later, call `pairmux_wait` with
-`{"terminal":"worker","turn":true}`. For several workers in the same layer, use `"terminal":"a,b"`.
+and `no_brief:true` correspond to `--steer` and `--no-brief`. Both tools accept a comma list
+in `terminal` for one layer. `pairmux_ask` gathers answers by default. For example, send
+`{"terminal":"a,b","message":"Find missing tests","wait":false}`, check each delivery and
+then call `pairmux_wait` with `{"terminal":"a,b","turn":true,"all":true}`. Omit `all` for
+first-wins or a single worker. For shells use `done:true` with `all:true`.
 
 `skill install` is intentionally not exposed because it writes agent configuration.
 

@@ -235,10 +235,62 @@ else the pairmux terminal the caller runs in, else
 .IR default ;
 agents sharing a terminal from outside pairmux terminals need distinct IDs.
 .TP
-.BR wait " \fINAME\fR[,\fINAME\fR.\|.\|.] [\fB\-\-turn\fR] [\fB\-\-idle\fR \fIMS\fR] [\fB\-\-stable\fR \fIMS\fR [\fB\-\-ignore\-rows\fR \fIROWS\fR] [\fB\-\-ignore\fR \fIRE\fR]] [\fB\-\-pattern\fR \fIRE\fR] [\fB\-\-note\fR] [\fB\-\-done\fR] [\fB\-\-human\fR] [\fB\-\-notify\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
+.BR wait " \fINAME\fR[,\fINAME\fR.\|.\|.] [\fB\-\-all\fR] [\fB\-\-turn\fR] [\fB\-\-idle\fR \fIMS\fR] [\fB\-\-stable\fR \fIMS\fR [\fB\-\-ignore\-rows\fR \fIROWS\fR] [\fB\-\-ignore\fR \fIRE\fR]] [\fB\-\-pattern\fR \fIRE\fR] [\fB\-\-note\fR] [\fB\-\-done\fR] [\fB\-\-human\fR] [\fB\-\-notify\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
 Block until a condition is met. Several terminals of one layer may be named,
-separated by spaces or commas; the first to satisfy a condition ends the
-wait. The default idle condition waits for output
+separated by spaces or commas. By default the first to satisfy a condition
+ends the wait.
+.B \-\-all
+gathers at least two distinct names with either
+.B \-\-turn
+or
+.B \-\-done
+alone. Only
+.B \-\-timeout
+may accompany that pair. Other conditions,
+.B \-\-human
+and
+.B \-\-notify
+are refused with
+.BR E_BAD_ARGS .
+For example,
+.B pairmux wait a,b \-\-turn \-\-all
+returns
+.I gathered
+when both answers are in. Read the
+.I results
+array in name order. Each entry has its own terminal, status, output and
+other applicable fields, including duration and truncation details.
+Only the outer reply carries
+.I schema
+and
+.IR ok .
+Check each row for
+.IR error .
+Use
+.B \-\-json
+to match answers to terminals in scripts.
+A worker without hooks can return
+.IR stable .
+A shell command with a nonzero exit code still counts as
+.IR done .
+A permission prompt
+.RI ( blocked ),
+failed turn
+.RI ( turn\-failed )
+or dead pane
+.RI ( dead )
+ends the gather immediately. The outer status and terminal identify the
+first such worker in name order. Inspect its entry for details.
+On these outcomes or a timeout, keep the completed results and use the
+wait in
+.I next
+for just the
+.I waiting
+entries. With one left it omits
+.BR \-\-all .
+Resume a blocked worker separately once a decision is made.
+.sp
+The default idle condition waits for output
 silence, refreshes liveness and completion state, and returns only when the
 shell is truly idle; a quiet running command keeps waiting. A pattern examines
 only output appended after this wait starts, never existing journal content.
@@ -326,8 +378,8 @@ an approved
 returns
 .IR approved .
 Explicit conditions can be combined; the first condition satisfied wins. A
-timeout is an outcome rather than an error: its next steps repeat the same wait,
-condition flags included, with double the deadline and never under 300 seconds
+timeout is an outcome. Its next steps repeat the wait for outstanding
+terminals with double the deadline and never under 300 seconds
 for a handoff. A handoff's retry also carries
 .BR \-\-notify ,
 added when the first wait lacked it: the human has not come, so it summons them.
@@ -342,12 +394,15 @@ The envelope that ends the wait lists each delivery in
 with the target redacted to its kind, scheme and host. A failed push never fails
 the wait.
 .TP
-.BR ask " \fINAME\fR (\fITEXT\fR.\|.\|. | \fB\-\-file\fR \fIF\fR) [\fB\-\-steer\fR] [\fB\-\-no\-brief\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
+.BR ask " \fINAME\fR[,\fINAME\fR.\|.\|.] (\fITEXT\fR.\|.\|. | \fB\-\-file\fR \fIF\fR) [\fB\-\-steer\fR] [\fB\-\-no\-brief\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
 Send a message as for
 .B tell
 and collect the answer with
 .B "wait \-\-turn"
-(v1.12.0+). The wait defaults to 300 seconds.
+(v1.12.0+). With several names, deliver to each first and gather
+the submitted turns as with
+.BR "wait \-\-turn \-\-all" .
+The shared wait defaults to 300 seconds after delivery.
 With no hooks,
 .I stable
 includes the settled screen.
@@ -356,7 +411,7 @@ No wait starts on
 or
 .IR pending\-approval .
 .TP
-.BR tell " \fINAME\fR (\fITEXT\fR.\|.\|. | \fB\-\-file\fR \fIF\fR) [\fB\-\-steer\fR] [\fB\-\-no\-brief\fR]"
+.BR tell " \fINAME\fR[,\fINAME\fR.\|.\|.] (\fITEXT\fR.\|.\|. | \fB\-\-file\fR \fIF\fR) [\fB\-\-steer\fR] [\fB\-\-no\-brief\fR]"
 Give an agent a task without waiting for the answer (v1.12.0+).
 Supply text or a file of up to 1 MiB.
 .B \-\-file \-
@@ -382,6 +437,46 @@ only to address the current turn deliberately or after checking that
 a reported prompt has gone. The approval policy for
 .B send
 still applies to both commands.
+.sp
+To give several workers the same message, use one comma list, as in
+.B "pairmux tell a,b \-\-file brief.md"
+or
+.BR "pairmux ask a,b message" .
+Trailing words are the message. Combining them with
+.B \-\-file
+returns
+.B E_BAD_ARGS
+before any delivery.
+Use terminals of one layer. Duplicate names count once, in order.
+A single target retains the original reply.
+.sp
+Each delivery is independent, including the brief and approval checks.
+Read every entry in
+.IR results .
+When all were submitted,
+.B tell
+reports
+.I delivered
+if all confirmed and
+.I sent
+otherwise.
+.I pasted
+and
+.I pending\-approval
+need attention but are successful pairmux outcomes.
+On
+.IR pending\-approval ,
+the outer
+.I approval
+matches the named worker's request.
+A delivery error gives exit status 1,
+.I ok=false
+and the first original error, even if others succeeded.
+An interrupted or timed\-out gather still reports its wait status.
+If the wait itself fails, keep completed answers and use the wait in
+.I next
+to collect the rest.
+Never repeat a whole batch to recover one delivery.
 .TP
 .BR hook " \fITOOL\fR \fIEVENT\fR"
 Record an agent's turn signal (v1.12.0+). The agent CLI calls this
@@ -854,6 +949,22 @@ returns
 .BR mcp " serve"
 Serve typed pairmux tools over the Model Context Protocol newline\-delimited
 stdio transport. Standard output is reserved for JSON\-RPC messages.
+.B pairmux_ask
+and
+.B pairmux_wait
+accept a comma list in
+.IR terminal .
+Use
+.I wait=false
+for delivery only,
+.I no_brief=true
+to skip the introduction, and
+.I all=true
+with
+.I turn=true
+or
+.I done=true
+to gather several results in a wait.
 .TP
 .B version
 Print the pairmux version.
@@ -975,6 +1086,8 @@ returns
 .IR awaiting-input ,
 .IR pattern-found ,
 .IR stable ,
+.I gathered
+.RB ( \-\-all ),
 .IR turn\-end ,
 .IR turn\-failed ,
 .I blocked

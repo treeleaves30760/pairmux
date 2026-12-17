@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Brief several workers and gather their answers.** `pairmux tell a,b --file brief.md`
+  reports each delivery. `pairmux ask a,b "What did we miss?"` sends the same question
+  to both and waits for their answers. `wait a,b --turn --all` collects turns in name order,
+  including answers already in. A permission prompt, failed turn or dead pane returns early.
+  On those outcomes or a timeout, `results` keeps the answers and `next` waits only for the
+  remaining workers. Shells support `--done --all`. The MCP tools accept the same lists.
+
 - **Traditional Chinese documentation for Taiwan.** Choose 繁體中文 in the site navigation
   for the introduction, concepts, security, compatibility, skills, integrations and all guides.
   The CLI reference, changelog and APT migration page remain in English.

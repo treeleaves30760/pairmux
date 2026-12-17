@@ -173,7 +173,7 @@ func TestWaitHumanTimeoutKeepsItsConditions(t *testing.T) {
 	}
 	// Same wait, longer deadline — and never below the 300s handoff floor, even
 	// though this one asked for 3s.
-	if !nextContains(env.Next, "pairmux wait t1 --human --notify --timeout 5m0s") {
+	if !nextContains(env.Next, "pairmux wait t1 --human --notify --timeout 5m") {
 		t.Fatalf("next = %v, want the same conditions retried at >= 300s", env.Next)
 	}
 	pmx(t, e, "send", "t1", "--enter")

@@ -62,6 +62,11 @@ pairmux --json peek build
 等待時會記下指令結束的事件，因此指令完成後才開始的 `wait --done`，只有第一次能拿到該結果，
 之後就會等待下一個指令。指令完成當下已經在等的呼叫則都能收到結果。
 
+如果 `run` 回傳時，`build` 和 `test` 都還在執行，可以用 `pairmux wait build,test --done --all`
+一次收齊兩個指令的執行結果。即使最外層的狀態是 `gathered`，也請逐一檢查 `results` 裡的 `exit_code`。
+已經收到 `done` 回應的指令就不用再等。若等待逾時或有終端機結束，建議的等待指令只會包含
+還沒收到結果的指令。
+
 ## 怎麼選擇逾時長度 {#choosing-a-timeout}
 
 `--timeout` 使用 Go 的時間長度格式（`30s`、`2m`、`1h`）。請依你願意*等多久*來設定，

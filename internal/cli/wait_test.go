@@ -274,30 +274,30 @@ func TestRetryHintKeepsConditions(t *testing.T) {
 			seen: map[string]bool{"human": true, "notify": true}, human: true, notify: true,
 			timeout: 3 * time.Second,
 			// --notify repeats deliberately: the human did not come, so ping again.
-			wantHint: "pairmux wait t1 --human --notify --timeout 5m0s",
+			wantHint: "pairmux wait t1 --human --notify --timeout 5m",
 		},
 		{
 			name: "long handoff doubles past the floor",
 			seen: map[string]bool{"human": true, "notify": true}, human: true, notify: true, timeout: 400 * time.Second,
-			wantHint: "pairmux wait t1 --human --notify --timeout 13m20s",
+			wantHint: "pairmux wait t1 --human --notify --timeout 800s",
 		},
 		{
 			// The retry exists because the human did not come: a hand-off that
 			// did not summon them does so the second time, and says why.
 			name: "a handoff without notify retries with it",
 			seen: map[string]bool{"human": true}, human: true, timeout: 400 * time.Second,
-			wantHint: "pairmux wait t1 --human --notify --timeout 13m20s   # --notify added: the human has not come, so this wait summons them",
+			wantHint: "pairmux wait t1 --human --notify --timeout 800s   # --notify added: the human has not come, so this wait summons them",
 		},
 		{
 			name: "a non-human wait is not made to summon anyone",
 			seen: map[string]bool{"done": true, "note": true}, done: true, note: true, timeout: 30 * time.Second,
-			wantHint: "pairmux wait t1 --done --note --timeout 1m0s",
+			wantHint: "pairmux wait t1 --done --note --timeout 1m",
 		},
 		{
 			name: "pattern is requoted so the hint is runnable",
 			seen: map[string]bool{"pattern": true}, pattern: "error|panic now",
 			timeout:  30 * time.Second,
-			wantHint: `pairmux wait t1 --pattern 'error|panic now' --timeout 1m0s`,
+			wantHint: `pairmux wait t1 --pattern 'error|panic now' --timeout 1m`,
 		},
 		{
 			name: "subscription keeps done, and no floor applies",
@@ -307,18 +307,18 @@ func TestRetryHintKeepsConditions(t *testing.T) {
 		{
 			name: "an unrequested idle is not invented",
 			seen: map[string]bool{}, timeout: 30 * time.Second,
-			wantHint: "pairmux wait t1 --timeout 1m0s",
+			wantHint: "pairmux wait t1 --timeout 1m",
 		},
 		{
 			name: "an explicit idle survives alongside its racing condition",
 			seen: map[string]bool{"idle": true, "pattern": true}, idle: "1500", pattern: "ready",
 			timeout:  30 * time.Second,
-			wantHint: "pairmux wait t1 --idle 1500 --pattern ready --timeout 1m0s",
+			wantHint: "pairmux wait t1 --idle 1500 --pattern ready --timeout 1m",
 		},
 		{
 			name: "a note wait retries as a note wait",
 			seen: map[string]bool{"note": true}, note: true, timeout: 30 * time.Second,
-			wantHint: "pairmux wait t1 --note --timeout 1m0s",
+			wantHint: "pairmux wait t1 --note --timeout 1m",
 		},
 	}
 	for _, tc := range tests {
@@ -330,5 +330,17 @@ func TestRetryHintKeepsConditions(t *testing.T) {
 				t.Fatalf("hint = %q, want %q", got, tc.wantHint)
 			}
 		})
+	}
+}
+
+func TestWaitRetryDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		5 * time.Minute: "5m", 90 * time.Second: "90s", time.Hour: "1h",
+		90 * time.Minute: "90m", 1700 * time.Millisecond: "1.7s", 0: "0s",
+	} {
+		got := waitRetryHint([]string{"a", "b"}, []string{"--turn", "--all"}, d)
+		if got != "pairmux wait a,b --turn --all --timeout "+want {
+			t.Errorf("timeout %v: got %q, want %s", d, got, want)
+		}
 	}
 }

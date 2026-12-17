@@ -70,3 +70,6 @@ Claude Code、agy，以及透過 `alc` 啟動的 `agy` 都不會加上 pairmux h
 
 如果沒有啟用 hook，`wait --turn` 預設會改等到畫面文字連續兩秒沒變化。
 `ask` 會回傳穩定下來的畫面。畫面不動，也可能是 agent 正在等你回應。
+[同時等待多個終端機](cli-reference.md#wait)（英文）時，pairmux 會針對每個沒有啟用 hook 的
+worker 分別判斷畫面是否穩定。因此，同一份 `gathered` 回應裡可能同時有 `turn-end` 和 `stable`。
+收到 `stable` 時，請查看該 worker 的畫面確認。
