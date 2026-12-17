@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -40,6 +41,31 @@ const (
 	// agent is told to follow must not be the thing that breaks it.
 	handoffRetryFloor = 300 * time.Second
 )
+
+// turnQuiet is how long a terminal with active hooks and an open turn must
+// hold its rendered screen still before wait --turn gives up on the stop
+// hook and returns status "stable". A package variable so tests can shorten it.
+var turnQuiet = 30 * time.Second
+
+func turnQuietWindow() time.Duration {
+	if s := os.Getenv("PAIRMUX_TURN_QUIET"); s != "" {
+		if d, err := time.ParseDuration(s); err == nil && d > 0 {
+			return d
+		}
+	}
+	return turnQuiet
+}
+
+// turnQuietSampleInterval spaces quiet-turn captures at a tenth of the window,
+// never under 200ms (3s for the default 30s window), so a long wait on active
+// hooks does not hammer capture-pane.
+func turnQuietSampleInterval(window time.Duration) time.Duration {
+	iv := window / 10
+	if iv < 200*time.Millisecond {
+		iv = 200 * time.Millisecond
+	}
+	return iv
+}
 
 // waitTarget is one terminal's share of a wait: the baselines it was armed
 // with, and the per-condition state that has to survive between polls. One is
@@ -84,9 +110,13 @@ type waitTarget struct {
 
 	// turn: --turn is armed and the terminal's agent reports its turns.
 	// turnByScreen: it reports none, and the screen holding still stands in.
+	// turnOpen: a turn is currently open (turn_start or submitted tell), so
+	// the slower turnQuiet screen watch is active.
 	turn         bool
 	turnByScreen bool
+	turnOpen     bool
 	turnBytes    int64 // length of the last event log with no answer
+	turnQuiet    *stableSpec
 
 	// approved is the decision note of an approved run the wait is now
 	// following to completion (see onNote); "" until one arrives.
@@ -219,7 +249,7 @@ func (c *Ctx) cmdWait(args []string) int {
 		// one's name dropped, which is otherwise the caller's to work out
 		// (the turn it just read stays unanswered until it sends again, so
 		// the same wait would hand it straight back).
-		if turnFlag && len(names) > 1 && (e.Status == "turn-end" || e.Status == "turn-failed" || e.Status == "blocked") {
+		if turnFlag && len(names) > 1 && (e.Status == "turn-end" || e.Status == "turn-failed" || e.Status == "blocked" || (t.turn && e.Status == "stable")) {
 			var rest []string
 			for _, n := range names {
 				if n != t.name {
@@ -351,21 +381,39 @@ func (c *Ctx) cmdWait(args []string) int {
 }
 
 func armTurns(targets []*waitTarget, turnFlag bool, stable *stableSpec) *stableSpec {
-	var turnFallback *stableSpec
+	var turnFallback, quietSpec *stableSpec
 	// --turn ends on what the agent's own CLI reports. A terminal whose
 	// agent reports nothing (no hooks on its run, or not an agent pairmux
 	// knows) has only its screen to go by: for those, and only when the
 	// caller gave no --stable of their own, the screen holding still stands
 	// in, and the reply says that is what it was.
+	//
+	// Terminals whose hooks are active also get a slower screen watch
+	// (turnQuiet) while a turn is open, so a turn whose end the CLI never
+	// reports does not hang wait --turn until its timeout.
 	if turnFlag {
 		for _, t := range targets {
 			t.turn = t.term.Meta.AgentHooks == hooksActive
-			if !t.turn && stable == nil {
+			if stable != nil {
+				continue
+			}
+			if !t.turn {
 				if turnFallback == nil {
 					turnFallback = &stableSpec{window: turnFallbackStable, rnd: rand.New(rand.NewSource(time.Now().UnixNano()))}
 				}
 				t.stable = &stableState{}
 				t.turnByScreen = true
+			} else {
+				if quietSpec == nil {
+					w := turnQuietWindow()
+					quietSpec = &stableSpec{
+						window: w,
+						sample: turnQuietSampleInterval(w),
+						rnd:    rand.New(rand.NewSource(time.Now().UnixNano())),
+					}
+				}
+				t.stable = &stableState{}
+				t.turnQuiet = quietSpec
 			}
 		}
 	}
@@ -374,8 +422,10 @@ func armTurns(targets []*waitTarget, turnFlag bool, stable *stableSpec) *stableS
 
 // waitResult completes the reply shared by a single wait and a gather row.
 func (c *Ctx) waitResult(t *waitTarget, e output.Envelope) output.Envelope {
-	if t.turnByScreen && e.Status == "stable" {
-		e.Next = append([]string{t.name + " reports no turns, so this is its screen holding still, not the agent saying it is done"}, e.Next...)
+	if (t.turnByScreen || t.turn) && e.Status == "stable" {
+		if t.turnByScreen {
+			e.Next = append([]string{t.name + " reports no turns, so this is its screen holding still, not the agent saying it is done"}, e.Next...)
+		}
 		if c.asking && e.Output == "" {
 			e.Output = c.askScreen(t.term.PaneID)
 		}
@@ -695,7 +745,11 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 		}
 	}
 
-	if spec.stable != nil && t.stable != nil && !t.stableHeld() {
+	if spec.turn && t.turn && t.turnQuiet != nil {
+		if env, done, rc, failed := c.pollTurnQuiet(t, time.Now()); done || failed {
+			return env, done, rc, failed
+		}
+	} else if spec.stable != nil && t.stable != nil && !t.stableHeld() {
 		if env, done, rc, failed := c.pollStable(t, spec.stable, time.Now()); done || failed {
 			return env, done, rc, failed
 		}
@@ -763,12 +817,74 @@ func (t *waitTarget) pollTurn() (output.Envelope, bool) {
 		t.turnBytes = size
 	}
 	if end, started, earlier, ok := unansweredTurn(evs); ok {
+		if end.Type == core.EvTurnQuiet {
+			return turnQuietEnvelope(t, end, !started.IsZero()), true
+		}
 		return turnEndEnvelope(t, end, started, earlier), true
 	}
 	if ev, ok := blockedNow(evs); ok {
 		return blockedEnvelope(t, ev), true
 	}
+	_, _, _, t.turnOpen = openTurn(evs)
 	return output.Envelope{}, false
+}
+
+// pollTurnQuiet watches the rendered screen of a hooked terminal while a turn
+// is open. When the screen has held still for turnQuiet without the CLI
+// reporting the turn's end, it records turn_quiet and returns status "stable".
+func (c *Ctx) pollTurnQuiet(t *waitTarget, now time.Time) (output.Envelope, bool, int, bool) {
+	if t.turnQuiet == nil || t.stable == nil {
+		return output.Envelope{}, false, 0, false
+	}
+	if !t.turnOpen || t.stableHeld() {
+		if t.stable.tracker.Samples > 0 || !t.stable.next.IsZero() {
+			t.stable = &stableState{}
+		}
+		return output.Envelope{}, false, 0, false
+	}
+	env, done, rc, failed := c.pollStable(t, t.turnQuiet, now)
+	if !done || failed {
+		return env, done, rc, failed
+	}
+	if env.Status != "stable" {
+		return env, true, 0, false
+	}
+	env, settled := t.settleQuietTurn()
+	return env, settled, 0, false
+}
+
+// settleQuietTurn re-checks the event log under the hook lock and records
+// EvTurnQuiet if the turn is still open, returning the resulting envelope.
+func (t *waitTarget) settleQuietTurn() (output.Envelope, bool) {
+	release := hookLock(t.j.Dir)
+	defer release()
+	evs, err := t.j.Events()
+	if err == nil {
+		if end, started, earlier, ok := unansweredTurn(evs); ok {
+			if end.Type == core.EvTurnQuiet {
+				return turnQuietEnvelope(t, end, !started.IsZero()), true
+			}
+			return turnEndEnvelope(t, end, started, earlier), true
+		}
+		if ev, ok := blockedNow(evs); ok {
+			return blockedEnvelope(t, ev), true
+		}
+	}
+	turn, tool, started, open := openTurn(evs)
+	if !open {
+		t.turnOpen = false
+		t.stable = &stableState{}
+		return output.Envelope{}, false
+	}
+	if tool == "" {
+		tool = t.term.Meta.Agent
+	}
+	ev := core.Event{TS: time.Now().UTC(), Type: core.EvTurnQuiet, Tool: tool, Turn: turn, Offset: t.j.Size()}
+	env := turnQuietEnvelope(t, ev, started)
+	if err := t.j.AppendEvent(ev); err != nil {
+		env.Next = append(env.Next, journalWarning(t.name, "quiet turn", err))
+	}
+	return env, true
 }
 
 // noteEnvelope renders the note condition firing. --human calls it "human-done"

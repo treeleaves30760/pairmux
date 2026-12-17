@@ -174,8 +174,10 @@ func (c *Ctx) pollGather(t *waitTarget, fallback *stableSpec) (output.Envelope, 
 	}
 	switch {
 	case t.turn:
-		env, ready := t.pollTurn()
-		return env, ready, 0, false
+		if env, ready := t.pollTurn(); ready {
+			return env, true, 0, false
+		}
+		return c.pollTurnQuiet(t, time.Now())
 	case t.turnByScreen:
 		if !t.stableHeld() {
 			return c.pollStable(t, fallback, time.Now())

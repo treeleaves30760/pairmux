@@ -79,7 +79,7 @@ func eventTypes(evs []core.Event) string {
 	var out []string
 	for _, ev := range evs {
 		switch ev.Type {
-		case core.EvSent, core.EvTurnStart, core.EvTurnEnd, core.EvTurnBlocked:
+		case core.EvSent, core.EvTurnStart, core.EvTurnEnd, core.EvTurnBlocked, core.EvTurnQuiet:
 			out = append(out, string(ev.Type))
 		}
 	}
@@ -447,5 +447,57 @@ func TestGatherHeldMessage(t *testing.T) {
 	}
 	if screen, _ := pmx(t, e, "peek", "cc", "--screen"); strings.Contains(screen.Output, "FINAL-SHARED") {
 		t.Fatalf("held agent received another message: %q", screen.Output)
+	}
+}
+
+// TestTurnQuietFallback: a hooked agent starts a turn, prints, and goes still
+// without reporting the turn's end. wait --turn falls back to status stable
+// after turnQuiet, records turn_quiet so state returns to idle and the next
+// tell is accepted, and a gather with one quiet row and one normal row settles
+// both without interruption.
+func TestTurnQuietFallback(t *testing.T) {
+	t.Setenv("PAIRMUX_TURN_QUIET", "1s")
+	e := newEnv(t, "")
+	newAgent(t, e, "cc", "claude")
+	newAgent(t, e, "ok", "claude")
+
+	sent, code := pmx(t, e, "tell", "cc", "--no-brief", "SILENT-END")
+	if code != 0 || sent.Status != "delivered" {
+		t.Fatalf("tell silent: code=%d env=%+v", code, sent)
+	}
+	got, code := pmx(t, e, "wait", "cc", "--turn", "--timeout", "15s")
+	if code != 0 || got.Status != "stable" ||
+		!strings.Contains(strings.Join(got.Next, "|"), "reported the start of this turn but not its end") {
+		t.Fatalf("wait silent: code=%d env=%+v", code, got)
+	}
+	if row := lsRow(t, e, "cc"); row.Agent == nil || row.Agent.State != "idle" {
+		t.Errorf("ls after turn_quiet = %+v, want idle", row.Agent)
+	}
+	if evs := eventTypes(readEvents(t, e, "cc")); evs != "sent,turn_start,turn_quiet" {
+		t.Errorf("events = %s, want sent,turn_start,turn_quiet", evs)
+	}
+
+	// A following tell is delivered and its wait --turn waits for the new turn.
+	sent, code = pmx(t, e, "tell", "cc", "--no-brief", "SLOW FINAL-NEXT")
+	if code != 0 || sent.Status != "delivered" {
+		t.Fatalf("tell after quiet: code=%d env=%+v", code, sent)
+	}
+	got, code = pmx(t, e, "wait", "cc", "--turn", "--timeout", "15s")
+	if code != 0 || got.Status != "turn-end" || got.Output != "DONE: SLOW FINAL-NEXT" {
+		t.Fatalf("wait after next tell: code=%d env=%+v", code, got)
+	}
+
+	// A gather with one silent-end row and one normal row settles both.
+	if sent, code := pmx(t, e, "tell", "cc", "--no-brief", "SILENT-END"); code != 0 || sent.Status != "delivered" {
+		t.Fatalf("tell cc: code=%d env=%+v", code, sent)
+	}
+	if sent, code := pmx(t, e, "tell", "ok", "--no-brief", "FINAL-OK"); code != 0 || sent.Status != "delivered" {
+		t.Fatalf("tell ok: code=%d env=%+v", code, sent)
+	}
+	got, code = pmx(t, e, "wait", "cc,ok", "--turn", "--all", "--timeout", "15s")
+	if code != 0 || got.Status != "gathered" || len(got.Results) != 2 ||
+		got.Results[0].Status != "stable" || got.Results[1].Status != "turn-end" ||
+		got.Results[1].Output != "DONE: FINAL-OK" {
+		t.Fatalf("gather with quiet row: code=%d env=%+v", code, got)
 	}
 }

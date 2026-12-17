@@ -73,9 +73,15 @@ const (
 	// in the terminal's directory holding all of it; Reason says why a turn
 	// ended when it did not simply finish. A blocked turn carries the CLI's
 	// own wording of what it asks.
+	//
+	// EvTurnQuiet is recorded by wait --turn when a terminal with active hooks
+	// had an open turn whose rendered screen held still without the CLI
+	// reporting its end. It closes the turn so state returns to idle and the
+	// next message is accepted, without claiming to have the agent's message.
 	EvTurnStart   EventType = "turn_start"
 	EvTurnEnd     EventType = "turn_end"
 	EvTurnBlocked EventType = "turn_blocked"
+	EvTurnQuiet   EventType = "turn_quiet"
 )
 
 // Event is one line of index.jsonl.
