@@ -501,3 +501,63 @@ func TestTurnQuietFallback(t *testing.T) {
 		t.Fatalf("gather with quiet row: code=%d env=%+v", code, got)
 	}
 }
+
+// TestAskUntil: --until skips an interim turn_end and returns the later
+// matching turn_end with until="matched", falls back to until="unmatched" when
+// the screen holds still without a match, and works across a multi-agent gather.
+func TestAskUntil(t *testing.T) {
+	e := newEnv(t, "")
+	newAgent(t, e, "cc", "claude")
+	newAgent(t, e, "ok", "claude")
+
+	// With --until matching the final marker, ask skips the interim turn_end
+	// and returns the final reply once with until="matched".
+	got, code := pmx(t, e, "ask", "cc", "--no-brief", "--until", `(?m)^DONE: STATUS: done$`, "--timeout", "15s", "INTERIM\nSTATUS: done")
+	if code != 0 || got.Status != "turn-end" || got.Until != "matched" || got.Output != "DONE: STATUS: done" {
+		t.Fatalf("ask --until matched: code=%d env=%+v", code, got)
+	}
+
+	// Without --until, the same message returns the interim reply (today's behaviour).
+	got, code = pmx(t, e, "ask", "cc", "--no-brief", "--timeout", "15s", "INTERIM\nSTATUS: done")
+	if code != 0 || got.Status != "turn-end" || got.Until != "" || got.Output != "Running tests..." {
+		t.Fatalf("ask without --until: code=%d env=%+v", code, got)
+	}
+	// Drain the second turn that INTERIM finishes on its own before reusing cc.
+	got, code = pmx(t, e, "wait", "cc", "--turn", "--until", `(?m)^DONE: STATUS: done$`, "--timeout", "15s")
+	if code != 0 || got.Status != "turn-end" || got.Until != "matched" {
+		t.Fatalf("drain second turn: code=%d env=%+v", code, got)
+	}
+
+	// Silent background child with a static screen: before the process-tree
+	// check, PAIRMUX_TURN_QUIET=2s returned until="unmatched" after 2s. With
+	// the check, pairmux sees the live descendant and waits for the real end.
+	t.Setenv("PAIRMUX_TURN_QUIET", "2s")
+	got, code = pmx(t, e, "ask", "cc", "--no-brief", "--until", `(?m)^DONE: BG-DONE$`, "--timeout", "20s", "BGJOB\nBG-DONE")
+	if code != 0 || got.Status != "turn-end" || got.Until != "matched" || got.Output != "DONE: BG-DONE" {
+		t.Fatalf("ask --until with silent background child: code=%d env=%+v", code, got)
+	}
+
+	// With a short quiet window and a pattern nothing matches (and no child
+	// process running), ask returns the last reply with until="unmatched".
+	// 3s leaves room for slow CI runners to spawn the Stop hook after printing.
+	t.Setenv("PAIRMUX_TURN_QUIET", "3s")
+	got, code = pmx(t, e, "ask", "cc", "--no-brief", "--until", `NEVER-MATCHES`, "--timeout", "15s", "FINAL-PLAIN")
+	if code != 0 || got.Status != "turn-end" || got.Until != "unmatched" || got.Output != "DONE: FINAL-PLAIN" {
+		t.Fatalf("ask --until unmatched: code=%d env=%+v", code, got)
+	}
+
+	// Restore the default quiet window before the gather so a slow hook spawn
+	// between mid's interim end and its second turn start cannot trigger unmatched.
+	t.Setenv("PAIRMUX_TURN_QUIET", "30s")
+	// Gather of two agents: one answers at once (ok), one goes through an interim end (mid).
+	newAgent(t, e, "mid", "claude", "--interim")
+	got, code = pmx(t, e, "ask", "mid,ok", "--no-brief", "--until", `(?m)^DONE: `, "--timeout", "15s", "STATUS: all")
+	if code != 0 || got.Status != "gathered" || len(got.Results) != 2 {
+		t.Fatalf("gather ask --until: code=%d env=%+v", code, got)
+	}
+	for _, row := range got.Results {
+		if row.Status != "turn-end" || row.Until != "matched" || row.Output != "DONE: STATUS: all" {
+			t.Fatalf("gather row: %+v", row)
+		}
+	}
+}

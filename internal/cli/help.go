@@ -19,7 +19,7 @@ import (
 const (
 	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--hold-output] [--no-agent-hooks | --agent-hooks] [--cmd "..." | -- <program> [args...]]`
 	runUsage     = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
-	waitUsage    = `pairmux wait <name>[,<name>...] [--all] [--turn] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
+	waitUsage    = `pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
 	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter] | --hex HEX..."
 	logUsage     = "pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]"
 	lsUsage      = "pairmux ls [--tree] [--plain]"
@@ -123,6 +123,7 @@ var commandHelp = map[string]*cmdHelp{
 		flags: []helpFlag{
 			hf("all", "", "gather ordered results for two or more names with --turn or --done alone\n(no --human or --notify). A block, failed turn or death returns early.\nWith --turn a pending-approval row also stops the wait. Use its --human\nhint separately. On timeout or interruption, next retries only waiting rows.\nCheck each row's next for journal warnings, including on done."),
 			hf("turn", "", "the agent in the terminal ends its turn (returns its final message), or\nstops at a permission prompt (status blocked); if a hooked turn stays still\non screen for 30s by default (PAIRMUX_TURN_QUIET) without reporting its end,\nreturns status stable and closes the turn; without hooks on that terminal,\nits screen holding still for 2s"),
+			hf("until", "RE", "with --turn: return only a turn whose final message matches RE (Go regular\nexpression, matched against the whole message). A turn that ends without\nmatching is passed over, for agents that end a turn while their command is\nstill running. If the screen then holds still for the turn-quiet window and\nno process the agent started since your message is still running (or the\nprocess table cannot be read), that turn is returned with until=unmatched"),
 			hf("idle", "MS", "output quiet for MS milliseconds and the shell idle (default 800)"),
 			hf("stable", "MS", "the rendered screen unchanged for MS milliseconds (full-screen programs)"),
 			hf("ignore-rows", "ROWS", "with --stable: rows left out (1-based, negative from the bottom, A..B)"),
@@ -147,7 +148,9 @@ var commandHelp = map[string]*cmdHelp{
 		flags: tellFlags},
 	"ask": {usage: askUsage,
 		about: "tell, then wait --turn: one call that returns the agent's own final message (status\nturn-end), blocked when it stops at a permission prompt, or timeout (the hint resumes the\nwait without sending again). Without hooks on the terminal — or if a hooked turn holds\nstill on screen for 30s by default without reporting its end — it returns status stable\nwith the settled screen in output.\nUse one comma list, as in ask a,b TEXT or ask a,b --file F, to gather answers in results.\nEach delivery is independent. Check every row's error and next, even on success.\nA paste record failure withholds Enter. A pending-approval row with E_BUSY identifies an\nearlier request. Only submitted messages enter the wait. Never resend the whole batch.",
-		flags: append(append([]helpFlag{}, tellFlags...), hf("timeout", "D", "how long to wait for the turn to end (Go duration; default 300s)"))},
+		flags: append(append([]helpFlag{}, tellFlags...),
+			hf("until", "RE", "wait until a normal turn end's full final message matches the RE2 regex RE\n(see wait --turn --until)"),
+			hf("timeout", "D", "how long to wait for the turn to end (Go duration; default 300s)"))},
 	"hook": {usage: hookUsage,
 		about: "What the hooks new installs for an agent CLI run. Not typed by hand: it reads the CLI's\nhook payload, records the turn event on the terminal it runs in, prints nothing, exits 0."},
 	"log": {usage: logUsage,

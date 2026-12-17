@@ -37,17 +37,19 @@ const (
 )
 
 // kinfoStride is sizeof(struct kinfo_proc), learned from the kernel by asking
-// for a record whose contents are already known (our own). ok is false when the
-// answer did not look like a kinfo_proc, which disables this whole file.
-var kinfoStride, kinfoOK = func() (int, bool) {
+// for a record whose contents are already known (our own). kinfoSelf keeps that
+// record so proctree_darwin.go verifies its own field offsets without issuing a
+// second sysctl at startup. ok is false when the answer did not look like a
+// kinfo_proc, which disables both readers.
+var kinfoStride, kinfoOK, kinfoSelf = func() (int, bool, []byte) {
 	rec, err := sysctlProc(kernProcPID, int64(os.Getpid()))
 	if err != nil || len(rec) < kinfoPIDOff+4 {
-		return 0, false
+		return 0, false, nil
 	}
 	if int(int32(binary.LittleEndian.Uint32(rec[kinfoPIDOff:]))) != os.Getpid() {
-		return 0, false
+		return 0, false, nil
 	}
-	return len(rec), true
+	return len(rec), true, rec
 }()
 
 // sysctlProc runs one kern.proc.<which>.<arg> query, sizing the buffer from the

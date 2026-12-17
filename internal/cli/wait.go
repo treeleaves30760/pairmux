@@ -47,6 +47,10 @@ const (
 // hook and returns status "stable". A package variable so tests can shorten it.
 var turnQuiet = 30 * time.Second
 
+// descendantsSince lists live processes descended from a pane's process since
+// a moment; a package variable so unit tests can supply a process list.
+var descendantsSince = detect.DescendantsSince
+
 func turnQuietWindow() time.Duration {
 	if s := os.Getenv("PAIRMUX_TURN_QUIET"); s != "" {
 		if d, err := time.ParseDuration(s); err == nil && d > 0 {
@@ -112,11 +116,33 @@ type waitTarget struct {
 	// turnByScreen: it reports none, and the screen holding still stands in.
 	// turnOpen: a turn is currently open (turn_start or submitted tell), so
 	// the slower turnQuiet screen watch is active.
-	turn         bool
-	turnByScreen bool
-	turnOpen     bool
-	turnBytes    int64 // length of the last event log with no answer
-	turnQuiet    *stableSpec
+	// turnBytes: length of the last event log read with no answer.
+	// turnQuiet: the slower screen-stability spec for hooked terminals.
+	// untilRE: compiled --until pattern when --turn --until was given.
+	// untilRetry: retry wait command for this wait without --timeout, used in
+	// the unmatched hint.
+	// passedEnd: latest non-matching normal turn_end while waiting to see
+	// whether the agent goes on by itself (nil once a newer turn starts).
+	// passedStarted, passedEarlier: turn metadata paired with passedEnd.
+	// passedIdx: event index of the last counted passed-over turn_end; the
+	// event log is append-only, so an index identifies an event for the
+	// length of a wait.
+	// passedCount: distinct non-matching turn_end events passed over so far.
+	// passedProcs: live descendants found on the last quiet-window check
+	// while waiting past a passed-over end, reported on timeout.
+	turn          bool
+	turnByScreen  bool
+	turnOpen      bool
+	turnBytes     int64
+	turnQuiet     *stableSpec
+	untilRE       *regexp.Regexp
+	untilRetry    string
+	passedEnd     *core.Event
+	passedStarted time.Time
+	passedEarlier int
+	passedIdx     int
+	passedCount   int
+	passedProcs   []detect.Proc
 
 	// approved is the decision note of an approved run the wait is now
 	// following to completion (see onNote); "" until one arrives.
@@ -149,13 +175,13 @@ type waitTarget struct {
 func (c *Ctx) cmdWait(args []string) int {
 	const usageLine = waitUsage
 
-	var idleS, patternS, timeoutS, stableS, ignoreRowsS, ignoreS string
+	var idleS, patternS, timeoutS, stableS, ignoreRowsS, ignoreS, untilS string
 	var human, notifyHuman, doneFlag, noteFlag, turnFlag, all bool
 	seen := map[string]bool{}
 	pos, err := parseFlags(args, flagSpec{
 		bools: map[string]*bool{"human": &human, "notify": &notifyHuman, "done": &doneFlag, "note": &noteFlag, "turn": &turnFlag, "all": &all},
 		vals: map[string]*string{"idle": &idleS, "pattern": &patternS, "timeout": &timeoutS,
-			"stable": &stableS, "ignore-rows": &ignoreRowsS, "ignore": &ignoreS},
+			"stable": &stableS, "ignore-rows": &ignoreRowsS, "ignore": &ignoreS, "until": &untilS},
 		seen: seen,
 	})
 	if err != nil {
@@ -167,6 +193,19 @@ func (c *Ctx) cmdWait(args []string) int {
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
+	}
+	var untilRE *regexp.Regexp
+	if seen["until"] {
+		if !turnFlag {
+			return c.fail(output.CodeBadArgs, "--until requires --turn",
+				fmt.Sprintf(`pairmux wait %s --turn --until '(?m)^STATUS:'`, names[0]))
+		}
+		re, err := regexp.Compile(untilS)
+		if err != nil {
+			return c.fail(output.CodeBadArgs, "bad --until: "+err.Error(),
+				fmt.Sprintf(`RE2 syntax, e.g. pairmux wait %s --turn --until '(?m)^STATUS:'`, names[0]))
+		}
+		untilRE = re
 	}
 	if all && (len(names) < 2 || turnFlag == doneFlag || human || notifyHuman || noteFlag ||
 		seen["idle"] || seen["pattern"] || seen["stable"] || seen["ignore"] || seen["ignore-rows"]) {
@@ -194,7 +233,7 @@ func (c *Ctx) cmdWait(args []string) int {
 		timeout = d
 	}
 	if all {
-		return c.gather(names, nil, turnFlag, timeout)
+		return c.gatherUntil(names, nil, turnFlag, timeout, untilRE, untilS)
 	}
 	stable, rc, failed := c.parseStable(usageLine, seen, stableS, ignoreRowsS, ignoreS)
 	if failed {
@@ -237,11 +276,12 @@ func (c *Ctx) cmdWait(args []string) int {
 		targets = append(targets, t)
 	}
 	turnFallback := armTurns(targets, turnFlag, stable)
-
-	retry := retryFlags(seen, idleS, patternS, human, doneFlag, noteFlag, notifyHuman)
-	if turnFlag {
-		retry = append([]string{"--turn"}, retry...)
+	if untilRE != nil {
+		armUntil(targets, untilRE, untilRetryCmd(names, false, untilS))
 	}
+
+	retry := append(turnRetryFlags(turnFlag, seen["until"], untilS),
+		retryFlags(seen, idleS, patternS, human, doneFlag, noteFlag, notifyHuman)...)
 	var extraNext []string
 	var summoned *summons
 	finish := func(t *waitTarget, e output.Envelope) int {
@@ -369,9 +409,21 @@ func (c *Ctx) cmdWait(args []string) int {
 			} else if turnFlag {
 				// The same wait again is safe: a turn that ends in between
 				// is still there for it (see unansweredTurn).
-				next = []string{
-					"no turn has ended yet: the agent is still working, or is stopped at something its CLI does not report",
-					fmt.Sprintf("pairmux peek %s --screen", targets[0].name), retryHint,
+				var passedNotes []string
+				if untilRE != nil {
+					for _, t := range targets {
+						if t.passedCount > 0 {
+							passedNotes = append(passedNotes, passedOverNote(t.name, t.passedCount, t.passedEnd != nil, t.passedProcs))
+						}
+					}
+				}
+				if len(passedNotes) > 0 {
+					next = append(passedNotes, fmt.Sprintf("pairmux peek %s --screen", targets[0].name), retryHint)
+				} else {
+					next = []string{
+						"no turn has ended yet: the agent is still working, or is stopped at something its CLI does not report",
+						fmt.Sprintf("pairmux peek %s --screen", targets[0].name), retryHint,
+					}
 				}
 			}
 			return finish(targets[0], output.Envelope{Status: "timeout", Next: next})
@@ -420,11 +472,75 @@ func armTurns(targets []*waitTarget, turnFlag bool, stable *stableSpec) *stableS
 	return turnFallback
 }
 
+func armUntil(targets []*waitTarget, untilRE *regexp.Regexp, retryCmd string) {
+	for _, t := range targets {
+		t.untilRE = untilRE
+		t.untilRetry = retryCmd
+	}
+}
+
+func untilRetryCmd(names []string, all bool, untilS string) string {
+	parts := []string{"pairmux", "wait", strings.Join(names, ","), "--turn"}
+	if all {
+		parts = append(parts, "--all")
+	}
+	parts = append(parts, "--until", quoteToken(untilS))
+	return strings.Join(parts, " ")
+}
+
+// turnRetryFlags reproduces --turn and any --until pattern for a retry hint.
+func turnRetryFlags(turn, hasUntil bool, untilS string) []string {
+	if !turn {
+		return nil
+	}
+	flags := []string{"--turn"}
+	if hasUntil {
+		flags = append(flags, "--until", quoteToken(untilS))
+	}
+	return flags
+}
+
+func passedOverNote(name string, count int, stillLatest bool, procs []detect.Proc) string {
+	if !stillLatest {
+		return fmt.Sprintf("%s: %d turn end(s) arrived without matching --until, and the agent has started another turn since: it is still working", name, count)
+	}
+	if len(procs) > 0 {
+		return fmt.Sprintf("%s: %d turn end(s) arrived without matching --until; a process the agent started is still running (%s), so it is expected to go on. pairmux wait %s --turn (without --until) returns the latest turn end at once", name, count, formatProcs(procs), name)
+	}
+	return fmt.Sprintf("%s: %d turn end(s) arrived without matching --until; pairmux wait %s --turn (without --until) returns the latest one at once", name, count, name)
+}
+
+func formatProcs(procs []detect.Proc) string {
+	show := procs
+	extra := 0
+	if len(show) > 2 {
+		extra = len(show) - 2
+		show = show[:2]
+	}
+	parts := make([]string, len(show))
+	for i, p := range show {
+		if p.Name != "" {
+			parts[i] = fmt.Sprintf("pid %d %s", p.Pid, p.Name)
+		} else {
+			parts[i] = fmt.Sprintf("pid %d", p.Pid)
+		}
+	}
+	s := strings.Join(parts, ", ")
+	if extra > 0 {
+		s += fmt.Sprintf(" and %d more", extra)
+	}
+	return s
+}
+
 // waitResult completes the reply shared by a single wait and a gather row.
 func (c *Ctx) waitResult(t *waitTarget, e output.Envelope) output.Envelope {
 	if (t.turnByScreen || t.turn) && e.Status == "stable" {
 		if t.turnByScreen {
-			e.Next = append([]string{t.name + " reports no turns, so this is its screen holding still, not the agent saying it is done"}, e.Next...)
+			if t.untilRE != nil {
+				e.Next = append([]string{t.name + " reports no turns, so --until was not applied; this is its screen holding still, not the agent saying it is done"}, e.Next...)
+			} else {
+				e.Next = append([]string{t.name + " reports no turns, so this is its screen holding still, not the agent saying it is done"}, e.Next...)
+			}
 		}
 		if c.asking && e.Output == "" {
 			e.Output = c.askScreen(t.term.PaneID)
@@ -496,8 +612,9 @@ func (c *Ctx) armResolved(term *state.Terminal, human, doneFlag, waitNote bool) 
 
 	t = &waitTarget{
 		name: name, term: term, j: j,
-		baseSize: j.Size(),
-		peekHint: fmt.Sprintf("pairmux peek %s", name),
+		baseSize:  j.Size(),
+		peekHint:  fmt.Sprintf("pairmux peek %s", name),
+		passedIdx: -1,
 	}
 	if waitNote {
 		if evs, err := j.Events(); err == nil {
@@ -816,27 +933,76 @@ func (t *waitTarget) pollTurn() (output.Envelope, bool) {
 	if known {
 		t.turnBytes = size
 	}
-	if end, started, earlier, ok := unansweredTurn(evs); ok {
-		if end.Type == core.EvTurnQuiet {
-			return turnQuietEnvelope(t, end, !started.IsZero()), true
-		}
-		return turnEndEnvelope(t, end, started, earlier), true
+	if at, end, started, earlier, ok := unansweredTurnAt(evs); ok {
+		return t.evalTurnEnd(at, end, started, earlier)
 	}
 	if ev, ok := blockedNow(evs); ok {
+		t.passedEnd = nil
+		t.passedProcs = nil
+		t.turnOpen = false
 		return blockedEnvelope(t, ev), true
+	}
+	if t.passedEnd != nil {
+		// A newer turn started (or new input was sent) after a passed-over
+		// end; clear it and restart the quiet clock for the new state.
+		t.passedEnd = nil
+		t.passedProcs = nil
+		if t.stable != nil {
+			t.stable = &stableState{}
+		}
 	}
 	_, _, _, t.turnOpen = openTurn(evs)
 	return output.Envelope{}, false
 }
 
-// pollTurnQuiet watches the rendered screen of a hooked terminal while a turn
-// is open. When the screen has held still for turnQuiet without the CLI
-// reporting the turn's end, it records turn_quiet and returns status "stable".
+// evalTurnEnd decides whether an unanswered turn end completes the wait or is
+// passed over because --until did not match its full final message.
+func (t *waitTarget) evalTurnEnd(at int, end core.Event, started time.Time, earlier int) (output.Envelope, bool) {
+	if end.Type == core.EvTurnQuiet {
+		t.passedEnd = nil
+		t.passedProcs = nil
+		return turnQuietEnvelope(t, end, !started.IsZero()), true
+	}
+	if end.Reason != "" || t.untilRE == nil {
+		t.passedEnd = nil
+		t.passedProcs = nil
+		return turnEndEnvelope(t, end, started, earlier), true
+	}
+	msg, _ := turnMessage(t.j.Dir, end)
+	if t.untilRE.MatchString(msg) {
+		t.passedEnd = nil
+		t.passedProcs = nil
+		env := turnEndEnvelope(t, end, started, earlier)
+		env.Until = "matched"
+		return env, true
+	}
+	if at != t.passedIdx {
+		t.passedIdx = at
+		t.passedCount++
+		t.passedProcs = nil
+		if t.stable != nil {
+			t.stable = &stableState{}
+		}
+	}
+	evCopy := end
+	t.passedEnd = &evCopy
+	t.passedStarted = started
+	t.passedEarlier = earlier
+	t.turnOpen = false
+	return output.Envelope{}, false
+}
+
+// pollTurnQuiet watches the rendered screen of a hooked terminal in two
+// mutually exclusive states: while a turn is open (to catch a missing stop
+// hook), or while the latest event is a passed-over non-matching turn_end (to
+// tell whether the agent is going on by itself or has stopped).
 func (c *Ctx) pollTurnQuiet(t *waitTarget, now time.Time) (output.Envelope, bool, int, bool) {
 	if t.turnQuiet == nil || t.stable == nil {
 		return output.Envelope{}, false, 0, false
 	}
-	if !t.turnOpen || t.stableHeld() {
+	watchingOpen := t.turnOpen
+	watchingPassed := !watchingOpen && t.passedEnd != nil
+	if (!watchingOpen && !watchingPassed) || t.stableHeld() {
 		if t.stable.tracker.Samples > 0 || !t.stable.next.IsZero() {
 			t.stable = &stableState{}
 		}
@@ -849,8 +1015,83 @@ func (c *Ctx) pollTurnQuiet(t *waitTarget, now time.Time) (output.Envelope, bool
 	if env.Status != "stable" {
 		return env, true, 0, false
 	}
+	if watchingPassed {
+		env, settled := t.settleUnmatchedTurn()
+		return env, settled, 0, false
+	}
 	env, settled := t.settleQuietTurn()
 	return env, settled, 0, false
+}
+
+// settleUnmatchedTurn confirms no newer event arrived while sampling the
+// screen, then returns the passed-over turn end with until="unmatched" without
+// writing anything to the journal.
+func (t *waitTarget) settleUnmatchedTurn() (output.Envelope, bool) {
+	evs, err := t.j.Events()
+	if err == nil {
+		if at, end, started, earlier, ok := unansweredTurnAt(evs); ok {
+			if at != t.passedIdx || end.Type != core.EvTurnEnd || end.Reason != "" {
+				return t.evalTurnEnd(at, end, started, earlier)
+			}
+		} else {
+			if ev, blocked := blockedNow(evs); blocked {
+				t.passedEnd = nil
+				t.passedProcs = nil
+				return blockedEnvelope(t, ev), true
+			}
+			t.passedEnd = nil
+			t.passedProcs = nil
+			_, _, _, t.turnOpen = openTurn(evs)
+			t.stable = &stableState{}
+			return output.Envelope{}, false
+		}
+	}
+	var since time.Time
+	if err == nil {
+		if idx := lastActionIndex(evs); idx >= 0 {
+			since = evs[idx].TS
+		}
+	}
+	if since.IsZero() {
+		since = t.passedStarted
+	}
+	checked := false
+	if !since.IsZero() && t.term.Pid > 0 {
+		// Subtract one second: Linux /proc/stat boot time has 1s resolution.
+		procs, ok := descendantsSince(t.term.Pid, since.Add(-time.Second))
+		if ok {
+			checked = true
+			if len(procs) > 0 {
+				t.passedProcs = procs
+				t.stable = &stableState{}
+				return output.Envelope{}, false
+			}
+			t.passedProcs = nil
+		}
+	}
+	env := turnEndEnvelope(t, *t.passedEnd, t.passedStarted, t.passedEarlier)
+	env.Until = "unmatched"
+	var leads []string
+	if checked {
+		leads = []string{
+			fmt.Sprintf("the final message does not match --until; the screen has been still for %s and nothing the agent started since your message is still running: the agent looks finished without writing what you asked for", timeoutArg(turnQuietWindow())),
+		}
+	} else {
+		retryCmd := t.untilRetry
+		if retryCmd == "" && t.untilRE != nil {
+			retryCmd = untilRetryCmd([]string{t.name}, false, t.untilRE.String())
+		}
+		lead1 := fmt.Sprintf("the final message does not match --until and the screen has been still for %s since: the agent looks finished without writing what you asked for", timeoutArg(turnQuietWindow()))
+		// The variable is named, not written as a shell prefix: the hint is read
+		// in PowerShell too, where `NAME=value command` is not a command.
+		lead2 := fmt.Sprintf("if it left a job running that prints nothing, set PAIRMUX_TURN_QUIET=5m in the environment and wait again: %s", retryCmd)
+		leads = []string{lead1, lead2}
+	}
+	env.Next = append(leads, env.Next...)
+	if env.RoutineNextCount > 0 {
+		env.RoutineNextStart += len(leads)
+	}
+	return env, true
 }
 
 // settleQuietTurn re-checks the event log under the hook lock and records
@@ -860,11 +1101,8 @@ func (t *waitTarget) settleQuietTurn() (output.Envelope, bool) {
 	defer release()
 	evs, err := t.j.Events()
 	if err == nil {
-		if end, started, earlier, ok := unansweredTurn(evs); ok {
-			if end.Type == core.EvTurnQuiet {
-				return turnQuietEnvelope(t, end, !started.IsZero()), true
-			}
-			return turnEndEnvelope(t, end, started, earlier), true
+		if at, end, started, earlier, ok := unansweredTurnAt(evs); ok {
+			return t.evalTurnEnd(at, end, started, earlier)
 		}
 		if ev, ok := blockedNow(evs); ok {
 			return blockedEnvelope(t, ev), true

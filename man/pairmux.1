@@ -242,7 +242,7 @@ falls back to
 .B \-\-screen
 without saving a baseline.
 .TP
-.BR wait " \fINAME\fR[,\fINAME\fR.\|.\|.] [\fB\-\-all\fR] [\fB\-\-turn\fR] [\fB\-\-idle\fR \fIMS\fR] [\fB\-\-stable\fR \fIMS\fR [\fB\-\-ignore\-rows\fR \fIROWS\fR] [\fB\-\-ignore\fR \fIRE\fR]] [\fB\-\-pattern\fR \fIRE\fR] [\fB\-\-note\fR] [\fB\-\-done\fR] [\fB\-\-human\fR] [\fB\-\-notify\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
+.BR wait " \fINAME\fR[,\fINAME\fR.\|.\|.] [\fB\-\-all\fR] [\fB\-\-turn\fR [\fB\-\-until\fR \fIRE\fR]] [\fB\-\-idle\fR \fIMS\fR] [\fB\-\-stable\fR \fIMS\fR [\fB\-\-ignore\-rows\fR \fIROWS\fR] [\fB\-\-ignore\fR \fIRE\fR]] [\fB\-\-pattern\fR \fIRE\fR] [\fB\-\-note\fR] [\fB\-\-done\fR] [\fB\-\-human\fR] [\fB\-\-notify\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
 Block until a condition is met. Several terminals of one layer may be named,
 separated by spaces or commas. By default the first to satisfy a condition
 ends the wait.
@@ -359,6 +359,50 @@ and returns
 so the next message can be sent normally; in a gather
 .RB ( \-\-all )
 that row settles without interrupting the other workers.
+With
+.B "\-\-until \fIRE\fR"
+(v1.14.0+, requires
+.BR \-\-turn ),
+normal turn ends whose full final message does not match the Go regular
+expression
+.I RE
+are passed over while the wait continues for a later turn.
+A matching turn end sets
+.I until
+to
+.IR matched .
+If the rendered screen holds still for the turn\-quiet window after a
+non\-matching turn end without a new turn starting and no process the agent
+started since your message is still running, that turn end is returned with
+.I until
+set to
+.I unmatched
+and nothing new is written to the journal.
+A job that detached itself from the agent is not seen; where the process table
+cannot be read, the still screen alone decides and
+.I next
+says so.
+Non\-normal outcomes
+.RI ( turn\-failed ,
+.IR blocked ,
+.IR pending\-approval ,
+.I dead
+and
+.IR stable )
+return immediately without
+.IR until .
+On
+.IR timeout ,
+.I next
+reports how many turn ends arrived without matching and notes that
+.B "wait \-\-turn"
+without
+.B \-\-until
+returns the latest one at once.
+Terminals without turn hooks do not apply
+.B \-\-until
+and say so in
+.IR next .
 The stable condition samples the rendered screen and returns
 .I stable
 once its text has been identical for
@@ -427,7 +471,7 @@ The envelope that ends the wait lists each delivery in
 with the target redacted to its kind, scheme and host. A failed push never fails
 the wait.
 .TP
-.BR ask " \fINAME\fR[,\fINAME\fR.\|.\|.] (\fITEXT\fR.\|.\|. | \fB\-\-file\fR \fIF\fR) [\fB\-\-steer\fR] [\fB\-\-no\-brief\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
+.BR ask " \fINAME\fR[,\fINAME\fR.\|.\|.] (\fITEXT\fR.\|.\|. | \fB\-\-file\fR \fIF\fR) [\fB\-\-steer\fR] [\fB\-\-no\-brief\fR] [\fB\-\-until\fR \fIRE\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
 Send a message as for
 .B tell
 and collect the answer with
@@ -435,6 +479,9 @@ and collect the answer with
 (v1.12.0+). With several names, deliver to each first and gather
 the submitted turns as with
 .BR "wait \-\-turn \-\-all" .
+.B "\-\-until \fIRE\fR"
+(v1.14.0+) is validated before any message is sent and passed to the turn
+wait for each terminal.
 The shared wait defaults to 300 seconds after delivery.
 With no hooks, or when a hooked turn goes still for 30 seconds by default
 without reporting its end (v1.13.1+),

@@ -6,8 +6,12 @@
 //
 // What it is told to do is in the message itself, so a test needs no side
 // channel: SLOW makes the turn take a while, NEEDS-PERMISSION stops it at a
-// prompt until y is pressed. Started with --dialog it first shows a dialog
-// that takes no text and is dismissed by Enter, as a trust prompt is.
+// prompt until y is pressed. INTERIM ends the turn early with an interim
+// reply and starts the next one by itself, as a CLI does while a command it
+// started is still running; BGJOB does the same around a child process that
+// prints nothing, with the screen left unchanged (--interim does INTERIM on
+// every message). Started with --dialog it first shows a dialog that takes
+// no text and is dismissed by Enter, as a trust prompt is.
 package main
 
 import (
@@ -31,6 +35,7 @@ type agent struct {
 	hooks    map[string][]string // claude: event -> shell commands
 	notify   []string            // codex: the notify program's argv
 	dialog   bool
+	interim  bool
 	turns    int
 	composer strings.Builder
 }
@@ -38,6 +43,12 @@ type agent struct {
 func main() {
 	a := &agent{tool: strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"), hooks: map[string][]string{}}
 	args := os.Args[1:]
+	if len(args) == 2 && args[0] == "--sleep" {
+		if d, err := time.ParseDuration(args[1]); err == nil && d > 0 {
+			time.Sleep(d)
+		}
+		return
+	}
 	if len(args) == 1 && args[0] == "--version" {
 		if a.tool == "claude" {
 			fmt.Println("2.1.351 (Claude Code)")
@@ -50,6 +61,8 @@ func main() {
 		switch {
 		case args[i] == "--dialog":
 			a.dialog = true
+		case args[i] == "--interim":
+			a.interim = true
 		case args[i] == "--plugin-dir" && i+1 < len(args):
 			a.readPlugin(args[i+1])
 			i++
@@ -216,6 +229,34 @@ func (a *agent) turn(text string, permission <-chan struct{}, blocked *bool) {
 		*blocked = false
 		fmt.Print("allowed\r\n")
 		a.hook("PostToolUse", map[string]any{"tool_name": "Bash"})
+	}
+	if strings.Contains(text, "BGJOB") {
+		// Simulate an agent (such as agy) that spawns a silent background
+		// command, ends an interim turn, leaves its screen static while the
+		// child runs, and starts a follow-up turn when the child exits.
+		child := exec.Command(os.Args[0], "--sleep", "6s")
+		_ = child.Start()
+		const interim = "Waiting for the command to finish."
+		fmt.Print(interim, "\r\n")
+		a.hook("Stop", map[string]any{"last_assistant_message": interim, "stop_hook_active": false})
+		a.notifyTurn(text, interim)
+		if child.Process != nil {
+			_ = child.Wait()
+		}
+		a.turns++
+		a.hook("UserPromptSubmit", map[string]any{"prompt": ""})
+	} else if a.interim || strings.Contains(text, "INTERIM") {
+		const interim = "Running tests..."
+		fmt.Print(interim, "\r\n")
+		a.hook("Stop", map[string]any{"last_assistant_message": interim, "stop_hook_active": false})
+		a.notifyTurn(text, interim)
+		for i := 0; i < 4; i++ {
+			fmt.Print(".")
+			time.Sleep(100 * time.Millisecond)
+		}
+		fmt.Print("\r\n")
+		a.turns++
+		a.hook("UserPromptSubmit", map[string]any{"prompt": ""})
 	}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	reply := "DONE: " + strings.TrimSpace(lines[len(lines)-1])

@@ -175,11 +175,11 @@ func TestToolCallsBuildExactArgv(t *testing.T) {
 		{"pairmux_send", map[string]any{"terminal": "build", "text": "", "keys": []string{"C-c", "Enter"}, "enter": true}, []string{"send", "build", "--text", "", "--key", "C-c", "--key", "Enter", "--enter"}},
 		{"pairmux_send", map[string]any{"terminal": "build", "hex": "023aFF"}, []string{"send", "build", "--hex", "023aFF"}},
 		{"pairmux_wait", map[string]any{"terminal": "worker,review", "turn": true, "timeout": "10m"}, []string{"wait", "worker,review", "--turn", "--timeout", "10m"}},
-		{"pairmux_wait", map[string]any{"terminal": "a,b", "turn": true, "all": true, "timeout": "5s"}, []string{"wait", "a,b", "--turn", "--all", "--timeout", "5s"}},
+		{"pairmux_wait", map[string]any{"terminal": "a,b", "turn": true, "all": true, "until": "(?m)^STATUS:", "timeout": "5s"}, []string{"wait", "a,b", "--turn", "--all", "--until", "(?m)^STATUS:", "--timeout", "5s"}},
 		{"pairmux_wait", map[string]any{"terminal": "a,b", "done": true, "all": true}, []string{"wait", "a,b", "--done", "--all"}},
 		{"pairmux_ask", map[string]any{"terminal": "a,b", "message": "--review", "no_brief": true}, []string{"ask", "a,b", "--no-brief", "--", "--review"}},
 		{"pairmux_ask", map[string]any{"terminal": "a,b", "message": "fix it", "wait": false, "steer": true, "no_brief": true}, []string{"tell", "a,b", "--steer", "--no-brief", "--", "fix it"}},
-		{"pairmux_ask", map[string]any{"terminal": "worker", "message": "--fix the tests\nthen report", "timeout": "10m"}, []string{"ask", "worker", "--timeout", "10m", "--", "--fix the tests\nthen report"}},
+		{"pairmux_ask", map[string]any{"terminal": "worker", "message": "--fix the tests\nthen report", "until": "(?m)^STATUS:", "timeout": "10m"}, []string{"ask", "worker", "--until", "(?m)^STATUS:", "--timeout", "10m", "--", "--fix the tests\nthen report"}},
 		{"pairmux_ask", map[string]any{"terminal": "worker/lint", "message": "stop", "wait": false, "steer": true}, []string{"tell", "worker/lint", "--steer", "--", "stop"}},
 		{"pairmux_log", map[string]any{"terminal": "build", "command_id": 7}, []string{"log", "build", "--cmd", "7"}},
 		{"pairmux_ls", map[string]any{}, []string{"ls"}},
@@ -1108,6 +1108,8 @@ func TestScreenToolArgumentsRejected(t *testing.T) {
 		{"name": "pairmux_wait", "arguments": map[string]any{"terminal": "build", "ignore_rows": "-1"}},
 		{"name": "pairmux_wait", "arguments": map[string]any{"terminal": "build", "ignore": "[0-9]"}},
 		{"name": "pairmux_wait", "arguments": map[string]any{"terminal": "build", "stable_ms": 0}},
+		{"name": "pairmux_wait", "arguments": map[string]any{"terminal": "build", "until": "DONE"}},
+		{"name": "pairmux_ask", "arguments": map[string]any{"terminal": "build", "message": "hi", "wait": false, "until": "DONE"}},
 	}
 	for i, test := range tests {
 		messages = append(messages, request(i+2, "tools/call", test))

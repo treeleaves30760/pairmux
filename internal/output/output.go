@@ -258,6 +258,14 @@ type Envelope struct {
 	// Agent is the coding agent the terminal was started on, if any (new,
 	// tell, ask).
 	Agent *AgentInfo `json:"agent,omitempty"`
+	// Until is "matched" or "unmatched" on a turn-end reply when --until
+	// was given; omitted otherwise.
+	Until string `json:"until,omitempty"`
+	// RoutineNextStart and RoutineNextCount locate the routine turn-end hints
+	// inside Next so plain-text gather output drops that pair regardless of
+	// how many lead lines were prepended before it. Never serialized to JSON.
+	RoutineNextStart int `json:"-"`
+	RoutineNextCount int `json:"-"`
 }
 
 // Results reuses the per-terminal fields of a single reply. Only the
@@ -382,6 +390,10 @@ func human(e Envelope) string {
 			b.WriteString("  duration=")
 			b.WriteString((time.Duration(*e.DurationMS) * time.Millisecond).String())
 		}
+		if e.Until != "" {
+			b.WriteString("  until=")
+			b.WriteString(e.Until)
+		}
 		b.WriteByte('\n')
 	}
 
@@ -394,9 +406,14 @@ func human(e Envelope) string {
 			e.Next = e.Next[len(r.Next):]
 		}
 		// A normal turn with a message has two routine hints (check
-		// the answer, ask again). Keep any further context or warning.
-		if r.Status == "turn-end" && r.Output != "" && len(r.Next) >= 2 {
-			r.Next = r.Next[2:]
+		// the answer, ask again). Drop that pair while keeping any
+		// lead lines prepended before it and any context after it.
+		if r.Status == "turn-end" && r.Output != "" {
+			if r.RoutineNextCount > 0 && r.RoutineNextStart >= 0 && r.RoutineNextStart+r.RoutineNextCount <= len(r.Next) {
+				r.Next = append(append([]string(nil), r.Next[:r.RoutineNextStart]...), r.Next[r.RoutineNextStart+r.RoutineNextCount:]...)
+			} else if r.RoutineNextCount == 0 && len(r.Next) >= 2 {
+				r.Next = r.Next[2:]
+			}
 		}
 		// Reserve the left margin for headers, even if the answer itself
 		// contains a blank line followed by a convincing status or header.
