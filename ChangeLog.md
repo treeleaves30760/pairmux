@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`pairmux doctor` says what each agent CLI will report, and whether the approval policy
+  loads.** `ask` returns an agent's own final message only when its CLI reports its turns to
+  pairmux, which depends on the CLI, its version and the operating system; until now you found
+  out by starting a terminal and reading `agent.hooks`, or by wondering why `ask` came back
+  `stable` with a screen in `output`. `doctor` now has a row for each of `claude`, `codex` and
+  `agy` found on `PATH`: `reports its turns to pairmux`, `reports completed turns only` (an
+  older Codex, with the version that reports more), or `does not report turns` with the reason.
+  It asks the code `new` uses, so the answer is the one a real start would get; to do so it runs
+  `<program> --version` and reads the files `new` reads, writes nothing and starts no agent.
+  These rows never make the status `issues`. A further row gives the approval policy's path and
+  number of rules, never a rule's text. A policy that cannot be read or parsed is an issue there,
+  with the consequence spelled out, instead of being found by the first command it refuses.
+
 ## [1.14.0] - 2026-12-18
 
 One call that returns an agent's real final message. Agent CLIs such as agy and Claude Code end

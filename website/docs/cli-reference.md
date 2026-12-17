@@ -1548,8 +1548,24 @@ Probe the environment. The first check, `backend`, names the selected backend, w
 (for example `tmux is installed` or `tmux is not installed`), and the tmux version or the built-in
 server's socket path; it notes `tmux not installed (not required)` when relevant. The remaining
 checks cover state-namespace writability, per-shell completion tier (probed on an isolated throwaway
-endpoint of the selected backend), the notification backend, and the off-desk `notify` targets in
-effect (redacted; a skipped entry, or on macOS and Linux a config file other users can read, is an issue). A completed probe keeps `ok:true` and uses
+endpoint of the selected backend), the coding agent CLIs on `PATH`, the approval policy, the
+notification backend, and the off-desk `notify` targets in effect (redacted; a skipped entry, or on
+macOS and Linux a config file other users can read, is an issue).
+
+One row per agent CLI found (`agent claude`, `agent codex`, `agent agy`; a single `agents` row when
+none is on `PATH`) says what `ask` and `wait --turn` will get from it on this machine: `reports its
+turns to pairmux`, `reports completed turns only`, or `does not report turns` with the reason, in
+which case those commands fall back to the screen holding still. The answer comes from the code
+`new` uses when it starts that CLI, so it depends on the CLI's version and the operating system.
+To find it, `doctor` runs `<program> --version` and reads what `new` reads (Codex's `config.toml`
+for a `notify` program to keep, agy's `settings.json`); it writes nothing and starts no agent. These
+rows never turn the status to `issues`: an agent pairmux cannot listen to is not a broken install.
+
+The `approval policy` row gives the policy file's path and number of rules, never a rule's text.
+A policy that cannot be read or parsed is an issue, because every gated command is refused with
+`E_POLICY` until a human fixes it.
+
+A completed probe keeps `ok:true` and uses
 `status:"ok"` when every required check passes or `status:"issues"` with a fix hint otherwise.
 Invalid arguments and invalid socket configuration still return a normal error envelope.
 

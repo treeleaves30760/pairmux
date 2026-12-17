@@ -66,7 +66,10 @@ Use separate calls for different layers.
 
 In v1.12.0+, try `pairmux ask api "Which tests cover GET /users?"` once the worker is at its
 input prompt. With `agent.hooks` set to `active`, [`ask`](../cli-reference.md#ask) returns the
-worker's own final message in `output`. The first message asks the worker to begin with
+worker's own final message in `output`. Whether a CLI reports its turns depends on its version and
+the operating system; from v1.15.0, `pairmux doctor` says what each installed one (`claude`,
+`codex`, `agy`) will report on this machine, before you start a worker. The first
+message asks the worker to begin with
 `DONE`, `BLOCKED` or `QUESTION`. Check the evidence it gives before relying on the answer.
 
 Claude Code 2.1.76 or newer loads [turn hooks](../cli-reference.md#agent-hooks) through

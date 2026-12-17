@@ -63,6 +63,7 @@ pairmux kill api/tests
 
 在 v1.12.0+，等 worker 顯示輸入提示後，試著執行 `pairmux ask api "Which tests cover GET /users?"`。
 如果 `agent.hooks` 是 `active`，[`ask`](cli-reference.md#ask)（英文）會在 `output` 回傳 worker 自己寫的最後一則訊息。
+CLI 會不會回報回合，取決於它的版本與作業系統；從 v1.15.0 起，啟動 worker 前可以先執行 `pairmux doctor`，它會列出本機已安裝的各個 CLI（`claude`、`codex`、`agy`）會回報什麼。
 第一則訊息會請 worker 用 `DONE`、`BLOCKED` 或 `QUESTION` 開頭。採信回答之前，請先查核它提供的依據。
 
 Claude Code 2.1.76 以上版本透過 `--plugin-dir` 從終端機的狀態目錄載入[回合 hook](cli-reference.md#agent-hooks)（英文）。
