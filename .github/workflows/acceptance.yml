@@ -28,7 +28,10 @@ defaults:
 jobs:
   published:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Up to ten minutes for the simple index to list the wheels, then up to
+    # eleven for copies of it from before the upload to expire. The jobs that
+    # need this one start after that wait and do not repeat it.
+    timeout-minutes: 30
     permissions:
       contents: read
       attestations: read

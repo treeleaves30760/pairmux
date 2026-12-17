@@ -853,16 +853,26 @@ issue tracker, release archive, and source of the changelog.
 
 After the stable release and tap publication succeed, dispatch the
 `Published release acceptance` workflow with its exact canonical `vX.Y.Z` tag.
-Dispatch it once PyPI's simple index, which uv reads, lists the new wheels;
-the JSON API can name the new version a few minutes earlier:
+It can be dispatched at once. Its first job waits until PyPI's simple index,
+which uv reads, lists the new wheels (the JSON API can name the new version a
+few minutes earlier), and then until the newest wheel is eleven minutes old.
+The second wait is there because seeing the wheels is not enough: the index is
+served with `cache-control: max-age=600` and `vary: Accept`, so the CDN keeps
+a copy per `Accept` header for up to ten minutes, and uv sends a different
+header than the check does. v1.13.1 and v1.14.0 each had jobs fail on a copy
+from before the upload after the check had read a current one. Expect the
+first job to take up to that long straight after a release, and no time for a
+release older than that. To look at the index yourself:
 
 ```sh
 curl -s -H 'Accept: application/vnd.pypi.simple.v1+json' https://pypi.org/simple/pairmux/ \
   | grep -o 'pairmux-X\.Y\.Z-[^"]*\.whl' | sort -u
 ```
 
-A job that still fails with "there is no version of pairmux==X.Y.Z" read a
-cached page: rerun only that job (`gh run rerun <run> --failed`).
+A job that still fails with "there is no version of pairmux==X.Y.Z", or with
+"public stable changed during acceptance", read a cached page all the same:
+rerun only that job (`gh run rerun <run> --failed`) and record it, because
+the wait is then too short.
 For releases after 1.12.0 the inventory job verifies the attestation for
 `checksums.txt` against the release workflow and tag. Keep the per-file checks
 in step 7 above. Acceptance consumes public artifacts only. It records
