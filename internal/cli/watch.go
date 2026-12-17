@@ -149,7 +149,7 @@ func (c *Ctx) renderWatchFrame() {
 			row.cmd = pending.Text
 		}
 		if a := pendingInfo(t.Dir); a != nil {
-			row.approval = a.Command
+			row.approval = a.Display()
 			if ago := requestedAgo(a.RequestedAt); ago != "" {
 				row.approval += ", " + ago
 			}

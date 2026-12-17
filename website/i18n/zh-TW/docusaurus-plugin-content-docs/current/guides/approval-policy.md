@@ -10,31 +10,52 @@ description: "透過 pairmux 的交接與留言機制，暫緩 agent 要執行�
 
 一般交接是程式先開口詢問，例如要求輸入密碼或顯示 `[y/N]`。但許多危險指令根本不會問，
 像是 `git push --force`、`rm -rf ~/projects`、`terraform destroy`、`kubectl delete`、`DROP TABLE`。
-核准政策是一份簡短的規則清單。pairmux 在 `run` 鍵入指令或 `send --text` 送出文字之前會先檢查。
-若符合 `ask` 規則，就先不輸入任何內容，保留指令等人類核准或拒絕。
-agent 則和其他交接一樣，用 `wait --human` 等待。
+核准政策會檢查 `run` 的指令、`send --text` 的文字、`send --hex` 中每行可列印的文字，
+以及 `tell` 和 `ask` 加入開場說明前的訊息。符合 `ask` 規則時，pairmux 會暫緩輸入，等人核准或拒絕。
+agent 用 `wait --human` 等待，這時還沒鍵入任何內容。對於 `new --cmd` 或 `new --` 後的引數清單，
+pairmux 會在建立終端機時檢查程式指令列。此時還沒有終端機可以保留請求，所以符合 `ask` 或
+`deny` 規則都會拒絕啟動。
 
 建立檔案後才會啟用政策。沒有檔案時，pairmux 的行為和以前完全一樣。
 
-## 核准政策的限制 {#what-this-is-not}
+## 政策會檢查哪些輸入 {#what-the-policy-can-see}
 
-這項防護措施適用於會遵守 pairmux 指示的 agent。它沒有提供沙箱隔離，無法阻止刻意繞過規則的
-agent。agent 以你的使用者身分執行，所以它可以：
+這項防護措施能幫助願意配合的 agent 避免失誤，**不提供沙箱隔離**。pairmux 每次只檢查一次呼叫的內容。
+agent 可以把一條指令拆成多次呼叫，例如分別送出 `rm ` 和 `-rf`。這兩次呼叫都沒有完整的 `rm -rf`。
+agent 也以你的使用者身分執行，所以它可以做以下幾件事。
 
 - 略過 pairmux，直接用自己的 shell 工具執行指令。
 - 修改或刪除政策檔，或把 `PAIRMUX_POLICY` 指向另一份檔案。
 - 清除 `approve` 會檢查的環境變數。
-- 把指令拆開、寫進腳本，或換一種寫法避開所有規則。
+- 把指令寫進腳本，或換一種寫法避開所有規則。
 
-有些輸入完全不會比對：
+下列輸入不在規則的比對範圍內。
 
 - 人類 attach 到窗格後親自鍵入的任何內容。
 - 腳本內部執行的指令。執行 `./deploy.sh` 時，只會比對 `./deploy.sh` 這串文字。
-- 用 `send --key` 送出的按鍵，這類輸入不算文字。
+- 具名按鍵和單獨使用的 `--enter`。[有請求待核准時](#details)仍會擋下送出操作。
 - 程式終端機（`new --cmd`）啟動後所做的任何事。建立時會比對它自己的指令列（詳見下文）。
 
-政策能可靠攔下的是一般操作中的失誤。例如 agent 正要在 pairmux 終端機裡鍵入強制推送的指令，
-就會被攔下，必須先詢問你。
+### 十六進位輸入 {#hex-input}
+
+pairmux 先串接同一次 `send --hex` 呼叫的所有位元組，再比對可列印的 UTF-8 文字和定位字元。
+CR 和 LF 都算送出一行，最後一行即使尚未送出也會檢查。下列三種解讀只要有一種符合規則就算符合。
+
+1. 略過控制字元，不解析跳脫序列。單獨的 ESC 後面若有字母，會保留該字母。
+2. 先移除完整的 CSI、OSC 和 SS3 序列，包括方向鍵和括號貼上模式的起訖標記。
+   pairmux 能辨識 ESC 和 C1 兩種形式，也能辨識以 UTF-8 編碼的 C1 控制字元。
+   儲存及還原游標位置的兩位元組序列（ESC 7 和 ESC 8）也會移除。
+3. 在第二種解讀的基礎上，遇到 Ctrl-U 或 Ctrl-C 就另起一行。Backspace 和 DEL 會刪除
+   同一行的前一個字元。Ctrl-W 會刪除行尾的空白字元和前一個單字。
+
+這項防護措施不會模擬指令列編輯器，也不會檢查窗格裡已有的輸入。它無法還原用方向鍵、
+Ctrl-A、Ctrl-K 或 Alt-Backspace 做的編輯。
+
+例如，政策有 `ask ^rm -rf$` 這條規則時，`pairmux send work --hex 726d20 2d7266 0d`
+會暫緩整次呼叫。每種解讀裡，除了空行以外，每行都以第一條符合的規則為準。任一行符合 `deny`
+就會拒絕整次呼叫。沒有 `deny` 時，任一行符合 `ask` 就會暫緩整次呼叫。`allow` 只放行符合的那一行。
+核准後會將原始位元組送出一次，保留原本的換行方式。待核准的請求會把這些位元組存進終端機的
+狀態目錄，畫面上顯示的輸入內容也可能寫進終端機紀錄。別讓 agent 的輸入包含機密資料。
 
 ## 啟用政策 {#turn-it-on}
 
@@ -90,8 +111,8 @@ pairmux 只用 Go 標準函式庫，裡面沒有 TOML 或 YAML 剖析器。
 ### 政策檔有錯時，受檢查的操作全數暫停 {#a-broken-policy-stops-everything}
 
 如果檔案無法讀取，或任何一行格式有錯（無法辨識的動作、缺少正規表示式或語法無效），
-每次 `run` 和 `send --text` 都會回傳 `E_POLICY`，指出檔案和行號。
-pairmux 絕不會退回沒有防護的執行方式。用 `pairmux policy` 可以查看錯誤。
+所有受政策檢查的指令都會回傳 `E_POLICY`，直到檔案修好為止。用 `pairmux policy` 可以查看錯誤。
+具名按鍵仍可用，但有請求待核准時仍受送出限制。
 
 ### 起始規則 {#the-starter-rules}
 
@@ -158,8 +179,19 @@ pairmux --json wait deploy --human --notify --timeout 600s
 **3. 人類看到請求。** `pairmux ls` 會在該列顯示
 `[approval: git push --force origin main, requested 2m ago]`。
 `pairmux watch` 會標上 `??`，TUI 則標上 ⚑。`pairmux events --status pending-approval`
-會回報新請求。在 TUI 裡選取該列並按 `y`，對話框會列出指令原文、規則、原因、請求人和提出多久了。
-按 `y` 核准、按 `n` 拒絕（會詢問原因），或按 `esc` 留待稍後決定。
+會回報新請求。在 TUI 裡選取該列並按 `y`，檢查指令、是否會送出、規則和原因。
+空間足夠時，對話框還會顯示請求人和提出多久了。按 `y` 核准、按 `n` 拒絕並說明原因，
+或按 `esc` 留待稍後決定。
+
+若對話框顯示 `truncated`，請先用 `pairmux ls --plain --tree` 看完完整預覽再決定。
+`pairmux --json ls --tree` 會列出完整的規則和原因。核准預覽會將 Unicode 格式字元顯示為
+看得見的跳脫序列，例如強制由右至左顯示的字元會顯示為 `\u202e`。JSON 的 `command` 欄位
+和核准後送出的指令都保留原始字元。
+
+遇到暫緩的 `send` 時，請看 `ls` 或對話框裡以引號標出的預覽。例如 `text "deploy" --key Left
+--enter (submits)` 會依序列出每個按鍵。`hex "deploy\r" (submits)` 含有歸位字元，
+`hex "deploy" (no submit)` 則把文字留在輸入列。預覽列出的是輸入位元組和按鍵，
+實際如何處理由接收輸入的程式決定。
 
 **4a. 核准。** 在自己的 shell 執行以下指令。
 
@@ -174,7 +206,7 @@ agent 的等待會一路持續到指令完成，回傳原本 `run` 會回傳的�
 {"schema":"pairmux.v1","ok":true,"status":"done","terminal":"deploy","mode":"hooks","exit_code":0,"duration_ms":1840,"output":"...","notes":["approved by a human: git push --force origin main — running as command 7"],"next":["pairmux peek deploy"]}
 ```
 
-和其他指令一樣，可以用 `log deploy --cmd 7` 查閱。核准 `send --text` 時沒有後續指令可追蹤，
+和其他指令一樣，可以用 `log deploy --cmd 7` 查閱。核准 `send` 時沒有後續指令可追蹤，
 等待會回傳 `status: approved`，並在 `output` 裡列出決定。
 （極少數情況下，等待時找不到 `run` 的指令開始紀錄，也會回傳 `approved`，這時可用
 `log --cmd` 查看。）如果終端機裡還有指令在跑，`approve` 會回傳 `E_BUSY`，請求維持待核准狀態。
@@ -216,13 +248,18 @@ MCP 工具不包含 `approve`、`deny` 和 `policy`。上述檢查依據的是�
 
 ## 其他細節 {#details}
 
-- **每個終端機只能有一個待核准的請求。** 有請求待決時，該終端機上的 `run` 和 `send --text`
-  都會回傳 `E_BUSY`，避免後來的 `cd` 或 `export` 改變核准後的執行結果。`send --key` 仍可用，
-  所以 agent 還是可以按 `Ctrl-C`。
+- **每個終端機只能有一個待核准的請求。** 有請求待核准時，該終端機上的 `run`、`send --text`、
+  `send --hex`、`tell` 和 `ask` 都會回傳 `E_BUSY`。`send --enter`（即使文字為空）和包含
+  `Enter`、`KPEnter`、`C-m` 或 `C-j` 的按鍵清單也一樣。`C-c` 等其他具名按鍵仍可用。
+  沒有待核准請求時，`KPEnter` 仍是無效的按鍵名稱。
+- **多個 worker。** 用 `tell` 或 `ask` 傳送訊息時，若某個 worker 已有待核准的請求，該列會顯示
+  `pending-approval`、原本的 `approval` 和 `E_BUSY`。pairmux 仍會繼續處理其他 worker 的訊息。
+  `wait --turn --all` 遇到待核准的請求，也會在該列回報 `pending-approval` 並提早結束等待。
+  請保留其他回答，另行執行該列建議的 `--human` 等待指令。
 - **不會過期。** 即使 agent 等到逾時，請求仍會保留到有人決定為止。之後核准，指令仍會執行。
   agent 下次執行 `run` 或 `peek` 時會在 `notes` 看到決定，也可從下一次 `wait --human` 得知。
-  人類做決定的地方都會顯示提出多久了（例如「requested 12m ago」），包括 `ls`、`watch`、
-  TUI 的提示列和對話框。JSON 則保留 `requested_at` 的絕對時間。
+  `ls`、`watch` 和 TUI 的提示列會顯示提出多久了（例如「requested 12m ago」），對話框則在
+  空間足夠時顯示。JSON 保留 `requested_at` 的絕對時間。
   對提出超過一小時的請求執行 `approve` 仍會執行指令，回應開頭會顯示 `NOTE: this request was made 3h ago`。
 - **TUI 也會檢查。** 用 `i` 送出的一行文字，或從 `:` 指令列執行的 `run`／`send`，
   都會經過同一套政策檢查。符合暫緩規則時，在該列按 `y` 即可核准。
@@ -237,6 +274,12 @@ MCP 工具不包含 `approve`、`deny` 和 `policy`。上述檢查依據的是�
 - **多行文字**（含換行的 `send --text`）會當成一個字串比對。RE2 的 `.` 預設不符合換行字元，
   除非規則用了 `(?s)`。`^`／`$` 也只符合字串頭尾，除非用了 `(?m)`。`run` 本來就不接受換行。
 - **多人同時決定**時，終端機狀態目錄裡的鎖定檔會讓操作依序執行，第二個決定就找不到待核准的請求。
-- **意外中斷。** 請求以原子方式寫入終端機的狀態目錄。`approve` 會先移除請求再鍵入指令，
-  所以即使剛好在兩者之間當機，指令也只是沒執行，不會有重複執行的機會。鍵入失敗則會放回請求。
+- **寫入紀錄失敗。** pairmux 會先記錄請求，才開放核准。清除請求前，會先用 `authorization`
+  事件記下核准、拒絕或撤回的決定。這個事件不會喚醒 `wait`。若無法記下決定，指令會回傳
+  `E_INTERNAL`，請求仍待核准。清除請求後，才會用 `note` 喚醒 agent。若決定是核准，則等輸入
+  送達後才寫入留言。若留言寫入失敗，`next` 會提醒人類，agent 可能還在等。
+- **送出途中中斷。** `approve` 會先清除請求再鍵入內容。只有能確定還沒送出任何輸入時，
+  才會復原請求。一旦嘗試寫入，即使出錯，位元組也可能已經送達程式。這時請求不會復原。
+  警告留言會喚醒 `wait --human`，回傳 `human-done`。請先讀取 `output` 並用
+  `pairmux peek NAME --screen` 檢查畫面。請勿重送。若送出途中當機，可能來不及留下警告。
 - **兩種後端**（tmux 和內建後端，含 Windows）行為相同。檢查由 CLI 負責，MCP 工具也會執行 CLI。

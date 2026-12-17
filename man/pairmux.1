@@ -281,6 +281,18 @@ or dead pane
 .RI ( dead )
 ends the gather immediately. The outer status and terminal identify the
 first such worker in name order. Inspect its entry for details.
+With
+.B \-\-turn
+a pending request also ends the gather early, even without hooks.
+That row reports
+.I pending\-approval
+and identifies the request. Follow its
+.B \-\-human
+hint separately.
+A failure to record a completed shell command leaves its status
+.I done
+and adds a warning to that row's
+.IR next .
 On these outcomes or a timeout, keep the completed results and use the
 wait in
 .I next
@@ -421,10 +433,20 @@ is given, the first message names the terminal and asks the worker to
 begin its answer with DONE, BLOCKED or QUESTION.
 If the program requested bracketed paste, pairmux sends one paste and
 looks for the text or a paste marker on screen before pressing Enter.
-Without bracketed paste it types the text and presses Enter without
-this check.
+Without bracketed paste it types the text without checking the screen.
+Both
+.B tell
+and
+.B ask
+record the input before pressing Enter. A recording failure at this step
+withholds Enter and returns
+.BR E_INTERNAL .
+Inspect the screen before doing anything else. Do not paste again.
 .I pasted
-means pairmux withheld Enter. Inspect the screen before sending more.
+means pairmux could not see the paste and withheld Enter.
+If recording that unsubmitted paste also fails,
+.I next
+carries a warning. Inspect the screen before sending more.
 .I delivered
 means the agent reported a turn start or end.
 .I sent
@@ -460,11 +482,19 @@ reports
 if all confirmed and
 .I sent
 otherwise.
+Check each row's
+.I next
+for warnings, even on success.
 .I pasted
-and
+and a new
 .I pending\-approval
-need attention but are successful pairmux outcomes.
-On
+request keep exit status 0 on their own.
+If a previous request already holds the terminal, its row reports
+.I pending\-approval
+with that request and an
+.B E_BUSY
+error. The new message is refused there. Other deliveries proceed.
+When the outer status is
 .IR pending\-approval ,
 the outer
 .I approval
@@ -494,9 +524,9 @@ no key names, no newline translation and no UTF\-8 requirement.
 cannot be combined with the other flags; an argument that is not even\-length
 hex is an
 .B E_BAD_ARGS
-error naming it. Like
-.BR \-\-key ,
-it is not matched against the approval policy.
+error naming it. The approval policy checks printable lines in these bytes.
+Named keys are outside regexp matching. A pending approval blocks
+submit keys too (see APPROVAL POLICY).
 .TP
 .BR log " \fINAME\fR [\fB\-\-cmd\fR \fIN\fR | \fB\-\-grep\fR \fIRE\fR | \fB\-\-range\fR \fIA:B|A:end\fR]"
 Without a selector, show a bounded recent journal view. Explicit
@@ -547,9 +577,9 @@ is
 .B stopped
 or, with no server running (a success),
 .BR not_running .
-On the built-in backend the server process has exited and its socket, lock and
-log files are removed when the command returns, instead of when an idle server
-exits about 30 seconds later.
+On the built\-in backend the server process has exited and its socket, lock
+and current log are removed when the command returns. An archived crash log
+survives.
 On tmux a server holding windows pairmux does not manage (a window a human
 opened, another session) is not stopped: the command fails with
 .B E_BUSY
@@ -877,6 +907,14 @@ tiers (probed on an isolated throwaway endpoint of the selected backend),
 notification support, and the off\-desk
 .B notify
 targets in effect (redacted).
+Existing built\-in server logs for this endpoint are listed by path.
+The JSON field
+.I server_logs
+includes
+.I current
+and
+.I previous
+when present.
 .TP
 .BR skill " install [\fB\-\-target\fR \fITARGET\fR|all] [\fB\-\-dry\-run\fR]"
 Install the embedded Agent Skill for Claude Code, Codex, Gemini CLI, Cursor,
@@ -1013,43 +1051,99 @@ or
 .B allow
 (let it through; must match the whole text). The first matching rule decides;
 regexps are RE2.
-.B run
-matches its command and
-matches its command,
-.B "send \-\-text"
-its text, and
-.BR tell " and " ask
-the message before pairmux adds the brief. A policy action of
-.B ask
-types nothing and returns status
-.IR pending\-approval ,
-and the agent blocks with
-.BR "wait \-\-human" ,
-which wakes with
-.IR denied ,
-or follows an approved run to
-.IR done .
-While a request is pending, other
+The policy checks the command passed to
 .BR run ,
+the text in
 .BR "send \-\-text" ,
+and messages from
 .B tell
 and
 .B ask
-calls on that terminal fail with
+before pairmux adds the brief.
+For
+.BR "send \-\-hex" ,
+pairmux joins the bytes in one call and checks each printable line,
+including an unfinished line. CR and LF count as submits.
+pairmux checks the text with controls dropped, with complete CSI, OSC
+and SS3 sequences removed (ESC or C1 forms), and with basic edits
+applied after sequence removal. Bare ESC leaves the next letter intact.
+Ctrl\-U and Ctrl\-C start a new line, Backspace and DEL erase one
+character and Ctrl\-W erases the previous word.
+This guardrail does not simulate a line editor. Edits using arrows,
+Ctrl\-A, Ctrl\-K or Alt\-Backspace are out of scope.
+A deny in any view refuses the whole call. Otherwise an ask on any
+line holds all bytes. Approval sends the original bytes once.
+A held send shows the quoted input, its named keys in order, any final
+Enter and whether the input submits. The JSON
+.I approval
+object adds
+.IR input ,
+.IR keys ,
+.I enter
+and
+.IR submits .
+Empty lists and false flags are omitted.
+Approval previews escape Unicode format characters such as bidirectional
+overrides and zero\-width joiners. If the dialog marks a preview as
+truncated, read the full preview with
+.B pairmux ls \-\-plain \-\-tree
+before deciding.
+.PP
+An
+.B ask
+match returns
+.I pending\-approval
+without typing anything. The agent blocks on
+.BR "wait \-\-human" .
+An approved run is followed to completion. An approved send returns
+.IR approved .
+While the request is pending,
+.BR run ,
+.BR "send \-\-text" ,
+.BR "send \-\-hex" ,
+.BR tell ,
+.B ask
+and
+.B "send \-\-enter"
+(even with empty text) fail with
 .BR E_BUSY .
+So do key lists containing
+.BR Enter ,
+.BR KPEnter ,
+.B C\-m
+or
+.BR C\-j .
+Other named keys such as
+.B C\-c
+still work. KPEnter remains invalid outside a hold.
+If the journal cannot record the decision, the request stays pending
+and the command fails with
+.BR E_INTERNAL .
+Only a failure known to precede all input can restore a cleared request.
+If delivery may have started, a warning note wakes
+.B "wait \-\-human"
+with
+.IR human\-done .
+Inspect
+.B "pairmux peek NAME \-\-screen"
+first. Do not retry.
+A program command passed to
 .B "new \-\-cmd"
-with a matching command is refused. A file that cannot be read or parsed
-makes every gated command fail with
+or as arguments after
+.B "new \-\-"
+cannot be held. An ask or deny match refuses it with
+.BR E_POLICY .
+An unreadable or invalid policy also returns
 .B E_POLICY
-until it is fixed. Not matched: what a human types in an attached pane,
-commands inside scripts,
-.B "send \-\-key"
-input, and what a program terminal does once started. The policy is a
-guardrail for cooperating agents, not a sandbox: an agent running as the same
-user can run the command through its own shell, edit the file, or unset the
-environment that
-.B approve
-checks.
+for every gated command until fixed.
+.PP
+The policy is a guardrail against mistakes by a cooperating agent.
+It is not a sandbox. An agent can split a command across calls,
+run it in another shell or edit the policy.
+The rules do not inspect named keys
+.RB ( "send \-\-key" ),
+input at an attached terminal, commands inside scripts or what
+a program does after it starts.
 .SH STATUSES
 .B peek
 and each
@@ -1545,8 +1639,14 @@ else
 followed by
 .IR run\(rs ,
 created with an access list admitting only the user and SYSTEM and refused if
-another account owns it. A server that exits cleanly removes its socket, lock
-and log.
+another account owns it. On Unix the socket is private from creation
+and the server requires mode 0600.
+A clean exit normally removes the socket, lock and current log. After a crash
+the next server saves the last 1 MiB of the old log as
+.IR <socket>.log.1
+before starting a fresh log. Rotation failure prints a warning and startup
+continues. If the log then exceeds 4 MiB, the server keeps its newest
+2 MiB in place. A clean exit preserves the unarchived log.
 Socket paths are limited to about 100 bytes: an overly long socket name gets a
 digest name, and a directory that is itself too deep is an error asking for a
 short writable
@@ -1585,8 +1685,21 @@ endpoints hash a separate identity.
 .TP
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/index.jsonl
 Structured index of creation, command boundaries, aborted dispatches,
-notes and agent events
-.RI ( turn_start ", " turn_end ", " turn_blocked ).
+input, approval requests, decisions, notes and agent events.
+An
+.I approval
+records the request. An
+.I authorization
+records approval, denial or withdrawal before clearing the request.
+It does not wake
+.BR wait .
+The later
+.I note
+wakes the agent. Hook events are
+.IR turn_start ,
+.I turn_end
+and
+.IR turn_blocked .
 Native tmux attachment is deliberately not an event.
 .TP
 .I <state-root>/.sockets/<sha256(endpoint)>/<terminal>/turns/<UTC-timestamp>.md
@@ -1652,6 +1765,9 @@ The built\-in server's single\-instance lock.
 .TP
 .I <runtime-dir>/<socket>.log
 The built\-in server's diagnostic log; read it when the server fails to start.
+.TP
+.I <runtime-dir>/<socket>.log.1
+The last 1 MiB of the previous nonempty log after successful rotation.
 .TP
 .I <runtime-dir>/<socket>.start
 The lock commands hold while they start or kill the built\-in server, so that

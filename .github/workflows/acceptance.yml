@@ -6,7 +6,6 @@ on:
       tag:
         description: Published canonical stable release tag
         required: true
-        default: v0.6.0
         type: string
 
 # Only public sources and read-only GitHub metadata. No publishing credentials,

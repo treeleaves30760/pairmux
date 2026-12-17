@@ -3,6 +3,7 @@ package output
 import (
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -96,4 +97,29 @@ func unsafeRune(r rune, oneLine bool) bool {
 		return true
 	}
 	return false
+}
+
+// ApprovalPreview makes Unicode format characters visible to the approver.
+// Bidi overrides can reorder a command, and joiners can conceal characters.
+// Keep these characters in ordinary terminal output, including joined emoji.
+func ApprovalPreview(s string) string {
+	var b strings.Builder
+	start := 0
+	for i, r := range s {
+		if r < utf8.RuneSelf || !unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		b.WriteString(s[start:i])
+		if r <= 0xffff {
+			fmt.Fprintf(&b, `\u%04x`, r)
+		} else {
+			fmt.Fprintf(&b, `\U%08x`, r)
+		}
+		start = i + utf8.RuneLen(r)
+	}
+	if start == 0 {
+		return s
+	}
+	b.WriteString(s[start:])
+	return b.String()
 }

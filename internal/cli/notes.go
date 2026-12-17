@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/journal"
@@ -124,46 +123,27 @@ func notifyVerb(action string) string {
 	return "configure"
 }
 
-// lastActedOn returns when the agent last did something to this terminal:
-// finished a command, or delivered input to one. Notes older than that have
-// been answered.
+// lastActionIndex returns the last journal position at which the driver
+// acted, or -1 if it never has. Only notes and turns after it can be
+// unanswered. Timestamps can tie or go backwards, and concurrent writers
+// can timestamp events in a different order from their appends.
 //
-// EvSent belongs here for the terminals that never finish a command at all. A
-// pane holding a long-lived program — a pager, an editor, another agent's
-// terminal UI — is driven entirely by send, so its last EvCmdEnd is from
-// whatever launched the program, if there ever was one. Without send as a
-// boundary a note stays unseen for the life of the terminal, and every wait
-// after the first returns it again instantly.
-//
-// EvApproval counts for the same reason: a command held for approval returns
-// the unseen notes in its reply, and the wait --human it then teaches must
-// block for the decision rather than hand those notes back. Pure: unit-tested
-// directly.
-func lastActedOn(evs []core.Event) time.Time {
-	var last time.Time
-	for _, ev := range evs {
-		switch ev.Type {
+// A long-lived program may only receive sends, with no completed commands.
+// A request held for approval also returns the unseen notes to the caller,
+// so its next wait should see the decision, not those same notes again.
+func lastActionIndex(evs []core.Event) int {
+	for i := len(evs) - 1; i >= 0; i-- {
+		switch evs[i].Type {
 		case core.EvCmdEnd, core.EvSent, core.EvApproval:
-			if ev.TS.After(last) {
-				last = ev.TS
-			}
+			return i
 		}
 	}
-	return last
+	return -1
 }
 
-// unseenNotes returns the texts of EvNote events recorded after the agent last
-// acted on the terminal — human messages it has not had a chance to see. When
-// it has never acted, every note is unseen.
+// unseenNotes returns the notes recorded since the driver last acted.
 func unseenNotes(evs []core.Event) []string {
-	acted := lastActedOn(evs)
-	var notes []string
-	for _, ev := range evs {
-		if ev.Type == core.EvNote && (acted.IsZero() || ev.TS.After(acted)) {
-			notes = append(notes, ev.Text)
-		}
-	}
-	return notes
+	return noteTexts(evs[lastActionIndex(evs)+1:])
 }
 
 // readUnseenNotes is unseenNotes over the journal's current event log (best
@@ -177,10 +157,8 @@ func readUnseenNotes(j *journal.Journal) []string {
 	return unseenNotes(evs)
 }
 
-// notesBaseline returns the current event count and the unseen notes as of
-// now. cmdRun calls it before its settlement scan appends anything, so a note
-// that arrived while the previous command was unsettled cannot be eclipsed by
-// the settlement EvCmdEnd's fresh timestamp.
+// notesBaseline snapshots the event count and unseen notes before run or
+// wait appends a cmd_end that would mark those notes seen.
 func notesBaseline(j *journal.Journal) (eventCount int, notes []string) {
 	evs, err := j.Events()
 	if err != nil {
@@ -200,8 +178,12 @@ func notesArrivedSince(j *journal.Journal, baseline int) []string {
 	if baseline < 0 {
 		baseline = 0
 	}
+	return noteTexts(evs[baseline:])
+}
+
+func noteTexts(evs []core.Event) []string {
 	var out []string
-	for _, ev := range evs[baseline:] {
+	for _, ev := range evs {
 		if ev.Type == core.EvNote {
 			out = append(out, ev.Text)
 		}

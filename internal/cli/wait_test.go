@@ -180,7 +180,7 @@ func TestLatestUnseenNote(t *testing.T) {
 		{"note after last cmd_end", []core.Event{end(1), note(2, "fresh")}, "fresh", true},
 		{"mixed: only post-end notes count", []core.Event{note(1, "old"), end(2), note(3, "n1"), note(4, "n2")}, "n2", true},
 		{"cmd_start does not consume notes", []core.Event{note(1, "kept"), start(2)}, "kept", true},
-		{"note at exactly cmd_end TS is seen", []core.Event{note(2, "tied"), end(2)}, "", false},
+		{"note before cmd_end in the same tick is seen", []core.Event{note(2, "tied"), end(2)}, "", false},
 		{"zero-TS note with no end counts", []core.Event{{Type: core.EvNote, Text: "z"}}, "z", true},
 		{"zero-TS note with an end is seen", []core.Event{{Type: core.EvNote, Text: "z"}, end(1)}, "", false},
 		{"non-note events only", []core.Event{start(1), end(2)}, "", false},
@@ -191,8 +191,8 @@ func TestLatestUnseenNote(t *testing.T) {
 		{"note consumed by a later send", []core.Event{note(1, "old"), sent(2)}, "", false},
 		{"note after the last send", []core.Event{sent(1), note(2, "fresh")}, "fresh", true},
 		{"send and cmd_end: the later one wins", []core.Event{end(1), note(2, "mid"), sent(3)}, "", false},
-		{"cmd_end after send does not un-consume", []core.Event{sent(1), note(2, "kept"), end(1)}, "kept", true},
-		{"note at exactly the send TS is seen", []core.Event{note(2, "tied"), sent(2)}, "", false},
+		{"later cmd_end consumes note even if clock went back", []core.Event{sent(1), note(2, "old"), end(1)}, "", false},
+		{"note before send in the same tick is seen", []core.Event{note(2, "tied"), sent(2)}, "", false},
 		{"repeated sends leave later notes alone", []core.Event{sent(1), sent(2), note(3, "n"), sent(4)}, "", false},
 	}
 	for _, tt := range tests {

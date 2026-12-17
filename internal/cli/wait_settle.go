@@ -1,10 +1,30 @@
 package cli
 
 import (
+	"errors"
+
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/detect"
 	"github.com/treeleaves30760/pairmux/internal/journal"
+	"github.com/treeleaves30760/pairmux/internal/output"
 )
+
+// settleReply attaches the notes closed by a reported completion and keeps
+// any recording failure with the result, including on a single gather row.
+func (t *waitTarget) settleReply(e *output.Envelope) {
+	if t.completionCmd <= 0 || t.completionHit == nil {
+		return
+	}
+	notes, err := settleReported(t.j, t.completionCmd, *t.completionHit)
+	if err != nil {
+		e.Next = append(e.Next, journalWarning(t.name, "command completion", err))
+	}
+	for _, n := range notes {
+		if n != t.approved { // an approved run attaches its decision separately
+			e.Notes = append(e.Notes, n)
+		}
+	}
+}
 
 // settleReported records the end of pending command cmdID, whose completion a
 // wait is about to report, and returns the notes that recording marks as seen.
@@ -22,25 +42,27 @@ import (
 // pending command is re-read under the lock, so several subscribers woken by
 // the one mark record it once.
 //
-// The cmd_end is stamped now, which closes every note left before it (see
-// lastActedOn). Those notes are returned so the envelope that reports the
-// completion delivers them, as run's envelope does after its own settlement.
-func settleReported(j *journal.Journal, cmdID int, res detect.RunResult) []string {
+// Appending cmd_end marks all earlier notes seen. Snapshot the unseen
+// notes first so the completion reply can deliver them, as run does.
+func settleReported(j *journal.Journal, cmdID int, res detect.RunResult) ([]string, error) {
 	release, err := j.AcquireWriteLock()
+	if errors.Is(err, journal.ErrLocked) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer release()
 	pending, ok, err := j.PendingCmd()
 	if err != nil || !ok || pending.CmdID != cmdID {
-		return nil
+		return nil, err
 	}
 	_, notes := notesBaseline(j)
 	ec := res.ExitCode
 	if err := j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: cmdID, ExitCode: &ec, Offset: res.MarkStart}); err != nil {
-		return nil
+		return nil, err
 	}
-	return notes
+	return notes, nil
 }
 
 // heldAfter reports whether a command was held for approval after pending

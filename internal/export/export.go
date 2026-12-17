@@ -110,7 +110,7 @@ func LoadInput(j *journal.Journal) (Input, error) {
 // Marker is a point of interest on the replay's timeline.
 type Marker struct {
 	PlayMS int64  `json:"t"`
-	Kind   string `json:"k"` // cmd, note, input
+	Kind   string `json:"k"` // cmd, note, input, approval, authorization, decision
 	Label  string `json:"label"`
 	CmdID  int    `json:"cmd,omitempty"`
 	Exit   *int   `json:"exit,omitempty"`
@@ -495,6 +495,10 @@ func buildMarkers(events []core.Event, red *Redactor, from, to int64, eof bool) 
 				kind = "decision"
 			}
 			out = append(out, Marker{Kind: kind, Label: red.RedactText(ev.Text), off: -1, ms: ms})
+		case core.EvAuthorization:
+			if inTime(ms) {
+				out = append(out, Marker{Kind: "authorization", Label: "authorization: " + red.RedactText(ev.Text), off: -1, ms: ms})
+			}
 		case core.EvApproval:
 			// "requested run: <command> (rule …)": the command is content
 			// and goes through the same rules as a command line.

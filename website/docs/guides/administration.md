@@ -99,8 +99,10 @@ repositories.
 
 ## Build offline
 
-Stage the full source tree, including `skills/` and other embedded files, and a local Go 1.26+
-toolchain. `go.mod` has no third-party modules. On macOS or Linux check that `~/.local/bin`
+Stage the full source tree, including `skills/` and other embedded files, and a local Go
+toolchain no older than the `go` line in `go.mod` (1.26.12 today). The command below does
+not download one, so an older patch release stops with an error naming the version it
+needs. `go.mod` has no third-party modules. On macOS or Linux check that `~/.local/bin`
 is on PATH and that the destination is free. From the repository root, run the following.
 
 ```bash
@@ -175,7 +177,8 @@ change a running server's journal paths.
 Each endpoint has its own `.sockets/<hash>/` directory. Changing backend, socket name or runtime
 root can make a different set of terminals appear. Use the original settings to find the old
 ones. The built-in socket path has a 100-byte limit. Choose a short writable runtime root if
-the path is too long.
+the path is too long. On Unix the built-in socket is private from creation. The server
+cannot start if it cannot set mode `0600`.
 
 **Network filesystems are untested.** Journal and approval locks use `flock` on Unix and
 `LockFileEx` on Windows. Keep the state and sockets local to one host and one user. See
@@ -240,6 +243,11 @@ It checks the backend, state path, shell on a temporary endpoint, notification s
 custom prompt expression. In scripts check `status` in `pairmux --json doctor`. Individual
 problems can produce `issues` even when the command exits successfully. For a missing terminal,
 compare the backend, socket name and directory settings in the two environments.
+
+For a built-in server problem, check `server_logs.current` and `server_logs.previous` in
+`pairmux --json doctor`. Each path appears only if the file exists. After a crash the next
+start saves the last 1 MiB as `<socket>.log.1`. If archiving fails, check `<socket>.log` for
+the warning. At that startup the server keeps the newest 2 MiB of logs larger than 4 MiB.
 
 ## Environment variables
 

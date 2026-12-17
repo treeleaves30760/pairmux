@@ -1,13 +1,18 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/detect"
+	"github.com/treeleaves30760/pairmux/internal/rundir"
 	"github.com/treeleaves30760/pairmux/internal/shellhooks"
 )
 
@@ -97,4 +102,57 @@ func TestCheckSecretPromptEnv(t *testing.T) {
 	if !present || ck.ok || ck.fix == "" {
 		t.Fatalf("invalid pattern must fail with a fix: %+v", ck)
 	}
+}
+
+func TestDoctorServerLogs(t *testing.T) {
+	root := os.TempDir()
+	if runtime.GOOS != "windows" {
+		root = "/tmp"
+	}
+	tmp, err := os.MkdirTemp(root, "pmx-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmp)
+	t.Setenv("PAIRMUX_TMPDIR", tmp)
+	dir, err := rundir.Ensure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	c := builtinCtx(t, &buf)
+	c.Choice.Kind = "invalid" // skip the unrelated live shell probe
+	base, err := rundir.FileBase(c.Mux.SocketName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, base+".log")
+	check := func(want map[string]string) {
+		t.Helper()
+		buf.Reset()
+		if rc := c.cmdDoctor(nil); rc != 0 {
+			t.Fatal(buf.String())
+		}
+		var e struct {
+			ServerLogs map[string]string `json:"server_logs"`
+			Output     string            `json:"output"`
+		}
+		if err := json.Unmarshal(buf.Bytes(), &e); err != nil || !reflect.DeepEqual(e.ServerLogs, want) {
+			t.Fatalf("doctor: got %v, want %v, %v", e.ServerLogs, want, err)
+		}
+		for _, log := range want {
+			if !strings.Contains(e.Output, log) {
+				t.Fatalf("missing log %q in %s", log, e.Output)
+			}
+		}
+	}
+	check(nil)
+	if err := os.WriteFile(path+".1", []byte("crash"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(map[string]string{"previous": path + ".1"})
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(map[string]string{"current": path, "previous": path + ".1"})
 }

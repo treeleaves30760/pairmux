@@ -99,7 +99,10 @@ func TestSettleReportedReturnsTheNotesItCloses(t *testing.T) {
 		core.Event{Type: core.EvCmdStart, CmdID: 1, TS: base},
 		core.Event{Type: core.EvNote, Text: "use staging", TS: base.Add(time.Second)},
 	)
-	notes := settleReported(j, 1, detect.RunResult{Outcome: detect.OutcomeDone})
+	notes, err := settleReported(j, 1, detect.RunResult{Outcome: detect.OutcomeDone})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !reflect.DeepEqual(notes, []string{"use staging"}) {
 		t.Fatalf("notes = %v, want the note the settlement closes", notes)
 	}

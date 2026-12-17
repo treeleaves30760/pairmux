@@ -178,18 +178,6 @@ func isTurnEvent(t core.EventType) bool {
 	return t == core.EvTurnStart || t == core.EvTurnEnd || t == core.EvTurnBlocked
 }
 
-// lastSentIndex is the index of the last event that marks the driver acting
-// on the terminal (see lastActedOn), or -1.
-func lastSentIndex(evs []core.Event) int {
-	for i := len(evs) - 1; i >= 0; i-- {
-		switch evs[i].Type {
-		case core.EvSent, core.EvApproval, core.EvCmdEnd:
-			return i
-		}
-	}
-	return -1
-}
-
 // unansweredTurn finds the turn end the terminal's driver has not acted on:
 // the latest one recorded after its last send, unless the agent's CLI has
 // since reported going on. It stays unanswered — every wait --turn returns
@@ -203,7 +191,7 @@ func lastSentIndex(evs []core.Event) int {
 // steering message can end just after it was sent. earlier counts the turns
 // that ended before this one since the same send.
 func unansweredTurn(evs []core.Event) (end core.Event, started time.Time, earlier int, ok bool) {
-	first := lastSentIndex(evs) + 1
+	first := lastActionIndex(evs) + 1
 	at := -1
 	for i := len(evs) - 1; i >= first && at < 0; i-- {
 		switch evs[i].Type {

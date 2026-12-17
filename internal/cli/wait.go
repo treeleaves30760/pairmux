@@ -245,7 +245,7 @@ func (c *Ctx) cmdWait(args []string) int {
 		stableRetryFlags(seen, stableS, ignoreRowsS, ignoreS)...), retryTimeout(timeout, human)) +
 		retryNote(human, notifyHuman)
 
-	// A note the human already left — and no command or send has consumed —
+	// A note the human already left and the driver has yet to answer
 	// satisfies the note condition immediately: the natural ordering is "the
 	// other side signals, THEN the agent waits", so an unseen pre-existing note
 	// must not be ignored. Checked before --notify fires so a human whose note is
@@ -634,13 +634,7 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 		}
 		if t.completionHit != nil {
 			env := t.completed(!spec.human || t.approved != "")
-			if t.completionCmd > 0 {
-				for _, n := range settleReported(t.j, t.completionCmd, *t.completionHit) {
-					if n != t.approved { // attached below, once
-						env.Notes = append(env.Notes, n)
-					}
-				}
-			}
+			t.settleReply(&env)
 			if t.approved != "" {
 				env.Notes = append(env.Notes, t.approved)
 			}
@@ -1013,45 +1007,22 @@ func matchShapedPattern(raw []byte, re *regexp.Regexp) (string, bool) {
 	return "", false
 }
 
-// latestUnseenNote returns the newest EvNote the agent has not yet answered:
-// notes with TS after the last EvCmdEnd or EvSent, or every note when it has
-// done neither. This replicates commands.go's unseenNotes definition (kept
-// local per the wave split — wait.go must not couple to commands.go), reduced
-// to the latest text.
-//
-// EvSent is what makes a repeated --human wait terminate. A terminal running a
-// long-lived program is driven by send and completes no commands, so before
-// send counted as an answer the pre-existing-note rule below re-delivered the
-// same note on every wait, instantly, forever — an agent looping on "prompt the
-// sub-agent, wait for its reply" never blocked at all. Pure: unit-tested
-// directly.
+// latestUnseenNote returns the text of the last unanswered note.
 func latestUnseenNote(evs []core.Event) (string, bool) {
 	ev, ok := latestUnseenNoteEvent(evs)
 	return ev.Text, ok
 }
 
-// latestUnseenNoteEvent is latestUnseenNote returning the whole event, so an
-// approval decision (Decision set) can be told apart from an ordinary note.
-// EvApproval — a command held for approval — counts as the agent acting, like
-// in lastActedOn. Pure: unit-tested directly.
+// latestUnseenNoteEvent keeps the whole note so wait can follow an approval
+// decision. A wait starting after several notes takes the last one.
 func latestUnseenNoteEvent(evs []core.Event) (core.Event, bool) {
-	var acted time.Time
-	for _, ev := range evs {
-		switch ev.Type {
-		case core.EvCmdEnd, core.EvSent, core.EvApproval:
-			if ev.TS.After(acted) {
-				acted = ev.TS
-			}
+	last := lastActionIndex(evs)
+	for i := len(evs) - 1; i > last; i-- {
+		if evs[i].Type == core.EvNote {
+			return evs[i], true
 		}
 	}
-	var note core.Event
-	found := false
-	for _, ev := range evs {
-		if ev.Type == core.EvNote && (acted.IsZero() || ev.TS.After(acted)) {
-			note, found = ev, true // keep scanning: the latest note wins
-		}
-	}
-	return note, found
+	return core.Event{}, false
 }
 
 // newNote returns the text of the first EvNote recorded after the baseline

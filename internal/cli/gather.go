@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/output"
@@ -43,6 +44,14 @@ func (c *Ctx) gather(names []string, rows []output.Envelope, turn bool, timeout 
 		if rows[i].Status != "" && !submitted(rows[i]) {
 			continue
 		}
+		// A delivery confirmation hint can be stale once the answer
+		// arrives. Keep warnings, even if the worker has since gone.
+		var warnings []string
+		for _, step := range rows[i].Next {
+			if strings.HasPrefix(step, "warning:") {
+				warnings = append(warnings, step)
+			}
+		}
 		term := byName[name]
 		if term == nil {
 			if !submitted(rows[i]) {
@@ -50,11 +59,11 @@ func (c *Ctx) gather(names []string, rows []output.Envelope, turn bool, timeout 
 			}
 			// The submission proves this worker existed. Even its journal
 			// went away while we were delivering to the other workers.
-			rows[i] = output.Envelope{Terminal: name, Mode: rows[i].Mode, Status: "dead", Next: []string{"pairmux new"}}
+			rows[i] = output.Envelope{Terminal: name, Mode: rows[i].Mode, Status: "dead", Next: append(warnings, "pairmux new")}
 			stop = true
 			continue
 		}
-		rows[i] = output.Envelope{Terminal: name, Mode: string(term.Mode), Status: "waiting"}
+		rows[i] = output.Envelope{Terminal: name, Mode: string(term.Mode), Status: "waiting", Next: warnings}
 		t, _, failed := observer.armResolved(term, false, !turn, false)
 		if failed {
 			if fault.Error.Code == output.CodeBadArgs {
@@ -100,6 +109,7 @@ func (c *Ctx) gather(names []string, rows []output.Envelope, turn bool, timeout 
 				outstanding = append(outstanding, t)
 				continue
 			}
+			env.Next = append(env.Next, t.row.Next...)
 			*t.row = c.waitResult(t, env)
 			if interruptsGather(env.Status) {
 				stop = true
@@ -125,9 +135,7 @@ func (c *Ctx) gather(names []string, rows []output.Envelope, turn bool, timeout 
 	// A cancelled wait must not consume a completion it never reported.
 	// As in a single wait, try the write lock only to record the result.
 	for _, t := range targets {
-		if t.completionCmd > 0 && t.completionHit != nil {
-			t.row.Notes = settleReported(t.j, t.completionCmd, *t.completionHit)
-		}
+		t.settleReply(t.row)
 	}
 	return c.emitMany(rows, condition, timeout, layerErr)
 }
@@ -156,6 +164,14 @@ func (c *Ctx) pollGather(t *waitTarget, fallback *stableSpec) (output.Envelope, 
 	if !t.term.Alive {
 		return t.deadResult(), true, 0, false
 	}
+	// A held input has no turn yet. Neither an older answer nor a
+	// motionless screen can stand in for the human's decision.
+	if t.turn || t.turnByScreen {
+		if info := pendingInfo(t.term.Dir); info != nil {
+			return output.Envelope{Status: "pending-approval", Approval: info,
+				Next: []string{decisionWait(t.name)}}, true, 0, false
+		}
+	}
 	switch {
 	case t.turn:
 		env, ready := t.pollTurn()
@@ -180,7 +196,7 @@ func submitted(e output.Envelope) bool {
 }
 
 func interruptsGather(status string) bool {
-	return status == "blocked" || status == "turn-failed" || status == "dead"
+	return status == "pending-approval" || status == "blocked" || status == "turn-failed" || status == "dead"
 }
 
 // emitMany reports the first actionable result in caller order, never
@@ -212,7 +228,7 @@ func (c *Ctx) emitMany(rows []output.Envelope, condition string, timeout time.Du
 			if failure == nil {
 				failure = r
 			}
-		case interruptsGather(r.Status):
+		case !tell && interruptsGather(r.Status):
 			if interrupt == nil {
 				interrupt = r
 			}
@@ -233,6 +249,7 @@ func (c *Ctx) emitMany(rows []output.Envelope, condition string, timeout time.Du
 		e.Status, e.Terminal, e.Error = "error", waitFailure.Terminal, waitFailure.Error
 	case interrupt != nil:
 		e.Status, e.Terminal, e.Next = interrupt.Status, interrupt.Terminal, interrupt.Next
+		e.Approval = interrupt.Approval
 	case !tell && len(rest) != 0:
 		e.Status = "timeout"
 		if failure != nil {
@@ -244,7 +261,9 @@ func (c *Ctx) emitMany(rows []output.Envelope, condition string, timeout time.Du
 		timeout = retryTimeout(timeout, false)
 	case attention != nil:
 		e.Status, e.Terminal, e.Next = attention.Status, attention.Terminal, attention.Next
-		if e.Status == "pending-approval" {
+		if attention.Error != nil {
+			e.Status = "error" // a repeat delivery can also identify an existing hold
+		} else if e.Status == "pending-approval" {
 			e.Approval = attention.Approval
 		}
 	}

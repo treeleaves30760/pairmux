@@ -141,7 +141,17 @@ type tuiConfirm struct {
 	// wrapped, so a command's exact spacing survives.
 	no              func()
 	body            []string
+	layout          func(w, h int) []string
+	width, height   int
 	yesText, noText string
+}
+
+// Reflow a long approval only when the screen size changes.
+func (c *tuiConfirm) fit(w, h int) {
+	if c.layout != nil && (c.body == nil || c.width != w || c.height != h) {
+		c.body = c.layout(w, h)
+		c.width, c.height = w, h
+	}
 }
 
 type tuiApp struct {

@@ -109,10 +109,10 @@ send's marker comes after the prompt and at or before the response. With reconst
 piece of output is shown at the estimated time of its first byte, so a command's echo and its marker
 appear together. Notes and sends after the last output extend the replay.
 
-Approval requests (`held for approval: requested run: …`) and the decisions on them (`approved by a
-human: …`, `denied: … — reason`, `withdrawn by an agent …`) are markers too. They are recorded by
-time only, so they are placed by time. The held command in them goes through the same redaction as a
-command line. Journal event types a version of export does not know are skipped.
+Approval requests, `authorization` records and the later decision notes are separate markers
+in both formats. The authorization records the time of approval, denial or withdrawal before
+the request is cleared. It does not establish that input reached the terminal. These markers
+use their own timestamps, and export redacts their text like a command line. Journal event types a version of export does not know are skipped.
 
 Either way, `--idle-limit` (default `2s`) caps every pause of the replay so a 40-minute session
 plays in minutes; `--idle-limit 0` keeps the gaps as they were.

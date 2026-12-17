@@ -369,7 +369,7 @@ func (c *Ctx) emitFleetChanges(evs []output.Event, tree bool, statusS string, ti
 		}
 		switch {
 		case ev.Terminal.Approval != nil && (ev.Type == "added" || containsString(ev.Changes, "approval")):
-			next = append(next, "pairmux approve "+ev.Path+"   # or pairmux deny "+ev.Path+" <reason> — a human decides: "+ev.Terminal.Approval.Command)
+			next = append(next, "pairmux approve "+ev.Path+"   # or pairmux deny "+ev.Path+" <reason> — a human decides: "+ev.Terminal.Approval.Display())
 		case ev.Terminal.Status == string(core.StatusAwaitingInput):
 			next = append(next, "pairmux peek "+ev.Path+"   # it needs input: read the prompt before answering")
 		case ev.From == string(core.StatusRunning) && ev.Terminal.Status == string(core.StatusIdle):
