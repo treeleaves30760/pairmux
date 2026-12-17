@@ -9,7 +9,7 @@ description: "Remove the pairmux APT source, pin and keyring (the repository was
 The public pairmux APT repository/Pages and all 16 historical `.deb` release assets were retired
 on 2026-10-08 with v0.5.3. Published PyPI versions, other release assets, tags and original
 checksums remain unchanged; historical checksum manifests may still list removed Debian files. Use
-[PyPI/uv, Homebrew, or a manual archive](./getting-started.mdx#install) for pairmux instead. This
+[PyPI/uv, Homebrew, or a manual archive](getting-started.mdx#install) for pairmux instead. This
 does not retire APT for system dependencies: keep **tmux >= 3.2** installed (required through
 v0.6.0; from v1.0.0, needed only for the tmux backend). The PyPI installer
 does not change your APT configuration or remove system packages.
@@ -50,7 +50,7 @@ Check for locally renamed `.sources` / `.list` entries and other sources using t
    or remove **only** the confirmed pairmux source entry and pairmux origin pin. If a file contains
    unrelated entries, edit only the pairmux entry rather than removing the file. Do this before
    refreshing APT metadata so it no longer contacts the retired endpoint.
-2. Install from PyPI/uv or another supported channel in [Getting Started](./getting-started.mdx#install).
+2. Install from PyPI/uv or another supported channel in [Getting Started](getting-started.mdx#install).
    If the old command occupies your chosen executable directory, select an unused
    `PAIRMUX_INSTALL_DIR` or review the old package's removal first; the installer does not
    force-overwrite a command it does not own. Run the new executable by its **absolute path** to

@@ -1,0 +1,18 @@
+{
+  "version.label": {
+    "message": "下一版",
+    "description": "The label for version current"
+  },
+  "sidebar.docsSidebar.category.Guides": {
+    "message": "使用指南",
+    "description": "The label for category 'Guides' in sidebar 'docsSidebar'"
+  },
+  "sidebar.docsSidebar.doc.CLI Reference": {
+    "message": "CLI 參考（英文）",
+    "description": "The label for the doc item 'CLI Reference' in sidebar 'docsSidebar', linking to the doc cli-reference"
+  },
+  "sidebar.docsSidebar.doc.Changelog": {
+    "message": "更新紀錄（英文）",
+    "description": "The label for the doc item 'Changelog' in sidebar 'docsSidebar', linking to the doc changelog"
+  }
+}

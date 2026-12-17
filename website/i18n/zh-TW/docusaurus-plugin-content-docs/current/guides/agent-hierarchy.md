@@ -1,0 +1,196 @@
+---
+title: Agent 階層
+description: "在各自的層級啟動 worker，用 ask 或 tell 交付工作，以 wait --turn 收取回答，並掌握整棵樹的動態。"
+---
+
+# Agent 階層
+
+在 pairmux 終端機裡執行的 agent，自己也能用 pairmux。它開的終端機都會落在**下一層**，
+使用專屬端點。因此負責協調的 agent 可以啟動多個 worker，每個 worker 又能啟動自己的子 agent。
+各層彼此獨立，跨層同名也不會衝突。在哪一層執行 `ls` 就會列出那一層的終端機，
+而關掉一個終端機會一併關掉底下所有層級。
+
+![概念圖：你在最上層，lead 操作 api 和 web 兩個 worker，api 又操作 tests、lint 和 release 三個子 agent。回報逐層往上傳，通關密語提示交給你處理，各個前端讀取同一棵樹。](/img/concept-agent-tree.svg)
+
+```text
+you (human, your own terminal)       ← the top: no scope, drives everything
+└─ lead      claude                  ← layer "pairmux"
+   ├─ api    codex                   ← layer "pairmux-lead"
+   │  └─ tests  shell                ← layer "pairmux-lead-api"
+   └─ web    claude
+```
+
+## 只能往下控制，不能往上 {#control-flows-down-never-up}
+
+pairmux 會為建立的每個終端機指定**範圍**，起點就在它的下一層。終端機裡的行程
+只能操作這一層及其底下的所有層級。
+
+| 在 `api` 的窗格裡執行 | 結果 |
+|---|---|
+| `pairmux ls`、`pairmux run tests "go test ./..."` | 允許，這是它自己管理的層級 |
+| `pairmux --socket pairmux-lead-api-tests ls` | 允許，這是更下層的端點 |
+| `pairmux --socket pairmux ls`（最上層） | `E_SCOPE` |
+| `pairmux --socket pairmux-lead send web --text …`（同層的另一個終端機） | `E_SCOPE` |
+| `pairmux --socket pairmux-lead kill api`（從上一層操作自己） | `E_SCOPE` |
+| `pairmux report "API done; 3 tests added"` | 允許，這是唯一能往上傳遞訊息的管道 |
+
+所以樹的最上層，也就是你在自己的終端機裡執行的 agent，或從 TUI 啟動的工作階段，
+都不會受下層控制。只有人類（未設定範圍的行程）能操作最上層。
+
+範圍限制是**給願意配合的 agent 用的防護措施，無法提供安全隔離**。每一層都以同一個
+使用者身分執行，行程只要刻意清除 `PAIRMUX_SCOPE` 就能脫離限制。它能確實防止的常見失誤是
+agent 從提示、紀錄或自己的操作說明裡複製 `--socket`，結果把字打進從沒交給它的終端機。
+早期版本的 pairmux 建立的終端機沒有範圍設定，要重新建立後才會受到限制。
+
+## 用路徑指定任一下層終端機 {#reach-any-descendant-by-path}
+
+負責協調的 agent 不必知道各端點的名稱怎麼產生。從目前的位置出發，用相對路徑就能指定下層終端機。
+
+```bash
+pairmux ls --tree                       # 整棵子樹，每一列都附上路徑
+pairmux peek api/tests                  # api 管理的那一層裡的 tests 終端機
+pairmux run api/tests "go test ./..." --timeout 30s
+pairmux wait api/tests --done --timeout 120s
+pairmux new --name api/lint --cmd "npm run lint -- --watch"   # 直接在 api 管理的層級建立
+pairmux kill api/tests
+```
+
+回應也沿用相同的路徑。`terminal` 會是 `api/tests`，`next` 建議的每個指令也都會指定
+`api/tests`，照著做就不會跑錯層。一次 `wait` 可以指定**同一層**的多個終端機
+（`wait api/tests,api/lint`）。不同層的終端機要分開等。
+
+## 和 worker 對話 {#talking-to-a-worker}
+
+在 v1.12.0+，等 worker 顯示輸入提示後，試著執行 `pairmux ask api "Which tests cover GET /users?"`。
+如果 `agent.hooks` 是 `active`，[`ask`](cli-reference.md#ask)（英文）會在 `output` 回傳 worker 自己寫的最後一則訊息。
+第一則訊息會請 worker 用 `DONE`、`BLOCKED` 或 `QUESTION` 開頭。採信回答之前，請先查核它提供的依據。
+
+Claude Code 2.1.76 以上版本透過 `--plugin-dir` 從終端機的狀態目錄載入[回合 hook](cli-reference.md#agent-hooks)（英文）。
+啟動它的工具仍可持續更新原本的 `--settings` 檔。使用 `--bare --agent-hooks` 時，
+pairmux 只會加上旗標，原有的引數和這些引數指定的檔案都會保持原樣。
+
+如果有三個 agent，就讓負責協調的那一個把互不相依的工作交給它管理的 `a`、`b` 兩個 worker。
+[`tell`](cli-reference.md#tell)（英文）送達後就會回傳，因此兩邊可以同時工作。
+
+```bash
+pairmux tell a "Find callers that assume GET /users always returns a row."
+pairmux tell b "Find tests that exercise GET /users with no rows."
+pairmux wait a,b --turn --timeout 30m
+```
+
+開始等待前，先檢查兩次送達的結果。收到 `pasted` 表示 pairmux 還沒按 Enter，請查看該
+worker 的畫面。兩則訊息都送出後，`wait` 會在 `terminal` 欄位指出哪個 worker 最先完成或需要你決定。
+如果先收到 `a` 的 `turn-end`，請用 `pairmux wait b --turn` 收取另一個回答。讀過的回答在下次輸入前
+仍可取得。收到 `timeout` 時，先查看畫面，再繼續等。
+
+`blocked` 表示 agent CLI 正在等你做決定。請讀取 `output`，並用 `peek NAME --screen` 查看畫面。
+只回答你有權處理的提示。需要交給人類時，用 `wait NAME --human --notify` 交接，
+接著再用 `wait NAME --turn` 繼續等。啟用[原生 hook](cli-reference.md#agent-hooks)（英文）的 Codex 0.177.3+ 會回報權限提示，
+遭拒或按下 Esc 時回傳 `turn-failed`。如果只有 `notify`，收到 `timeout` 時請查看畫面上有沒有提示。
+
+## 往上回報 {#report-upward}
+
+worker 不必等人詢問，工作還沒做完也能用 `report` 主動回報進度。
+這會在管理該 worker 的那一層，於 worker 自己那一列留下留言。
+
+```bash
+# 在 api 的窗格裡
+pairmux report "The API schema changed. Please alert the web worker."
+```
+
+負責協調的 agent 下次對 `api` 執行 `run`／`peek` 時，就會在 `notes` 收到留言。也可以直接等候回報。
+
+```bash
+# lead 等待任一個 worker 回報
+pairmux wait api,web --note --timeout 1800s
+```
+
+`report` 是唯一能指定呼叫端所在層級以上對象的指令。若已啟用 hook，
+上層用 `ask` 或 `wait --turn` 時，一般回答就會自動傳回。
+
+## 用 `events --wait` 監看，不必輪詢 {#supervise-without-polling-events---wait}
+
+同時管理好幾個 worker 時，不必逐一反覆呼叫 `peek`。只要呼叫一次，等子樹裡出現任何變化，
+就會立即收到回應，得知哪裡變了、接下來該做什麼。
+
+```bash
+# lead：等到任一個 worker 或下層 worker 需要輸入或結束
+pairmux events --tree --wait --status awaiting-input,dead --timeout 30m
+```
+
+![agent 的終端機：ls --tree 列出所有終端機，lead/api/tests 出現通關密語提示時 events --wait 回傳，peek 顯示提示並提醒要交給人類處理。](/img/cli-supervise.svg)
+
+`--status` 只保留變化後終端機處於指定狀態（`running`、`idle`、`awaiting-input`、`dead`）的事件。
+不加這個旗標，任何變化都會讓呼叫在第一時間回傳。`--max N` 會等到有 N 次變化才回傳。
+收到 `timeout` 時，回應的 `next` 會列出同一個呼叫並延長期限。透過 MCP 請用 `pairmux_events`。
+worker 的 `agent.state` 可能已經改變，終端機的 `status` 卻一直是 `running`。
+要看到這些變化，請省略 `--status`。用 `wait --turn` 收取回答，用 `wait --note`
+等候特定 worker 的 `report`。
+
+## 每個終端機帶有哪些環境變數 {#the-environment-each-terminal-carries}
+
+| 變數 | `pairmux-lead` 這層的 `api` 終端機裡的值 |
+|---|---|
+| `PAIRMUX_NAME` | `api` |
+| `PAIRMUX_SOCKET` | `pairmux-lead-api`，它自己執行 `pairmux` 指令時使用的端點 |
+| `PAIRMUX_SCOPE` | `pairmux-lead-api`，它能操作的最高層級 |
+| `PAIRMUX_OWNER_SOCKET` | `pairmux-lead`，`report` 寫入的位置 |
+
+## 用 `pairmux tui` 監看和操作整棵樹 {#watching-and-steering-the-tree-pairmux-tui}
+
+`pairmux tui` 是人類管理整棵樹的主控台。在自己的終端機直接執行 `pairmux ls`（或 `list`）
+也會開啟它。agent、管線和加上 `--json` 的呼叫則照常取得清單。
+
+![pairmux TUI：左邊是即時顯示狀態的 agent 樹，右邊是所選 agent 的畫面，所有操作提示都放在方框邊緣。](/img/tui-overview.svg)
+
+在 TUI 裡按 `⏎`（或按兩下該列）就能 attach 到任一終端機。你可以在最上層（`n`）
+或所選 agent 底下（`c`）建立 worker、回答 agent 交給你的提示、留言，以及執行任何 pairmux 指令。
+破壞性操作會先詢問。所有操作執行的子指令都和 agent 使用的一樣，因此 TUI 完全遵循 CLI 的規則。
+完整按鍵表、滑鼠操作和各個檢視畫面的介紹，請看 [TUI 指南](./tui.md)。
+
+## 協調工作的範例 {#a-coordinator-recipe}
+
+```bash
+# 從自己的終端機把工作交給 lead，並允許它使用 pairmux worker。
+pairmux new --name lead --size 160x200 -- claude
+pairmux peek lead --screen
+pairmux ask lead "Use pairmux workers for the /users API and web view. Verify both changes." --timeout 30m
+```
+
+在 `lead` 裡，每個目錄各啟動一個 worker，並檢查兩邊的畫面。
+你可以在第二個終端機用 `pairmux tui` 觀看。
+
+```bash
+pairmux new --name api --cwd ./services/api --size 160x200 -- codex
+pairmux new --name web --cwd ./web --size 160x200 -- claude
+pairmux peek api --screen
+pairmux peek web --screen
+pairmux tell api "Implement GET /users and test it. Include the commands and results."
+pairmux tell web "Build the /users view. Include a test for an empty response."
+pairmux wait api,web --turn --timeout 30m
+```
+
+`api` 這個 worker 可以用自己的 shell 終端機跑測試，再把結果寫進給 `lead` 的最後一則訊息。
+lead 也能直接用 `pairmux peek api/tests` 查看協助測試的終端機。
+
+```bash
+# 在 api 裡
+pairmux new --name tests
+pairmux run tests "go test ./..." --timeout 30s
+```
+
+如果 `web` 顯示 `hooks: none` 或沒有 `agent` 欄位，`wait --turn` 就會改等畫面連續兩秒沒變化。
+記得檢查畫面，因為等候輸入的 worker 也可能安靜無聲。要調整間隔並查看哪些地方有變化，
+請在 `lead` 裡執行以下指令。
+
+```bash
+pairmux wait web --stable 1500 --timeout 600s
+pairmux peek web --diff
+```
+
+`peek --diff`（v1.8.0+）會記住每個呼叫端上次看到的畫面。在 pairmux 終端機內執行的 agent
+會自動以所在的終端機區分，因此別的 agent 查看 `web` 時，不會用掉 lead 下次要看的 `web` 差異。
+在 pairmux 終端機外共用同一個終端機的 agent，請用 `--as` 區分。
+
+如果希望 agent 用這種方式啟動子 agent，取代原本工具內建的子 agent，請明確告訴它。
+詳見[子 agent 樹（按需啟用）](./subagent-tree.md)。

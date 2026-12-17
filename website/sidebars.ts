@@ -5,7 +5,7 @@ import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
 const sidebars: SidebarsConfig = {
   docsSidebar: [
     'getting-started',
-    'cli-reference',
+    {type: 'doc', id: 'cli-reference', label: 'CLI Reference'},
     'concepts',
     'security',
     'compatibility',
@@ -29,7 +29,7 @@ const sidebars: SidebarsConfig = {
         'guides/export-replay',
       ],
     },
-    'changelog',
+    {type: 'doc', id: 'changelog', label: 'Changelog'},
   ],
 };
 
