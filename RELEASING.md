@@ -707,8 +707,10 @@ issue tracker, release archive, and source of the changelog.
    The release workflow retains its build-once / verify / publish pipeline;
    it validates wheel installation against the staged artifacts before
    publishing, not against a version that is not yet on PyPI.
-4. Verify GitHub release permissions, PyPI secret presence, and the
-   stable-release Homebrew tap credential (see below). `uv publish --dry-run`
+4. Record the full commit hash to tag and confirm the `govulncheck` jobs passed
+   on that commit. Check the `publish` job's GitHub permissions (`contents: write`,
+   `id-token: write` and `attestations: write`), PyPI secret presence and the stable-release
+   Homebrew tap credential (see below). `uv publish --dry-run`
    validates local distributions, not the PyPI token's upload authorization;
    treat prior successful uploads as historical evidence only. Confirm actual
    publishing authorization from the upload result, and preserve the original
@@ -720,13 +722,29 @@ issue tracker, release archive, and source of the changelog.
 5. Create and push the next annotated SemVer tag from validated `main`.
    Confirm that tag and PyPI version do not already exist. `v0.5.3` is already
    published and must not be recreated or moved.
-6. Watch the tag workflow. From v1.0.0 it first runs the Windows
-   smoke job on the preserved bytes; it then stages the **nine** verified
-   native assets (seven through v0.6.0) in a draft GitHub release, publishes
-   the six verified wheels (four through v0.6.0) to PyPI, makes the GitHub
-   release public, then updates Homebrew for stable tags. Confirm each stage;
-   do not replace this ordering with a separate rebuild.
-7. On clean or isolated systems, smoke-test persistent `uv tool install pairmux`
+6. Watch the tag workflow. After the Windows smoke test and publish
+   preflight, the workflow attests the **nine** verified native assets and
+   **six** wheels for releases after 1.12.0. If attestation fails, rerun
+   only the failed job while the validated artifacts are still available
+   (one-day retention). No draft or package has been written by that attempt.
+   After attestation, the job stages the native assets in a draft GitHub
+   release, publishes the wheels to PyPI, makes the GitHub release public
+   and updates Homebrew for stable tags. Do not rebuild between stages.
+7. After publication, download the nine assets from GitHub and all six wheels
+   from PyPI. Check the archives and RPMs against `checksums.txt`. For releases
+   after 1.12.0, verify **each** download, including `checksums.txt`. Replace
+   `FILE`, `vX.Y.Z` and `COMMIT_SHA` with its path, the release tag and the
+   full commit hash recorded in step 4.
+
+   ```sh
+   gh attestation verify FILE --repo treeleaves30760/pairmux \
+     --signer-workflow treeleaves30760/pairmux/.github/workflows/release.yml \
+     --source-ref refs/tags/vX.Y.Z --source-digest COMMIT_SHA
+   ```
+
+   Stop on any mismatch. For a stable release, also check each cask `sha256`
+   against the corresponding verified tarball.
+8. On clean or isolated systems, smoke-test persistent `uv tool install pairmux`
    and, from v0.6.0, `pairmux update` followed by `version`/`doctor`. Also test the
    website installer, optional uvx quick runs, a direct RPM, and Homebrew. From
    v1.0.0, also test a native Windows install (`install.ps1` default
@@ -763,7 +781,9 @@ curl -s -H 'Accept: application/vnd.pypi.simple.v1+json' https://pypi.org/simple
 
 A job that still fails with "there is no version of pairmux==X.Y.Z" read a
 cached page: rerun only that job (`gh run rerun <run> --failed`).
-It consumes public artifacts only; it never rebuilds or publishes. It records
+For releases after 1.12.0 the inventory job verifies the attestation for
+`checksums.txt` against the release workflow and tag. Keep the per-file checks
+in step 7 above. Acceptance consumes public artifacts only. It records
 release/PyPI sources and checksums, and requires the installed binary to match
 the selected native bytes, an exact version, healthy JSON `doctor`, and a live
 isolated terminal command with `done`, exit 0 and one unique marker line.
@@ -877,10 +897,10 @@ How it is wired:
   Gatekeeper prompt appears; the cask's postflight strips the quarantine
   attribute from the fetched binary).
 
-Signing and notarization of the macOS binaries remain recommended for a wider
-stable release, together with an SBOM and build provenance, but they are
-deliberately decoupled from shipping the tap: the cask still installs from
-checksummed GitHub tarballs, independently of the PyPI-based `install.sh`.
+Signing and notarization of the macOS binaries and an SBOM remain recommended
+for a wider stable release. The build provenance attestation covers the
+tarballs. The cask installs from checksummed GitHub tarballs independently of
+the PyPI-based `install.sh`.
 
 ## Recovering a partially published release
 

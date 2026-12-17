@@ -187,6 +187,17 @@ pairmux 在送出指令或訊息時檢查文字，包括 `run`、非空的 `send
 agent 也可以用 `deny` 撤回請求。請求不會過期，核准前請先確認終端機目前的情況。
 詳見[核准政策](./guides/approval-policy.md)。
 
+## 檢查已知漏洞 {#checks-for-known-vulnerabilities}
+
+pairmux 只使用 Go 標準函式庫。每次有人提出或更新 pull request、推送到 `main` 時，
+[govulncheck](https://github.com/treeleaves30760/pairmux/blob/main/.github/workflows/govulncheck.yml) 都會依據 Go 漏洞資料庫檢查原始碼，另外每週也會掃描一次。
+掃描時會根據 `go.mod` 選用 Go 版本，涵蓋 macOS、Linux 和 Windows 的 amd64 與 arm64 版本，
+也會檢查帶有 `integration` 建置標籤的測試。
+
+如果程式碼可能呼叫已知有漏洞的函式或方法，掃描就會失敗。若匯入了受影響的套件，
+但找不到呼叫路徑，掃描紀錄也會列出來。這項檢查涵蓋程式用到的標準函式庫，
+不會檢查編譯器本身，也查不到資料庫尚未收錄的漏洞。掃描結果不適用於以其他 Go 版本建置的執行檔。
+
 ## 如何驗證發行檔 {#how-to-verify-a-release}
 
 [發行工作流程](https://github.com/treeleaves30760/pairmux/blob/main/.github/workflows/release.yml)會用 commit 雜湊值固定 GitHub Actions 的版本。
@@ -194,8 +205,11 @@ agent 也可以用 `deny` 撤回請求。請求不會過期，核准前請先確
 驗證時會比對壓縮檔內容和建置出的執行檔，並檢查 RPM 的檔案清單與 SHA-256 檢查碼。
 接著用同一批執行檔製作六個 wheel，檢查各自的 `RECORD` 項目。
 發布前會執行 Linux x86-64 wheel，並測試保存下來的 Windows x86-64 wheel 和 zip。
-發布作業直接使用已保存的產物，不會重新建置。它會先建立 GitHub 發行草稿、把 wheel 上傳到 PyPI、
-正式發布這一版，最後在標籤為穩定版時更新 Homebrew cask。
+發布作業直接使用已保存的產物，不會重新建置。發布 1.12.0 之後的版本時，工作流程會先透過
+GitHub Actions 為壓縮檔、RPM、`checksums.txt` 和 wheel 簽發建置來源證明，再建立 GitHub 發行草稿。
+接著把 wheel 上傳到 PyPI、正式發布這一版，最後在標籤為穩定版時更新 Homebrew cask。
+
+### 驗證下載的檔案 {#verifying-a-download}
 
 請從**同一版** [GitHub release](https://github.com/treeleaves30760/pairmux/releases) 下載壓縮檔或 RPM 和 `checksums.txt`。
 解壓縮或安裝之前，先計算摘要，找到檔名完全相同的那一列，逐一比對全部 64 個十六進位數字。
@@ -209,6 +223,31 @@ agent 也可以用 `deny` 撤回請求。請求不會過期，核准前請先確
 
 清單涵蓋四個 tarball、兩個 zip 和兩個 RPM。若下載的是 wheel，請比對 PyPI 為該檔案公布的
 SHA-256，或組織核准該檔案時另外記下的摘要。
+如果有人同時換掉檔案和檢查碼，兩者還是可能相符。
+
+若下載的是 **1.12.0 之後的版本**，請用 [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) 驗證下載的原始檔案。
+壓縮檔、RPM 或 wheel 都要在解開之前驗證。也可以驗證 `checksums.txt` 本身。
+
+```sh
+gh attestation verify FILE --repo treeleaves30760/pairmux
+```
+
+`--repo` 會核對來源儲存庫。若也要指定發行工作流程、標籤和 commit，
+請把 `vX.Y.Z` 和 `COMMIT_SHA` 換成已核准的標籤和完整的 commit 雜湊值。
+
+```sh
+gh attestation verify FILE --repo treeleaves30760/pairmux \
+  --signer-workflow treeleaves30760/pairmux/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z --source-digest COMMIT_SHA
+```
+
+驗證失敗就請停止。加上這些選項後，驗證通過表示這個儲存庫的發行工作流程在該 commit
+建置了檔案，並為這份檔案的摘要簽發證明。這無法保證原始碼沒有錯誤，
+也無法保證套件管理工具下載的檔案內容完全相同。
+
+- **PyPI**：直接驗證下載的 wheel。請確認要安裝或散布的 wheel 的 SHA-256 和通過來源驗證的 wheel 摘要相符。
+- **Homebrew**：以通過驗證的發行版 tarball 的 SHA-256 為準，核對 cask 中對應平台的 `sha256`
+  和 Homebrew 實際下載的 tarball 雜湊值。
 
 ## 限制 {#limits}
 
@@ -218,8 +257,7 @@ SHA-256，或組織核准該檔案時另外記下的摘要。
   或執行 pairmux 看不到內容的腳本。
 - 終端機紀錄以明文儲存，該帳號可以修改，不適合當成防竄改的稽核紀錄。
   交接不會隱藏回顯的輸入，也不會阻止旁觀或在登入後撤銷存取權。
-- [發行流程](https://github.com/treeleaves30760/pairmux/blob/main/RELEASING.md)沒有提供發行簽章、軟體物料清單（SBOM）或建置來源證明。
-  如果有人同時換掉檔案和檢查碼，光靠檢查碼無法確認下載檔的真偽。
+- [發行流程](https://github.com/treeleaves30760/pairmux/blob/main/RELEASING.md)沒有另外提供個別檔案的簽章或軟體物料清單（SBOM）。
   macOS 執行檔未經公證，cask 會移除檔案的隔離屬性。
 
 ## 團隊安全檢查清單 {#team-hardening-checklist}

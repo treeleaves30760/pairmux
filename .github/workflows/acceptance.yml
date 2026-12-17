@@ -30,6 +30,9 @@ jobs:
   published:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
     # The verified inventory decides which platform jobs apply: releases up to
     # v0.6.0 have no Windows assets, later ones must have all of them.
     outputs:
@@ -54,6 +57,19 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/scripts/release-acceptance.py" \
             --out-dir "$RUNNER_TEMP/published-release-downloads" 2>&1 | tee acceptance-logs/validate.txt
           cp "$RUNNER_TEMP/published-release-downloads/provenance.json" acceptance-logs/provenance.json
+      - name: Verify the published checksum manifest's build provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Inventory has already required a canonical stable vX.Y.Z tag.
+          if dpkg --compare-versions "${ACCEPTANCE_TAG#v}" le 1.12.0; then
+            echo "$ACCEPTANCE_TAG predates release attestations"
+            exit 0
+          fi
+          gh attestation verify "$RUNNER_TEMP"/published-release-downloads/download-*/checksums.txt \
+            --repo "$GH_REPO" --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$ACCEPTANCE_TAG" 2>&1 | tee acceptance-logs/attestation.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

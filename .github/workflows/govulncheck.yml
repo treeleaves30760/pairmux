@@ -1,0 +1,43 @@
+name: Go vulnerability scan
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  # Check main against new advisories even in weeks with no pushes.
+  schedule:
+    - cron: '17 5 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [darwin, linux, windows]
+        goarch: [amd64, arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      # With GOOS/GOARCH set, go run would cross-compile the scanner itself.
+      # Only the scanner build needs Go 1.26. Scan with the Go from go.mod.
+      - name: Build govulncheck for the runner
+        run: GOTOOLCHAIN=auto GOBIN="$RUNNER_TEMP" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+      # Default symbol mode fails on reachable calls (exit 3). Verbose output
+      # also lists vulnerable imports with no call path, which do not fail CI.
+      - name: Scan release code and integration-tagged tests
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: '0'
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          go env -json GOVERSION GOOS GOARCH CGO_ENABLED
+          "$RUNNER_TEMP/govulncheck" -show verbose -test -tags integration ./...

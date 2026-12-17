@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On those outcomes or a timeout, `results` keeps the answers and `next` waits only for the
   remaining workers. Shells support `--done --all`. The MCP tools accept the same lists.
 
+- **Go vulnerability scans and release attestations.** CI checks all six release targets
+  with `govulncheck` on pull requests, pushes to `main` and a weekly schedule. For releases
+  after 1.12.0, use `gh attestation verify` to check the origin of an archive, RPM,
+  `checksums.txt` or PyPI wheel before installing.
+
 - **Traditional Chinese documentation for Taiwan.** Choose 繁體中文 in the site navigation
   for the introduction, concepts, security, compatibility, skills, integrations and all guides.
   The CLI reference, changelog and APT migration page remain in English.
