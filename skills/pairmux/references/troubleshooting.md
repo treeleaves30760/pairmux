@@ -259,6 +259,10 @@ variables, or run the command through another route.
 The installed pairmux is older than v1.8.0. Fall back: `wait --stable` → `wait --idle` or a future
 `--pattern`; `peek --diff` → `peek --screen`. Do not update pairmux yourself mid-task.
 
+`unknown flag --until`: older than v1.14.0. Fall back: `ask` or `wait NAME --turn` without it, read
+the message, and run `wait NAME --turn` again for as long as the message lacks the line you asked
+for and the agent is still working (`peek NAME --screen`).
+
 ## `wait --stable` never returns `stable`
 
 Something on the screen keeps changing. A spinner or elapsed-time counter means the program is still
