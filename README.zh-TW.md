@@ -121,7 +121,7 @@ agent 可以用 `pairmux events` 追蹤所有 terminal
 
 ## 文件
 
-文件網站目前只有英文版。
+請看[繁體中文文件](https://pairmux-docs.treeleaves30760.com/zh-TW/)，下列連結通往英文版。
 
 - [入門與所有安裝方式](https://pairmux-docs.treeleaves30760.com/)
 - [CLI 參考與 `pairmux.v1` envelope](https://pairmux-docs.treeleaves30760.com/cli-reference)

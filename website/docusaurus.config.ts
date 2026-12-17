@@ -1,3 +1,5 @@
+import {existsSync} from 'node:fs';
+import {join} from 'node:path';
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
@@ -25,7 +27,7 @@ const structuredData = {
       url: `${siteUrl}/`,
       name: 'pairmux documentation',
       description: siteDescription,
-      inLanguage: 'en',
+      inLanguage: ['en', 'zh-TW'],
       about: {'@id': `${homeUrl}/#software`},
     },
     {
@@ -81,7 +83,10 @@ const config: Config = {
 
   i18n: {
     defaultLocale: 'en',
-    locales: ['en'],
+    locales: ['en', 'zh-TW'],
+    localeConfigs: {
+      'zh-TW': {label: '繁體中文'},
+    },
   },
 
   markdown: {
@@ -102,7 +107,19 @@ const config: Config = {
         docs: {
           routeBasePath: '/', // docs-only mode: serve the docs at the site root
           sidebarPath: './sidebars.ts',
-          editUrl: 'https://github.com/treeleaves30760/pairmux/tree/main/website/',
+          editUrl: ({locale, version, versionDocsDirPath, docPath}) => {
+            const main = `${repoUrl}/tree/main`;
+            if (locale !== 'en') {
+              const translated = `i18n/${locale}/docusaurus-plugin-content-docs/${version}/${docPath}`;
+              if (existsSync(join(__dirname, translated))) {
+                return `${main}/website/${translated}`;
+              }
+              // The fallback changelog is generated. Keep the original English
+              // site's URLs unchanged and link the fallback to its tracked source.
+              if (docPath === 'changelog.md') return `${main}/ChangeLog.md`;
+            }
+            return `${main}/website/${versionDocsDirPath}/${docPath}`;
+          },
         },
         // Google ignores <changefreq>/<priority>, and a uniform value says
         // nothing anyway, so omit both. <lastmod> is left off too: it would
@@ -153,6 +170,7 @@ const config: Config = {
         {to: '/cli-reference', label: 'CLI Reference', position: 'left'},
         {to: '/migrating-from-apt', label: 'APT Migration', position: 'left'},
         {to: '/changelog', label: 'Changelog', position: 'left'},
+        {type: 'localeDropdown', position: 'right'},
         {href: 'https://pypi.org/project/pairmux/', label: 'PyPI', position: 'right'},
         {
           href: 'https://github.com/treeleaves30760/pairmux',

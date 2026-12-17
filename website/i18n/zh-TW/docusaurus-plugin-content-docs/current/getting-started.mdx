@@ -1,0 +1,550 @@
+---
+title: 入門
+slug: /
+description: "在 macOS、Linux 或 Windows 上用 uv、Homebrew、安裝腳本或壓縮檔安裝 pairmux，再用 new、run、wait、attach 跑過一次基本流程。"
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+# pairmux
+
+**讓 AI agent 操作終端機裡的互動式程式，遇到無法處理的狀況就交給人類。**
+
+對 agent 來說，直接操作終端機有三個難處。
+
+- **掌握時機。** 送出指令後，agent 沒有訊號可判斷何時完成，只好用 `sleep N` 猜要等多久。猜太短只讀到一半的輸出，猜太長又浪費時間。
+- **資訊不完整。** `capture-pane` 直接擷取的是畫面，可能包含 ANSI 控制碼造成的重繪內容，也可能少了已捲出畫面的輸出，而且沒有指令的結束碼或完成訊號。
+- **人類難以介入。** 許多自動化介面沒辦法讓人類進入同一個執行中的終端機，親自觀察或輸入獲授權的內容。
+
+pairmux 是建在終端機多工器之上的 **ACI（Agent-Computer Interface，agent 與電腦之間的介面）**。
+有安裝 tmux 就用 tmux，否則用 pairmux 內建的多工器。阻塞式呼叫會等到指令完成、
+出現可辨識的提示、指定條件成立或逾時才回傳。終端機紀錄保留窗格的原始輸出，
+CLI 讀取時再整理成方便 agent 使用的形式。人類則能用 `pairmux attach` 進入同一個正在運作的窗格。
+
+同一組基本操作也能讓 **agent 操作其他 agent**。負責統籌的 agent 在 pairmux 終端機裡啟動
+worker，worker 再啟動自己的子 agent。你在同一個畫面就能監看和操作整棵樹。
+
+![pairmux TUI：左邊是即時顯示狀態的 agent 樹，右邊是所選 agent 的畫面。](/img/tui-overview.svg)
+
+:::info v1.0.0 新功能
+新增內建多工器（tmux 改為選用），並原生支援 Windows。v0.6.0 和更早的版本需要
+tmux >= 3.2，在 Windows 上只能透過 WSL 執行。
+:::
+
+## 為什麼用 pairmux {/* #why-pairmux */}
+
+- **真正的終端機。** 以 exec 方式執行指令的 agent shell 工具沒有終端機，無法操作
+  `python` 和 `node` 的 REPL、`psql`、`ssh` 密碼提示、`npm init`、`gh auth login`、
+  `docker exec -it`、`git rebase -i`、分頁器和 TUI。用 pairmux 就能操作。
+- **輸入憑證或需要判斷時交給人類。** 辨識出機密提示時，pairmux 絕不建議用 `send`。
+  搭配 `wait --human --notify`、`attach` 和 `note`，agent 遇到密碼提示就能停下來等人接手，
+  不必就此失敗。人類一回答，等待就會結束。留言只是說明*做了什麼*，沒留言 agent 也能繼續。
+- **保留 shell 狀態。** `source venv/bin/activate`、`conda activate`、`export`、`nvm use`
+  在同一個 shell 裡各做一次就好，不用每個指令都重新串一次。
+- **共同觀察。** 人類可以 attach 到同一個終端機，觀看 agent 即時操作，也能在指令執行到一半時接手。
+  每個終端機同時只允許一個 `run` 寫入。衝突的呼叫會收到 `E_BUSY`，讀取則不用上鎖。
+- **有結果就結束等待。** `run` 會等到指令完成、出現可辨識的提示或逾時才回傳。
+  完成時會附上結束碼和執行時間。到期前沒看到完成訊號就回傳 `running`，指令仍會繼續執行。
+- **保留歷史紀錄，回應方便 agent 讀取。** 終端機紀錄保留全部內容。平常讀取有上限，
+  明確指定 `log` 的選取條件就能取回完整紀錄。`--json` 會輸出有版本標記的 `pairmux.v1` envelope，
+  包含狀態、整理後的輸出、復原提示和依序列出的後續步驟。
+
+## 什麼時候該用，什麼時候不必 {/* #when-to-use-it--and-when-not-to */}
+
+| 工作類型 | 建議工具 |
+| --- | --- |
+| 簡短的一次性指令（`ls`、`git status`、快速跑一次 `grep`） | agent 內建的 shell 工具 |
+| 在全新環境中長時間執行的**非互動式**指令，不需要人類介入 | agent 執行環境的背景執行功能 |
+| 互動式程式（REPL、TUI、分頁器、`[y/N]`、`ssh`、`sudo`） | **pairmux** |
+| 需要在指令之間保留的 shell 狀態（venv、匯出的環境變數） | **pairmux** |
+| 憑證提示、需要判斷或人類即時接手的情況 | **pairmux** |
+| 人類也可能想看的開發伺服器或 `tail -f` | **pairmux** |
+
+前兩列刻意保留給原有的工具。目前的 agent 執行環境已經很擅長處理長時間執行的非互動式指令。
+工作需要用到終端機、保留它的狀態，或需要人類參與時，才是 pairmux 派上用場的時候。
+
+## 系統需求 {/* #requirements */}
+
+- **macOS 12+、Linux 或 Windows 10 1809+**，處理器架構為 x86-64 或 ARM64。
+  v1.0.0 起原生支援 Windows，請看下方的 Windows 分頁。
+- **tmux 不是必要的。** 在 macOS 和 Linux 上，PATH 裡有 tmux 時，pairmux 就會使用它。
+  tmux 後端需要 **tmux >= 3.2**，才能讓 `pipe-pane` 和窗格的使用者選項穩定運作。
+  沒有 tmux 時使用內建多工器。Windows 一律使用內建多工器。詳見[基本概念：終端機後端](./concepts.md#terminal-backends)。
+- 正式發布的 pairmux 執行檔是靜態連結的 Go 二進位檔，不必另裝服務。tmux 沿用自己的伺服器，
+  內建伺服器則在需要時啟動，閒置後自行結束。`mcp serve` 是你主動啟動的前景行程。
+  安裝 PyPI wheel 需要 Python 3.9+。從原始碼建置需要 Go 1.25+（macOS／Linux 還要有 `make`）。
+
+## 安裝 {/* #install */}
+
+<Tabs groupId="install">
+<TabItem value="uv" label="uv tool install" default>
+
+裝好 [uv](https://docs.astral.sh/uv/getting-started/installation/) 後，執行以下指令，讓 `pairmux` 指令安裝後能持續使用。
+
+```bash
+uv tool install pairmux
+pairmux version
+pairmux doctor
+```
+
+確認 uv 放置工具執行檔的目錄已在 PATH 裡。用 `command -v pairmux` 可以檢查是否有舊版排在前面。
+一般的 uv 安裝方式會保留環境和 uv 設定，包括自行指定的套件索引，也可能重用快取裡的下載檔案。
+
+從 **v0.6.0** 起，確認工具已透過 uv 安裝到固定環境後，就能用 `pairmux update` 更新。
+v0.5.3 及更舊的版本要先用 `uv tool install --upgrade pairmux` 升級到可取得的 v0.6.0+
+版本。套件來源政策與復原方式請看[更新](#update-v060)。
+
+[PyPI](https://pypi.org/project/pairmux/) wheel 內含原生 Go 執行檔，安裝時需要 Python 3.9+。必要時 uv 能從 Astral 上游取得
+由 uv 管理的 Python，裝好的執行檔本身不需要 Python。wheel 支援 x86-64 和 ARM64 上的
+macOS 12+ 和 `manylinux_2_17`（glibc 2.17+），v1.0.0 起也提供 `win_amd64` 和 `win_arm64`。
+你也可以用 `pipx install pairmux`，或在專用的 Python 3.9+ 虛擬環境裡執行 `python -m pip install pairmux`。
+
+uv 和 pipx 都不會安裝 tmux。從 v1.0.0 起 tmux 改為選用（到 v0.6.0 為止都需要）。
+若想用 tmux 後端，請用 `brew install tmux`、Debian／Ubuntu 上的 `sudo apt install tmux`，
+或發行版的套件管理工具安裝 **tmux >= 3.2**。若要求只能從公開的 PyPI 取得 wheel，
+請用下方的替代安裝腳本。在 Windows 的 PowerShell 裡也能執行相同的指令，請看 Windows 分頁。
+
+</TabItem>
+<TabItem value="brew" label="Homebrew">
+
+在 macOS 和 Linuxbrew 上，透過 tap 的 cask，用一個指令就能安裝 pairmux
+**和它相依的 tmux**，也會移除隔離屬性，讓執行檔啟動時不會跳出 Gatekeeper 提示。
+由於已安裝 tmux，這些機器會自動選用 tmux 後端。從 v0.2.0 起提供，每次發布穩定版時自動重新發布。
+
+```bash
+brew tap treeleaves30760/pairmux
+brew trust --tap treeleaves30760/pairmux   # Homebrew 7+ 只會從受信任的 tap 載入第三方 cask
+brew install --cask treeleaves30760/pairmux/pairmux
+```
+
+</TabItem>
+<TabItem value="curl" label="替代安裝腳本">
+
+```bash
+curl -fsSL https://pairmux.treeleaves30760.com/install.sh | bash
+```
+
+Bash 安裝腳本用 uv 將 **PyPI** 上的 pairmux wheel 安裝為可持續使用的工具，不會下載 GitHub 的
+tar 壓縮檔。若沒有 uv，會先透過 [Astral 官方安裝腳本](https://astral.sh/uv/install.sh) 安裝，必要時讓 uv 取得相容的受管 Python。
+安裝 uv 和 Python 所需的下載，與從 PyPI 取得 pairmux wheel 是分開的。
+
+預設安裝到 `~/.local/bin`，不用 sudo，不會改寫 shell 啟動設定檔，只會檢查有沒有 tmux，不會安裝它。
+腳本會清除繼承的 `UV_*` 變數，忽略 uv 設定和自訂索引。pairmux 只從 `https://pypi.org/simple`
+取得，只接受 wheel，不接受原始碼發行套件。重新安裝時會停用 uv 的持久快取，
+以免用已安裝的工具或共用快取取代 PyPI 上的 wheel。
+一般的 `uvx`／`uv tool install` 可以重用快取，無法保證每次都從網路重新下載。
+
+如果要確定執行前已完整下載，請先下載並檢查腳本。
+
+```bash
+installer_dir=$(mktemp -d) &&
+curl -fsSL https://pairmux.treeleaves30760.com/install.sh -o "$installer_dir/install.sh" &&
+less "$installer_dir/install.sh" &&
+bash "$installer_dir/install.sh" --version v1.0.0 --dry-run
+```
+
+可以指定任何已發布的版本，或省略 `--version` 安裝 PyPI 上最新的穩定版。
+確認下載成功並檢查完內容後，才移除 `--dry-run` 進行安裝。
+對已下載的安裝腳本使用 `--dry-run` 不會連上網路或寫入檔案。透過管線執行雖然方便，
+卻無法在執行前確認是否已完整下載。
+
+用 `PAIRMUX_INSTALL_DIR` 指定 uv 放置工具執行檔的目錄。透過管線執行的安裝腳本無法更動
+上層 shell 的 PATH。請依照顯示的 PATH 提示操作，再用 `command -v pairmux` 檢查是否有舊版排在前面。
+腳本不會覆寫由其他安裝工具管理的指令。
+
+</TabItem>
+<TabItem value="linux-packages" label="RPM">
+
+GitHub Releases 提供 Linux x86-64（`amd64`）和 ARM64 的原生 `.rpm` 檔。
+請從[發布頁面](https://github.com/treeleaves30760/pairmux/releases)選定版本，在新目錄裡下載並驗證對應的檔案。
+
+```bash
+PAIRMUX_VERSION=X.Y.Z # 換成選定的發布版本，去掉開頭的 v
+PAIRMUX_ARCH=amd64 # aarch64 系統請用 arm64
+PAIRMUX_PACKAGE="pairmux_${PAIRMUX_VERSION}_linux_${PAIRMUX_ARCH}.rpm"
+download_dir=$(mktemp -d)
+curl -fL "https://github.com/treeleaves30760/pairmux/releases/download/v${PAIRMUX_VERSION}/${PAIRMUX_PACKAGE}" -o "$download_dir/$PAIRMUX_PACKAGE"
+curl -fL "https://github.com/treeleaves30760/pairmux/releases/download/v${PAIRMUX_VERSION}/checksums.txt" -o "$download_dir/checksums.txt"
+(cd "$download_dir" && sha256sum --ignore-missing -c checksums.txt) &&
+sudo dnf install "$download_dir/$PAIRMUX_PACKAGE"
+```
+
+到 v0.6.0 為止，RPM 都要求安裝 `tmux >= 3.2`。從 v1.0.0 起，pairmux 沒有 tmux 也能執行，
+因此改為建議安裝（弱相依）。專案沒有 Yum 套件庫，升級時要另外下載新版 RPM。
+pairmux 已停止提供 APT 安裝管道，Debian／Ubuntu 使用者請改用 PyPI／uv、Homebrew 或手動安裝壓縮檔。
+
+</TabItem>
+<TabItem value="archive" label="手動安裝壓縮檔">
+
+不想安裝 Python，可以從 [GitHub Releases](https://github.com/treeleaves30760/pairmux/releases) 下載 `.tar.gz` 和 `checksums.txt`。
+這是獨立的手動安裝方式，網站提供的安裝腳本使用 PyPI。Windows 的 `.zip` 壓縮檔請看 Windows 分頁。
+
+```bash
+PAIRMUX_VERSION=X.Y.Z # 換成選定的發布版本，去掉開頭的 v
+PAIRMUX_OS=linux # macOS 請用 darwin
+PAIRMUX_ARCH=amd64 # Apple Silicon／aarch64 系統請用 arm64
+PAIRMUX_ARCHIVE="pairmux_${PAIRMUX_VERSION}_${PAIRMUX_OS}_${PAIRMUX_ARCH}.tar.gz"
+download_dir=$(mktemp -d)
+curl -fL "https://github.com/treeleaves30760/pairmux/releases/download/v${PAIRMUX_VERSION}/${PAIRMUX_ARCHIVE}" -o "$download_dir/$PAIRMUX_ARCHIVE"
+curl -fL "https://github.com/treeleaves30760/pairmux/releases/download/v${PAIRMUX_VERSION}/checksums.txt" -o "$download_dir/checksums.txt"
+# Linux：
+(cd "$download_dir" && sha256sum --ignore-missing -c checksums.txt)
+# macOS：請用 (cd "$download_dir" && shasum -a 256 --ignore-missing -c checksums.txt)
+```
+
+只有在檢查碼驗證通過後，才解壓縮並把執行檔安裝到使用者有寫入權限的位置。
+若該位置已有檔案，請先確認來源，避免覆寫其他安裝工具管理的檔案。
+
+```bash
+tar -xzf "$download_dir/$PAIRMUX_ARCHIVE" -C "$download_dir" pairmux
+mkdir -p "$HOME/.local/bin"
+install -m 0755 "$download_dir/pairmux" "$HOME/.local/bin/pairmux"
+export PATH="$HOME/.local/bin:$PATH"
+pairmux version
+```
+
+tmux 可自行選用（到 v0.6.0 為止都需要）。若想用 tmux 後端，請另裝 **tmux >= 3.2**。
+這種壓縮檔安裝方式不提供自動升級。
+
+</TabItem>
+<TabItem value="source" label="從原始碼建置">
+
+要略過 PyPI，把本機的原始碼安裝為 Python 套件，請看下方的[從本機複本安裝](#install-from-a-clone)。
+若只想建置執行檔，在 macOS／Linux 上，從儲存庫根目錄執行以下指令。
+
+```bash
+make build
+mkdir -p "$HOME/.local/bin"
+install -m 0755 bin/pairmux "$HOME/.local/bin/pairmux"
+pairmux version
+```
+
+Windows 通常沒有 `make`，請用 Go 1.25+ 建置，並把 `pairmux.exe` 所在的目錄加入 PATH。
+
+```powershell
+go build -o pairmux.exe ./cmd/pairmux
+.\pairmux.exe version
+```
+
+單用 `go build` 不會寫入發布版本號。`make build` 會寫入 `VERSION`（預設為 `0.1.0-dev`）。
+
+</TabItem>
+<TabItem value="windows" label="Windows">
+
+在 x86-64 和 ARM64 的 **Windows 10 1809 以上版本**（ConPTY 和 AF_UNIX 通訊端的最低需求）上，
+pairmux 可以用內建多工器原生執行，不需要 tmux 或 WSL。
+
+:::note v1.0.0 新功能
+v1.0.0 起提供 Windows 原生版，新增 `win_amd64`／`win_arm64` wheel 和
+`pairmux_<version>_windows_amd64.zip`／`_windows_arm64.zip` 發布壓縮檔。
+CI 在代管的 Windows Server 2025 執行器上驗證過，也在實體 Windows 11 x86-64 電腦上通過驗收
+（透過 ConPTY 操作 Windows PowerShell 5.1、cmd.exe 和 Git Bash 終端機，包含由人類 `attach`）。
+ARM64 版還沒在實機驗收，CI 會在原生 Windows ARM64 執行器（`windows-11-arm`）上跑單元和封裝測試。
+指定 v1.0.0 之前的版本時，因為沒有 Windows wheel，原生安裝會失敗並提示你改用 WSL。
+:::
+
+版本發布後，在 PowerShell 用任何 PyPI 安裝工具都可以。你可以用 `uv tool install pairmux`、
+`pipx install pairmux`，或在專用環境裡用 `python -m pip install pairmux`。
+也可以執行以下這一行 PowerShell 指令，預設安裝原生版。
+
+```powershell
+irm https://pairmux.treeleaves30760.com/install.ps1 | iex
+```
+
+它和 Bash 安裝腳本採用相同政策。uv 只從 `https://pypi.org/simple` 安裝 pairmux wheel，
+只接受 wheel、不使用快取，並忽略繼承的 `UV_*` 變數和 uv 設定。只有在缺少 uv 時，
+才會用 Astral 官方的 PowerShell 安裝腳本取得 uv。不必有系統管理員權限，也不會修改 PATH 或設定檔。
+透過管線執行腳本時不能傳入引數，請用環境變數 `PAIRMUX_VERSION`、`PAIRMUX_INSTALL_DIR`、
+`PAIRMUX_DRY_RUN` 設定，或下載 `install.ps1`，檢查後直接執行檔案。
+
+如果沒有 Python，請下載 Windows 的 `.zip`（含 `pairmux.exe`、LICENSE、README.md、
+`man/pairmux.1`）和 `checksums.txt`。用 `Get-FileHash` 比對 zip 的 SHA-256 和
+`checksums.txt` 裡對應的那一行，解壓縮後讓 PATH 找得到 `pairmux.exe`。
+
+新終端機會依序嘗試啟動 PowerShell 7（`pwsh.exe`）、Windows PowerShell 和
+`%COMSPEC%`（通常是 `cmd.exe`）。所有平台都可以用 `PAIRMUX_SHELL` 覆寫這項選擇，
+例如 `$env:PAIRMUX_SHELL = 'C:\Program Files\Git\bin\bash.exe'`。
+只有 `$SHELL` 指向現有檔案時才會採用。shell 整合和其他差異請看[基本概念：Windows](./concepts.md#windows)。
+透過 uv 安裝到固定環境後也能用 `pairmux update`（請看[更新](#update-v060)）。
+
+**WSL（選用）。** 在 WSL 裡，pairmux 就是一般的 Linux 程式。該發行版裝了 tmux 就用它，
+否則用內建多工器（v0.6.0 和更早的版本在 WSL 裡也需要 tmux）。
+若想沿用以前單行安裝指令的行為，請明確指定 WSL。
+
+```powershell
+$env:PAIRMUX_INSTALL_TARGET = 'wsl'
+$env:PAIRMUX_VERSION   = 'v1.0.0'   # 選用：指定已發布的版本
+$env:PAIRMUX_WSL_DISTRO = 'Ubuntu'  # 選用：指定預設以外的發行版
+irm https://pairmux.treeleaves30760.com/install.ps1 | iex
+```
+
+選擇 WSL 後，腳本會找出 WSL、確認已有發行版，成功下載 Bash 安裝腳本後在該發行版裡執行。
+可以用 `PAIRMUX_WSL_DISTRO` 選擇預設以外的發行版（沒有指定 WSL 安裝目標時會拒絕這個設定）。
+pairmux 會裝在該發行版裡，請用 `wsl -- pairmux version` 執行。
+
+</TabItem>
+</Tabs>
+
+### 從本機複本安裝 {/* #install-from-a-clone */}
+
+能複製儲存庫卻連不上 PyPI 時，可以直接從本機複本安裝。儲存庫根目錄的 `pyproject.toml`
+使用原始碼樹內的建置後端，**不需要額外的建置相依套件**，任何 64 位元的 Python 3.9+
+都能離線安裝。
+
+```bash
+python -m pip install .                   # 裝到目前啟用的環境（也可以用 uv pip install .）
+uv tool install --offline .               # 或安裝成可持續使用的 uv 工具
+uv tool install --offline --reinstall .   # 之後拉回變更，再重新建置
+```
+
+`pip install git+https://github.com/treeleaves30760/pairmux` 可以直接從 GitHub 做同樣的事。
+
+如果 PATH 裡有 `go`，後端會用 **Go 1.25+** 建置執行檔。沒有 Go 時，則把
+`PAIRMUX_PREBUILT_BINARY` 指定的現成執行檔封裝進去，例如 GitHub Release 的 zip 裡的
+`pairmux.exe`。執行檔的作業系統和架構必須符合本機。後端只檢查 Mach-O／ELF／PE 標頭，
+不會執行該檔案。作業系統或架構不符、使用相對路徑，或找不到檔案，都會被拒絕。
+以下假設已把發布的 zip 下載到上一層目錄，並驗證過檢查碼。請在 PowerShell 裡從本機複本執行。
+
+```powershell
+Expand-Archive ..\pairmux_<ver>_windows_amd64.zip -DestinationPath ..\pairmux-download
+$env:PAIRMUX_PREBUILT_BINARY = (Resolve-Path ..\pairmux-download\pairmux.exe).Path
+python -m pip install .      # 或用 uv tool install --offline .
+Remove-Item Env:PAIRMUX_PREBUILT_BINARY
+```
+
+從 v1.0.0 起才有 Windows zip。若要在 Windows 上從本機複本安裝更舊的版本，需要 Go。
+在 macOS／Linux 上，請把變數指向對應 `.tar.gz` 裡的 `pairmux` 執行檔。
+不支援 sdist 和可編輯安裝（`pip install -e .`），這兩種操作都會被拒絕並顯示原因。
+使用 `uv build` 必須加上 `--wheel`。
+
+這些都是開發用的建置版本，和正式發布的 wheel 有別。版本號由 `git describe`
+根據最近的 `vX.Y.Z` 標籤產生，格式為 `X.Y.Z.post<N>.dev0+g<12-character sha>`，
+若有未提交的變更就會附加 `.dirty`。即使所在的提交本身有標籤，建置出來仍是 `post0.dev0`。
+沒有 git 中繼資料時，版本是 `0.0.0.dev0+unknown`。相同的字串也會寫入執行檔，
+讓本機建置的版本和 PyPI 發布版容易區分。`pairmux update` 會因版本不符合正式發布格式而拒絕更新，
+這類安裝請從本機複本重新建置。可以用 `PAIRMUX_VERSION` 指定符合標準的 SemVer 標籤或
+PEP 440 版本來覆寫版本號。wheel 只會標記本機平台（`macosx_12_0_<arch>`、`linux_<arch>`、
+`win_amd64` 或 `win_arm64`）。`linux_<arch>` 標籤可在 glibc 和 musl 上安裝，但 PyPI 不接受。
+
+完全沒有 Python 時，把發布版執行檔放在 PATH 裡（請看**手動安裝壓縮檔**和 **Windows** 分頁），
+或用 Go 建置（請看**從原始碼建置**）。
+
+### 用 uvx 暫時執行（選用） {/* #optional-temporary-run-with-uvx */}
+
+想試用 pairmux，又不想在 PATH 裡長期多一個指令，可以這樣做。
+
+```bash
+uvx pairmux version
+uvx pairmux doctor
+```
+
+pairmux 仍支援 `uvx`。它會使用 uv 可能快取的暫時工具環境，或重用現有的 uv 管理版本。
+無法保證每次呼叫都會重新下載或取得最新版。暫時執行時不能用 `pairmux update`。
+
+## 更新（v0.6.0+） {/* #update-v060 */}
+
+從 **v0.6.0** 起，可以用以下指令更新目前正在執行、經確認由 uv 安裝到固定環境的工具，
+包含用 Bash／WSL 安裝腳本裝的版本。
+
+```bash
+pairmux update
+```
+
+**v0.5.3 和更早的版本沒有 `update` 指令。** 請先用平常的 uv 設定執行
+`uv tool install --upgrade pairmux`，取得已發布的 v0.6.0+ 版本後，再用新指令。
+
+更新工具需要事先裝好 uv，不會幫你安裝或更新 uv。它會清除所有繼承的 `UV_*` 變數、
+忽略 uv 設定，並從 **`https://pypi.org/simple`** 重新安裝最新且相容的**穩定版 wheel**。
+過程中不使用持久快取，也不會從原始碼建置。原本指定的精確版本、限制條件、索引和額外選用項目
+都會被取代。選用版本的核心版號不會低於目前執行中的版本。能辨識的 alpha／beta／rc 版本
+可升級到相同核心版號的正式版或更新的穩定版，開發版和快照版則會被拒絕。
+
+版本變更會回傳 `updated`。版本相同也會實際重新安裝，並回傳 `refreshed`。
+失敗時會回傳 `E_UPDATE` 和復原提示，不保證能還原。請用原本的安裝工具復原。
+若當初用 uv 安裝，請用 `uv tool install --upgrade pairmux`（會套用平常的設定）。
+Homebrew、RPM、pipx／pip、手動安裝、開發版和暫時執行的 uvx 都不受影響，tmux 也不會變動。
+沒有這個指令專用的選項，不會自動更新，也不用 sudo。支援全域的 `--json`。
+驗證方式、JSON 和結束行為請看 [CLI 參考](cli-reference.md#update-v060)（英文）。
+
+**Windows 上用 uv 安裝到固定環境的版本也能用 `pairmux update`**（透過 `uv tool install pairmux`
+或 PowerShell 安裝腳本）。uv 會將工具的 `pairmux.exe` 複製到執行檔目錄，不會建立連結，
+所以更新工具會逐一比對這份副本和工具環境裡 `Scripts\pairmux.exe` 的每個位元組。
+Windows 不允許覆寫或刪除正在執行的程式，因此執行 uv 前會先把兩個檔案都改名成
+`pairmux.exe.old-<pid>`，若 uv 失敗再改回原名，殘留的檔案會在之後更新時刪除。
+已在執行的程式（`watch`、`attach`、MCP client 的 `mcp serve`）在重新啟動前會繼續用舊執行檔。
+內建伺服器使用自己的執行檔副本，因此受管終端機可以保持開啟。若安裝時自訂了 `UV_TOOL_DIR`，
+而目前執行的是執行檔目錄裡的副本，更新就會被拒絕。請改用該工具環境裡的
+`Scripts\pairmux.exe update`。路徑含有 ` (` 也會被拒絕，例如 `Program Files (x86)`。
+
+## 從 APT／Debian 套件移轉 {/* #migrating-from-apt--debian-packages */}
+
+pairmux 在 2026-10-08 隨 v0.5.3 停用 APT 套件庫，也停止提供過去發布的 `.deb`。
+若用 tmux 後端，請保留由系統套件管理工具安裝的 tmux。依照 [APT 移轉指南](migrating-from-apt.md)（英文）
+逐一檢查並移除舊的套件來源、來源優先序設定、金鑰環／套件和指令，避免用可能誤刪資料的捷徑清理。
+也請確認 PATH 上是否有舊版排在新指令前面。
+
+## 檢查環境 {/* #verify-your-environment */}
+
+`pairmux doctor` 會檢查 pairmux 需要的各項條件，列出結果並告訴你怎麼處理。
+
+```bash
+pairmux doctor
+```
+
+實際路徑和 shell 清單依機器而異。在裝有 tmux 且一切正常的 Linux 上，結果大致如下。
+
+```text
+ok
+pairmux doctor
+
+✓  backend     tmux (tmux is installed): 3.4 at /usr/bin/tmux (>= 3.2)
+✓  state dir   writable: /home/alice/.local/state/pairmux/.sockets/<endpoint-id>
+✓  live probe  bash: hooks;  dash: sentinel
+✓  notifier    notify-send at /usr/bin/notify-send (desktop notifications available)
+```
+
+第一行 **backend** 列出選用的後端和原因。若沒有 tmux，則會像下面這樣，列出內建伺服器的通訊端路徑。
+
+```text
+✓  backend     built-in multiplexer (tmux is not installed); socket /tmp/pairmux-1000/pairmux.sock; tmux not installed (not required)
+```
+
+**live probe** 會在所選後端建立獨立的臨時端點進行實測，回報每種 shell 可用的完成偵測層級。
+Fish 4+ 原生支援相容的 OSC 133 標記。fish 若沒送出就緒標記，就會退回使用 `$status` 哨兵標記。
+PowerShell 會回報 `hooks-no-C`。詳見[基本概念](./concepts.md#completion-detection-and-the-idle-backstop)。
+
+## 連接你的 coding agent {/* #connect-your-coding-agent */}
+
+從 **v1.8.0** 起，一個指令就能教會本機的 coding agent 使用 pairmux
+（v1.7.0 和更早的版本，請用下方的[手動設定步驟](#by-hand)）。
+
+```bash
+pairmux setup
+```
+
+它會找出家目錄裡已安裝的 agent（Claude Code、Codex、OpenCode、Gemini CLI 和其他
+[支援安裝 skill 的對象](./skills.md)），列出要寫入的內容和位置，詢問你之後再替每個 agent 安裝
+pairmux [skill](./skills.md)。重新啟動 agent，試著跟它說：*「用 pairmux 開一個 Python REPL，
+在裡面計算 2\*\*100，然後幫我留著別關。」* 接著執行 `pairmux ls`，就能觀看或接手它開的終端機。
+
+- `pairmux setup --dry-run` 只列出計畫，不寫入檔案。用 `--agent codex` 限定只設定一個
+  agent，或用 `--yes` 直接套用，略過詢問。
+- `pairmux setup --mcp` 還會為 Claude Code、Codex、Cursor 和 OpenCode 把 `pairmux mcp serve`
+  註冊成 MCP server。這一步可自行選擇。skill 和 MCP server 提供相同的操作，
+  skill 會透過 agent 的 shell 工具執行。MCP client 在每個工作階段都會載入全部 12 個工具的結構定義
+  （約 10 KB），skill 在使用前只需載入約 1 KB 的檔頭資料。如果用戶端偏好有明確型別的工具，
+  或是沒有 shell 工具，就用 MCP。
+- Cursor 會使用安裝在使用者層級的 skill。它也會讀取 `~/.claude/skills/`，所以如果已經有
+  Claude Code 的副本，setup 就不再裝第二份，否則會裝到 `~/.cursor/skills/`。
+- 由 agent 執行或把輸出接到管線時，setup 不會停下來詢問，會列出計畫和能套用計畫的
+  `pairmux setup --yes` 指令。
+- 再執行一次不會更動已經設好的項目。PATH 裡有各個 agent 的 CLI 時，會使用它們自己的指令
+  （`claude mcp add`、`codex mcp add`、`opencode mcp add`）。要修改的設定檔都會先備份，
+  無法安全修改的檔案則會印出設定片段供你使用。詳細規則請看 [CLI 參考](cli-reference.md#setup-v180)（英文）。
+
+### 手動設定 {/* #by-hand */}
+
+這種做法適用所有版本，包含 v1.7.0。`pairmux skill install -t <agent>`（或 `-t all`）
+只會安裝 skill。要用 MCP，請在用戶端的 MCP 設定加入以下伺服器（外層的鍵名因用戶端而異）。
+如果用戶端是讀不到 shell 的 PATH 的圖形介面應用程式，請使用絕對路徑。
+
+```json
+{
+  "command": "pairmux",
+  "args": ["mcp", "serve"]
+}
+```
+
+## 快速開始 {/* #quick-start */}
+
+所有只回傳一個 pairmux 回應的指令都支援 `--json`，方便程式讀取 [`pairmux.v1` envelope](cli-reference.md#the-envelope-schema)（英文）。
+省略時會得到易讀的文字區塊。`attach` 和 `watch` 是給人類操作的互動式介面，
+`mcp serve` 則把 stdout 留給 MCP JSON-RPC。下方接著 JSON 範例的指令都有明確加上 `--json`。
+
+### 1. 開啟終端機 {/* #1-open-a-terminal */}
+
+```bash
+pairmux --json new --name build
+```
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"created","terminal":"build","mode":"hooks","next":["pairmux run build \"echo hello\""]}
+```
+
+這會開啟終端機（tmux 的視窗，或內建伺服器上的窗格），開始把輸出寫入終端機紀錄。
+zsh、bash、PowerShell 和設定相容的 fish 通常會回報 `mode: hooks`。
+其他 shell（包括 `cmd.exe`）或 hook 就緒檢查失敗時，會回報 `mode: sentinel`。
+請一律依照實際回傳的模式和狀態操作，不要事先假定結果。
+
+### 2. 執行指令，等到有結果再決定下一步 {/* #2-run-a-command-and-block-for-an-actionable-outcome */}
+
+不用 `sleep`，也不用猜時間。指令完成、可辨識的提示停留夠久而能確定是在等待輸入，
+或等待逾時，`run` 就會回傳。指令完成時會附上結束碼和執行時間。
+
+```bash
+pairmux --json run build "echo hello world"
+```
+
+```json
+{"schema":"pairmux.v1","ok":true,"status":"done","terminal":"build","mode":"hooks","exit_code":0,"duration_ms":101,"output":"hello world"}
+```
+
+### 3. 長時間執行的指令：run → wait → peek 循環 {/* #3-long-running-commands-the-run--wait--peek-loop */}
+
+如果指令執行時間超過 `--timeout`（預設 60 秒），`run` 會回傳 `status: running`
+和目前最後幾行輸出，這不算失敗。你可以繼續等，也可以隨時查看。
+
+```bash
+pairmux --json run build 'for step in 1 2 3; do echo "step $step"; sleep 1; done' --timeout 1s
+pairmux --json wait build --idle 800 # 閒置、需要輸入、窗格結束或逾時就回傳
+pairmux --json peek build            # 隨時都能取得唯讀快照
+```
+
+請看[長時間執行的指令指南](./guides/long-running-commands.md)。
+
+### 4. 互動式程式 {/* #4-interactive-programs */}
+
+另開一個終端機處理互動流程。指令停在可辨識的提示時，pairmux 會回報
+`awaiting-input` 並告訴你怎麼回答。
+
+```bash
+pairmux --json new --name confirm
+pairmux --json run confirm 'printf "Continue? [y/N] "; read answer; printf "answer=%s\n" "$answer"'
+pairmux --json send confirm --text y --enter
+pairmux --json wait confirm --idle 800
+pairmux --json peek confirm
+```
+
+遇到密碼、通關密語或通行碼提示時，回傳的 `next` 會省略 `send`，建議交給人類處理。
+CLI 無法強制執行這項原則，所以負責操作的 agent 絕對不能自行猜測或送出機密資訊。
+請看[互動式程式](./guides/interactive-programs.md)和[與人類協作](./guides/human-collaboration.md)。
+
+### 5. 人類進入同一個終端機 {/* #5-humans-jump-into-the-same-terminal */}
+
+```bash
+pairmux ls           # 在你自己的終端機開啟工作階段管理介面（和 pairmux tui 相同）
+pairmux attach build # 在互動式終端機執行（使用 tmux 後端時要在 tmux 外執行）
+pairmux watch        # 即時顯示所有終端機的儀表板
+```
+
+`pairmux ls` 會開啟 [TUI](./guides/tui.md)。選取 `build` 並按 `⏎`（或按兩下該列）就能 attach。
+agent 遇到密碼提示時會交給你處理，該列會以黃色顯示 `needs input`。
+
+![TUI 選取了需要輸入的終端機：預覽顯示 sudo 密碼提示，底部列提醒你 attach 並回答。](/img/tui-handoff.svg)
+
+兩種後端都能用 `Ctrl-b d` 離開連線（tmux 以你設定的快捷鍵為準）。`attach` 會拒絕非互動式終端機。
+使用 tmux 後端時，也不能在 tmux 裡再開一層。請先離開 tmux，回到外層 shell，
+或改用另一個終端機，因為 `switch-client` 無法跨 tmux 伺服器切換到 pairmux 指定名稱的通訊端。
+使用內建後端時，在 tmux 裡也能操作，會將你的終端機直接連到窗格。請看[與人類協作](./guides/human-collaboration.md#the-three-human-commands)。
+
+## 接下來可以看 {/* #next-steps */}
+
+- [CLI 參考](cli-reference.md)（英文）：所有指令、旗標和完整的 envelope 結構。
+- [基本概念](./concepts.md)：pairmux 的設計考量，包括兩種終端機後端、依端點隔離的紀錄、完成偵測模式，以及最後如何判斷閒置。
+- [長時間執行的指令指南](./guides/long-running-commands.md)：完整的 run／wait／peek 操作流程。
+- [`pairmux setup`](cli-reference.md#setup-v180)（英文）（v1.8.0+）：一次連接你的 coding agent（安裝 skill，可選擇加上 MCP）。
+- [安裝與評測 Agent Skills](./skills.md)：安裝對象，以及可重複執行、跨 agent 比較的評測工具。
+- [Agent 階層](./guides/agent-hierarchy.md)：讓 agent 啟動自己的子 agent，以及如何監督它們。
+- [TUI 操作介面](./guides/tui.md)：認識用來監看和操作 agent 樹的主控台。
+- [整合](./integrations.md)：用 `pairmux events` 和 `--json` 開發桌面應用程式、儀表板或負責監督的 agent。

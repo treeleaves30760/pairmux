@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Traditional Chinese documentation for Taiwan.** Choose 繁體中文 in the site navigation
+  for the introduction, concepts, security, compatibility, skills, integrations and all guides.
+  The CLI reference, changelog and APT migration page remain in English.
+
 - **Security, administration and compatibility guides.** The docs explain who can control a
   terminal, what pairmux keeps on disk and how to pin and upgrade a build behind a proxy.
   The compatibility tables cover release platforms and agent hooks. `SECURITY.md` explains
