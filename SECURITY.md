@@ -50,7 +50,7 @@ For a wheel, use the SHA-256 on PyPI for that filename or a digest you recorded 
 Stop if the entry is missing or the hash differs. Someone who replaces both the file and
 its checksum can make the hashes match.
 
-For **releases after 1.12.0**, verify the downloaded file with GitHub CLI. Replace `FILE`
+For **1.13.0 and later releases**, verify the downloaded file with GitHub CLI. Replace `FILE`
 with the archive, RPM, `checksums.txt` or wheel. Use the original file before extraction.
 
 ```sh

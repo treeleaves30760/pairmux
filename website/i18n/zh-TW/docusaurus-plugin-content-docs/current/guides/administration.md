@@ -45,7 +45,7 @@ brew install --cask treeleaves30760/pairmux/pairmux
 透過正向代理伺服器可以連到公開的 PyPI。若要使用內部套件索引，需要換一個安裝指令。
 
 把 wheel、RPM 或壓縮檔匯入鏡像站之前，請先[驗證下載的檔案](../security.md#verifying-a-download)。
-先比對 SHA-256。若是 1.12.0 之後的版本，還要確認 GitHub 建置來源證明中的標籤和 commit
+先比對 SHA-256。若是 1.13.0 或更新的版本，還要確認 GitHub 建置來源證明中的標籤和 commit
 都符合組織核准的版本。記下摘要，再確認從鏡像站下載的檔案內容完全相同。
 
 | 操作 | 要設定什麼 |

@@ -595,7 +595,7 @@ screen before using `wait NAME --turn`.
 
 #### Several workers
 
-**Unreleased.** Give `ask` or `tell` one comma list without spaces. Use names or paths in
+v1.13.0+. Give `ask` or `tell` one comma list without spaces. Use names or paths in
 a single layer. Repeated names count once, in first occurrence order. A single distinct
 target keeps the original reply.
 
@@ -661,7 +661,7 @@ Block until the terminal satisfies a condition. It takes no lock and (v1.8.0+) r
 pairmux wait <name>[,<name>...] [--all] [--turn] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout 300s]
 ```
 
-- `--all` — **Unreleased.** Gather at least two distinct terminals under one deadline.
+- `--all` — v1.13.0+. Gather at least two distinct terminals under one deadline.
   Use `pairmux wait a,b --turn --all` for workers or `pairmux wait build,test --done --all`
   for shell commands. Only `--timeout` may accompany that pair of flags. Combining
   conditions, `--human` or `--notify` returns `E_BAD_ARGS`. Hand off one prompt at a time.

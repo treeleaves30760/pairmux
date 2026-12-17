@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-18
+
+One call now briefs several agents and gathers every answer: `tell a,b`, `ask a,b` and
+`wait a,b --turn --all`. The approval policy holds more of what can submit a command, and a
+decision is on record before anything is typed. This release is built with Go 1.26.12; releases
+through 1.12.0 used a Go line that has left security support, so upgrade. From this release,
+archives, RPMs, `checksums.txt` and the PyPI wheels carry build provenance that
+`gh attestation verify` can check.
+
 ### Added
 
 - **Brief several workers and gather their answers.** `pairmux tell a,b --file brief.md`
@@ -18,8 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remaining workers. Shells support `--done --all`. The MCP tools accept the same lists.
 
 - **Go vulnerability scans and release attestations.** CI checks all six release targets
-  with `govulncheck` on pull requests, pushes to `main` and a weekly schedule. For releases
-  after 1.12.0, use `gh attestation verify` to check the origin of an archive, RPM,
+  with `govulncheck` on pull requests, pushes to `main` and a weekly schedule. From this
+  release, use `gh attestation verify` to check the origin of an archive, RPM,
   `checksums.txt` or PyPI wheel before installing.
 
 - **Traditional Chinese documentation for Taiwan.** Choose 繁體中文 in the site navigation
@@ -1747,7 +1756,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/treeleaves30760/pairmux/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/treeleaves30760/pairmux/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/treeleaves30760/pairmux/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/treeleaves30760/pairmux/compare/v1.9.0...v1.10.0

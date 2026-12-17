@@ -48,7 +48,7 @@ A forward proxy can provide access to public PyPI. An internal package index nee
 installation command.
 
 Before importing a wheel, RPM or archive into a mirror, [verify the download](../security.md#verifying-a-download).
-Check the SHA-256 and, for releases after 1.12.0, the GitHub attestation against the approved
+Check the SHA-256 and, for 1.13.0 and later releases, the GitHub attestation against the approved
 tag and commit. Record the digest and check that the mirror serves the same bytes.
 
 | Operation | What to configure |
