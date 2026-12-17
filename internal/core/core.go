@@ -88,7 +88,7 @@ type Event struct {
 	// Tool, Turn, File and Reason belong to the turn events (see EvTurnEnd):
 	// the agent CLI that reported, its own id of the turn when it gives one,
 	// the file holding the whole final message, and why the turn ended
-	// ("error", "cancelled") when it did not complete.
+	// ("error", "interrupted") when it did not complete.
 	Tool   string `json:"tool,omitempty"`
 	Turn   string `json:"turn,omitempty"`
 	File   string `json:"file,omitempty"`
@@ -123,4 +123,7 @@ type Meta struct {
 	// hooks could be installed for it. Both empty for any other terminal.
 	Agent      string `json:"agent,omitempty"`
 	AgentHooks string `json:"agent_hooks,omitempty"`
+	// AgentStarts distinguishes hooks that report starts and prompts from
+	// Codex's notify alone. Older terminals lack it even for Claude and agy.
+	AgentStarts bool `json:"agent_starts,omitempty"`
 }

@@ -75,8 +75,9 @@ pairmux wait api,web --turn --timeout 30m
   until the next input or the agent's next turn. On `timeout` inspect the pane, then resume the
   wait without resending.
 - On `blocked` inspect the actual decision with `peek NAME --screen`. Hand it to the human if
-  needed. After the decision, resume `wait NAME --turn`. Codex reports only turn ends, so
-  check its screen on timeout. Never use `--steer` to dismiss a permission prompt blindly.
+  needed. After the decision, resume `wait NAME --turn`. Codex with native hooks reports
+  refusal or Esc as `turn-failed`. With `notify` alone, check its screen for prompts on timeout.
+  Never use `--steer` to dismiss a permission prompt blindly.
 - For a result a worker pushes up unasked with `pairmux report "…"`, use
   `pairmux wait api,web --note`. For changes anywhere in the fleet use `events --tree --wait`.
   Add `--status awaiting-input,dead` to focus on terminal prompts and exits.

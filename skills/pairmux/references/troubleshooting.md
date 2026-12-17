@@ -44,8 +44,20 @@ message is waiting in the input box, use `pairmux send worker --enter` once, the
 Check `output` if present and `pairmux peek worker --screen`. Answer only an authorised prompt or use
 `pairmux wait worker --human --notify`. Resume `wait worker --turn` after the decision. If a
 human refused a Claude Code request in the pane, the block can outlive the prompt. Confirm
-the composer is ready before sending the next task with `tell worker --steer "…"`. Codex
-does not report permission prompts. Check its screen on `timeout`.
+the composer is ready before sending the next task with `tell worker --steer "…"`.
+
+Codex 0.177.3+ with native hooks reports a permission request as `blocked`. Approval lets it
+resume. Refusal or pressing Esc during the turn returns `turn-failed` with `interrupted` in
+`next` and leaves the agent idle. On `timeout`, check for an unreported dialog with
+`pairmux peek worker --screen`. Older or unknown versions, Windows, launches through `alc`
+and explicit `-c hooks.*` overrides get only turn ends through `notify`.
+
+## Codex shows “Hooks need review” at startup
+
+Choose **Continue without trusting**. Turn ends still arrive through `notify`. Set
+`PAIRMUX_CODEX_HOOKS=notify` before the next `new` to use only those notifications.
+Pairmux normally marks only its own five hooks as reviewed for that run. It writes nothing
+to `config.toml`, and a future Codex version may check those reviews differently.
 
 ## `hooks: none` — no turn events (v1.12.0+)
 

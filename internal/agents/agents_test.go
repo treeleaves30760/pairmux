@@ -68,7 +68,8 @@ func opts(t *testing.T, files map[string]string, env map[string]string) Options 
 	// with the files named the way these tests write them.
 	return Options{
 		Exe: "/opt/pair mux/pairmux", Dir: "/state/term", Cwd: "/work", GOOS: "linux",
-		Getenv: func(k string) string { return env[k] },
+		Getenv:  func(k string) string { return env[k] },
+		Version: func(string) string { return "" },
 		ReadFile: func(p string) ([]byte, error) {
 			s, ok := files[filepath.ToSlash(p)]
 			switch {
@@ -118,7 +119,7 @@ func claudeHooks(t *testing.T, body []byte, event string) []string {
 func TestInstallClaude(t *testing.T) {
 	file := filepath.Join("/state/term", ClaudeSettingsFile)
 	p := install(t, []string{"claude", "--model", "opus"}, opts(t, nil, nil))
-	if !p.Hooks || !reflect.DeepEqual(p.Argv, []string{"claude", "--settings", file, "--model", "opus"}) {
+	if !p.Hooks || !p.Starts || !reflect.DeepEqual(p.Argv, []string{"claude", "--settings", file, "--model", "opus"}) {
 		t.Fatalf("plan = %+v", p)
 	}
 	body := p.Files[file]
@@ -285,7 +286,7 @@ func TestInstallOnWindows(t *testing.T) {
 
 func TestInstallAgy(t *testing.T) {
 	p := install(t, []string{"agy", "--model", "x"}, opts(t, nil, map[string]string{"HOME": "/home/u"}))
-	if !p.Hooks || len(p.Argv) != 5 || p.Argv[1] != "--settings" {
+	if !p.Hooks || !p.Starts || len(p.Argv) != 5 || p.Argv[1] != "--settings" {
 		t.Fatalf("plan = %+v", p)
 	}
 	var doc map[string]map[string]any

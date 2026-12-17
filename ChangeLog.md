@@ -36,12 +36,15 @@ help: `Ctrl-b ?` lists the keys.
   says how many earlier turns ended. Given several terminals it returns the first to finish and
   names the rest in `next`. A long message is cut in the middle and `truncated.get_full` names the file that holds all of it. On a
   terminal without hooks it falls back to the screen holding still for two seconds, and says so.
-- **`new` gives a coding agent's CLI hooks for that one run.** `claude`, `codex` and `agy` are
-  recognised as the program of `-- <program>` or of a `--cmd` line that is one plain command
-  (also behind `alc`, `env`, `exec` and `NAME=value`): Claude Code through a `--settings` file in
-  the terminal's own state directory, merged with a `--settings` the caller gave; Codex through
-  `-c notify=…`, chaining the `notify` program in the user's `config.toml`; agy through a
-  `statusLine` command stacked on the default. The hooks run `pairmux hook <tool> <event>`, which
+- **`new` gives a coding agent's CLI hooks for that one run.** Pairmux recognises `claude`, `codex`
+  and `agy` after `--` or in a simple `--cmd` line, including behind `alc`, `env`, `exec` and
+  `NAME=value`. Claude Code gets a `--settings` file in the terminal's state directory, merged
+  with any `--settings` the caller gave. On Unix, a directly launched Codex 0.177.3+ reports
+  turn starts, permission prompts, resumption, turn ends and interrupts. Pairmux marks only
+  its own five hooks as reviewed for that run and writes nothing to `config.toml`. It keeps
+  `-c notify=…` as a fallback, chains the user's configured `notify` program and records each
+  turn end once. Agy gets a `statusLine` command stacked on the default.
+  The hooks run `pairmux hook <tool> <event>`, which
   records `turn_start`, `turn_end` and `turn_blocked` events on the terminal and keeps each final
   message in `<terminal dir>/turns/`. Nothing is written outside the terminal's state directory,
   and the user's own hooks keep running. The reply carries
@@ -91,16 +94,21 @@ help: `Ctrl-b ?` lists the keys.
 
 ### Known limits
 
-- Codex reports the end of a turn only: no start, no permission prompts, and not its own
-  question dialog. `wait --turn` on a Codex that stopped to ask returns on `--timeout`; look with
-  `peek --screen`. `tell` takes a Codex as busy from one message until that turn's end is
-  reported, for as long as its screen keeps moving.
+- Older Codex versions, Windows, launches through `alc`, an unknown version or caller-supplied
+  `-c hooks.*` settings leave Codex with `notify` alone. It reports only completed turns.
+  `tell` treats it as busy after a message while the screen keeps moving. On `timeout`, use
+  `peek --screen` to check for prompts. Even with native hooks, Codex's own question dialog
+  can go unreported. Pressing Esc during a turn or refusing a permission request with native
+  hooks ends the turn with `turn-failed` and an interruption notice.
+- If a future Codex shows **Hooks need review** under pairmux, choose **Continue without trusting**.
+  Turn ends still arrive through `notify`. Set `PAIRMUX_CODEX_HOOKS=notify` for subsequent
+  launches to skip native hooks.
 - A Claude Code permission request that a human refuses in the pane ends the turn without an
   event: the terminal stays `blocked` until the next message (`tell --steer`).
 - Claude Code does not say which tool call a permission prompt belongs to. When it runs several
   at once, another one finishing is taken as the prompt having been answered.
-- On Windows only Codex gets hooks (`new -- codex`). Claude Code and agy run a hook as a command
-  line through a shell; the ones pairmux writes are for `sh`, and have not been tried there.
+- On Windows only Codex gets turn reporting (`new -- codex`). The hook commands pairmux
+  writes for Claude Code and agy require `sh`.
 - A terminal keeps the final messages of its latest 200 turns as files; an older turn keeps the
   first 400 bytes in its event.
 - Terminals created by `alc` are `--bare`, so they have no hooks until `alc` passes

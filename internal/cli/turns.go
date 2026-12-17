@@ -231,10 +231,9 @@ func unansweredTurn(evs []core.Event) (end core.Event, started time.Time, earlie
 
 // blockedNow reports the blocked turn the agent is still stopped at: a
 // turn_blocked that is the last thing its CLI said, with nothing sent since.
-// A CLI that reports a prompt also reports going on after it (a resumed
-// turn_start), with one exception no CLI covers: a person who refuses the
-// request in the pane ends the turn without a word, and the block then
-// stands until the next message is sent.
+// Approval brings a resumed turn_start, refusal in Codex an interrupted
+// turn_end. Claude Code can go silent on refusal in the pane, leaving the
+// block in place until the next message is sent.
 func blockedNow(evs []core.Event) (core.Event, bool) {
 	for i := len(evs) - 1; i >= 0; i-- {
 		switch evs[i].Type {
@@ -249,22 +248,26 @@ func blockedNow(evs []core.Event) (core.Event, bool) {
 
 // agentState is what the turn events add up to: working after a turn began,
 // idle after one ended, blocked while the agent waits for a decision, and ""
-// before the CLI has said anything.
-func agentState(evs []core.Event) string {
+// before the CLI has said anything or a notify-only agent was told to work.
+func agentState(evs []core.Event, meta core.Meta) string {
 	if _, ok := blockedNow(evs); ok {
 		return agentBlocked
 	}
+	endOnly := meta.Agent != "" && !reportsTurnStart(meta)
 	sent := false
 	for i := len(evs) - 1; i >= 0; i-- {
 		switch evs[i].Type {
 		case core.EvSent:
+			// Even before the first turn ends, a submitted tell is evidence
+			// of work on a run that never reports starts.
+			if endOnly && submittedTell(evs[i].Text) {
+				return agentWorking
+			}
 			sent = true
 		case core.EvTurnStart, core.EvTurnBlocked:
 			return agentWorking
 		case core.EvTurnEnd:
-			// A CLI that reports only the end of a turn (Codex) says nothing
-			// when the next one begins: what was sent since is all there is.
-			if sent && evs[i].Tool == agents.Codex {
+			if sent && endOnly {
 				return agentWorking
 			}
 			return agentIdle
@@ -285,7 +288,7 @@ func agentInfo(meta core.Meta, alive bool, j *journal.Journal) *output.AgentInfo
 	}
 	if alive && info.Hooks == hooksActive {
 		if evs, err := j.Events(); err == nil {
-			info.State = agentState(evs)
+			info.State = agentState(evs, meta)
 		}
 	}
 	return info
@@ -335,11 +338,20 @@ func turnEndEnvelope(t *waitTarget, end core.Event, started time.Time, earlier i
 	return e
 }
 
+// A missing prompt can mean the tool was approved and is still running.
+// Only Claude Code needs a way past a refusal it never reports.
+func blockedHint(name, tool string) string {
+	if tool == agents.Claude {
+		return fmt.Sprintf("pairmux peek %s --screen   # if the prompt was refused and the input box is ready, resend with --steer", name)
+	}
+	return fmt.Sprintf("pairmux peek %s --screen   # if the prompt has gone, resume with pairmux wait %s --turn", name, name)
+}
+
 // blockedEnvelope renders an agent stopped at a permission prompt.
 func blockedEnvelope(t *waitTarget, ev core.Event) output.Envelope {
 	return output.Envelope{Status: "blocked", Output: ev.Text, Next: []string{
 		"the agent is waiting for a decision only its terminal can take: look at what it asks",
-		fmt.Sprintf("pairmux peek %s --screen   # no question there any more? it was refused in the pane: pairmux ask %s --steer \"...\"", t.name, t.name),
+		blockedHint(t.name, ev.Tool),
 		fmt.Sprintf("pairmux send %s --key Enter   # the highlighted choice, when that choice is yours to make", t.name),
 		fmt.Sprintf("pairmux wait %s --human --notify   # when it is the human's", t.name),
 	}}

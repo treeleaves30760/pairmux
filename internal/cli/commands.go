@@ -369,7 +369,7 @@ func (c *Ctx) cmdNew(args []string) int {
 	// falls back to reading the wording of the prompt, as it always did.
 	paneTTY, _ := c.Mux.PaneTTY(paneID)
 	meta := core.Meta{Name: name, PaneID: paneID, Tty: paneTTY, Shell: metaShell, Mode: mode, Socket: c.Mux.SocketName(), CreatedAt: time.Now().UTC(), Cwd: metaCwd, NoLog: noLog,
-		Agent: agent.tool, AgentHooks: agent.hooks}
+		Agent: agent.tool, AgentHooks: agent.hooks, AgentStarts: agent.starts}
 	if err := j.WriteMeta(meta); err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}

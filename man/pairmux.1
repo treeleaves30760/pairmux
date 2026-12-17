@@ -122,7 +122,16 @@ assignments,
 .B exec
 and
 .BR env .
-On Windows only Codex gets hooks, started in the direct program form.
+On Unix a directly launched Codex 0.177.3 or newer reports turn starts,
+permission prompts, resumption, stops and interrupts. Pairmux marks only
+its own five hooks as reviewed for that run and keeps
+.B notify
+as a fallback. Older or unknown versions and launches through
+.B alc
+report only turn ends. On Windows only Codex gets turn reporting,
+through a direct launch with
+.B notify
+alone.
 Pairmux leaves the agent's own configuration files alone.
 The reply and
 .B ls
@@ -233,11 +242,15 @@ For a saved answer over 24 KiB the middle is omitted.
 Read the file named in
 .IR truncated.get_full .
 .I turn\-failed
-means the agent reported a failure.
+means the agent reported a failure or interruption. With Codex native
+hooks, pressing Esc during a turn or refusing a permission request
+ends the turn and leaves the agent idle.
 .I blocked
 means the agent needs a decision. Inspect the prompt with
 .BR "peek NAME \-\-screen" .
-Codex reports only turn ends, so check the screen on
+With Codex's
+.B notify
+alone, a permission prompt can go unreported. Check the screen on
 .I timeout
 and resume the wait without sending the task again.
 Without active hooks the turn condition falls back to
@@ -1298,6 +1311,14 @@ Set inside every terminal: the highest endpoint its processes may address.
 Set to 0 to disable agent hooks for subsequent
 .B new
 commands (v1.12.0+). Existing terminals keep their settings.
+.TP
+.B PAIRMUX_CODEX_HOOKS
+Set to
+.B notify
+to skip native Codex hooks on subsequent launches (v1.12.0+).
+If Codex shows \(lqHooks need review\(rq under pairmux, choose
+\(lqContinue without trusting\(rq. Turn ends still arrive through
+.BR notify .
 .TP
 .B PAIRMUX_PEEK_AS
 The caller identity

@@ -26,6 +26,9 @@ type Options struct {
 	Getenv func(string) string
 	// ReadFile reads a file of the user's; nil is os.ReadFile.
 	ReadFile func(string) ([]byte, error)
+	// Version returns the output of program --version, or "" on failure.
+	// With nil, Install runs it with a three-second timeout.
+	Version func(program string) string
 	// GOOS is the system the program runs on; "" is this one.
 	GOOS string
 }
@@ -37,8 +40,11 @@ type Plan struct {
 	// is false Why says what stood in the way, Argv is the argv as given and
 	// Files is empty.
 	Hooks bool
-	Why   string
-	Argv  []string
+	// Starts means this run reports turn starts and permission prompts
+	// as well as turn ends.
+	Starts bool
+	Why    string
+	Argv   []string
 	// Files are written (0600) before the program starts, by path.
 	Files map[string][]byte
 }
@@ -87,13 +93,12 @@ func Install(argv []string, l Launch, o Options) Plan {
 	switch {
 	case o.GOOS == "windows" && l.Tool != Codex:
 		// Claude Code and agy run a hook as a command line, through a shell
-		// of their choosing. The ones written here are for sh; Codex is
-		// given an argv, which no shell reads.
+		// of their choosing. Only Codex's notify takes an argv.
 		err = errors.New("on Windows pairmux has hooks for Codex only so far")
 	case l.Tool == Claude:
 		args, files, err = installClaude(l.args(argv), o)
 	case l.Tool == Codex:
-		args, err = installCodex(l.args(argv), o)
+		args, p.Starts, err = installCodex(argv, l, o)
 	case l.Tool == Agy:
 		if l.ViaAlc {
 			err = errors.New("agy started through alc gets its settings from alc")
@@ -106,6 +111,9 @@ func Install(argv []string, l Launch, o Options) Plan {
 	if err != nil {
 		p.Why = err.Error()
 		return p
+	}
+	if l.Tool == Claude || l.Tool == Agy {
+		p.Starts = true
 	}
 	p.Hooks, p.Argv, p.Files = true, l.withArgs(argv, args), files
 	return p
@@ -202,11 +210,11 @@ func readSettings(value string, o Options) (map[string]any, error) {
 // is there to answer in a terminal an agent drives.
 const noUpdateCheck = "check_for_update_on_startup=false"
 
-// installCodex points Codex's turn-complete program at pairmux for this run.
-// The override replaces a notify the user configured, so that one is read
-// from their config.toml and run after pairmux's. A notify already given on
-// the command line is the caller's choice and is left alone.
-func installCodex(args []string, o Options) ([]string, error) {
+// installCodex keeps notify even with native hooks so turn ends still
+// arrive if the user skips a hook review.
+func installCodex(argv []string, l Launch, o Options) ([]string, bool, error) {
+	args := l.args(argv)
+	native := !l.ViaAlc && o.GOOS != "windows" && o.Getenv("PAIRMUX_CODEX_HOOKS") != "notify"
 	for i, a := range args {
 		if a == "--" {
 			break
@@ -217,11 +225,39 @@ func installCodex(args []string, o Options) ([]string, error) {
 			kv = args[i+1]
 		case strings.HasPrefix(a, "--config="):
 			kv = a[len("--config="):]
+		case strings.HasPrefix(a, "-c"):
+			kv = strings.TrimPrefix(a[2:], "=")
 		}
-		if key, _, ok := strings.Cut(kv, "="); ok && strings.TrimSpace(key) == "notify" {
-			return nil, errors.New("this run sets its own notify program, which was left as it is")
+		key, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		switch {
+		case key == "notify":
+			return nil, false, errors.New("this run sets its own notify program, which was left as it is")
+		case key == "hooks" || strings.HasPrefix(key, "hooks."):
+			// The caller's hooks share the session flags layer. Their
+			// indexes or their review table could collide with ours.
+			native = false
 		}
 	}
+	notify, err := codexNotify(o)
+	if err != nil {
+		return nil, false, err
+	}
+	out := []string{"-c", noUpdateCheck, "-c", "notify=" + tomlStringArray(notify)}
+	var hooks []string
+	if native && l.first > 0 {
+		hooks = codexHooks(argv[l.first-1], o)
+		out = append(out, hooks...)
+	}
+	return append(out, args...), len(hooks) != 0, nil
+}
+
+// The override replaces a notify the user configured, so that one is read
+// from their config.toml and run after pairmux's.
+func codexNotify(o Options) ([]string, error) {
 	home := o.Getenv("CODEX_HOME")
 	if home == "" {
 		if h := userHome(o); h != "" {
@@ -252,9 +288,7 @@ func installCodex(args []string, o Options) ([]string, error) {
 			}
 		}
 	}
-	out := make([]string, 0, len(args)+4)
-	out = append(out, "-c", noUpdateCheck, "-c", "notify="+tomlStringArray(notify))
-	return append(out, args...), nil
+	return notify, nil
 }
 
 // userHome is the home directory of the user the program runs as.
@@ -274,14 +308,20 @@ func tomlStringArray(words []string) string {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false)
-		_ = enc.Encode(w)
-		b.WriteString(strings.TrimRight(buf.String(), "\n"))
+		b.WriteString(compactJSON(w))
 	}
 	b.WriteByte(']')
 	return b.String()
+}
+
+// compactJSON keeps shell punctuation literal in both TOML strings and
+// the JSON Codex hashes when checking a hook.
+func compactJSON(v any) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	return strings.TrimSuffix(buf.String(), "\n")
 }
 
 // installAgy gives agy a status-line command for this run. agy runs it with

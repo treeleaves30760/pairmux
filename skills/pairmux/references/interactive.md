@@ -194,8 +194,9 @@ text and press Enter without that check. Keep `send --key` for individual keys.
 
 - `pasted` means pairmux withheld Enter. Look at `peek agent --screen` before taking action.
 - On `turn-end` read `output` and verify the result. On `blocked` inspect the prompt and hand
-  decisions outside your authority to the human. Codex reports only turn ends. On `timeout`
-  inspect the screen, then continue `wait agent --turn` without sending a duplicate.
+  decisions outside your authority to the human. Codex with native hooks reports refusal
+  or Esc as `turn-failed`. With `notify` alone, permission prompts can go unreported. On
+  `timeout` inspect the screen, then continue `wait agent --turn` without sending a duplicate.
 - Use `report` and `wait --note` for updates a worker pushes up independently of its answer.
 
 ### When the CLI reports no turns

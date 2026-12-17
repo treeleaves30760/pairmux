@@ -29,8 +29,8 @@ type Signal struct {
 	Message string
 	// Turn is the CLI's own id of the turn, when it gives one.
 	Turn string
-	// Reason says why a turn ended when it did not complete ("error"), or
-	// that a turn start is the agent going on after a prompt ("resumed").
+	// Reason says why a turn ended when it did not complete ("error" or
+	// "interrupted"), or that the agent went on after a prompt ("resumed").
 	Reason string
 }
 
@@ -92,6 +92,30 @@ func ReadClaude(event string, payload []byte) Signal {
 	return Signal{}
 }
 
+// ReadCodex reads a native hook's stdin. Only the permission request and
+// final answer belong in the journal, never the prompt or a tool's output.
+func ReadCodex(event string, payload []byte) Signal {
+	m := object(payload)
+	if m == nil {
+		return Signal{}
+	}
+	turn := str(m, "turn_id")
+	switch event {
+	case "user_prompt_submit":
+		return Signal{Kind: TurnStart, Turn: turn}
+	case "permission_request":
+		input, _ := m["tool_input"].(map[string]any)
+		return Signal{Kind: TurnBlocked, Turn: turn, Message: str(input, "description", "command")}
+	case "post_tool_use":
+		return Signal{Kind: TurnStart, Turn: turn, Reason: Resumed}
+	case "stop":
+		return codexTurnEnd(turn, str(m, "last_assistant_message"))
+	case "interrupt":
+		return Signal{Kind: TurnEnd, Turn: turn, Reason: "interrupted"}
+	}
+	return Signal{}
+}
+
 // ReadCodexNotify reads the JSON Codex passes its notify program as the last
 // argument. Codex reports every completed turn of the session, and one of
 // them is not the agent's: the turn that names the thread, whose "final
@@ -102,11 +126,14 @@ func ReadCodexNotify(payload []byte) Signal {
 	if m == nil || str(m, "type") != "agent-turn-complete" {
 		return Signal{}
 	}
-	msg := str(m, "last-assistant-message")
+	return codexTurnEnd(str(m, "turn-id"), str(m, "last-assistant-message"))
+}
+
+func codexTurnEnd(turn, msg string) Signal {
 	if isTitleTurn(msg) {
 		return Signal{}
 	}
-	return Signal{Kind: TurnEnd, Message: msg, Turn: str(m, "turn-id")}
+	return Signal{Kind: TurnEnd, Message: msg, Turn: turn}
 }
 
 func isTitleTurn(msg string) bool {

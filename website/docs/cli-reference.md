@@ -34,6 +34,7 @@ Ordinary non-interactive CLI commands reply through the **`pairmux.v1` envelope*
 | `PAIRMUX_OWNER_SOCKET` | Set by pairmux inside every terminal: the endpoint that owns it, where `report` writes. |
 | `PAIRMUX_NAME` | Set by pairmux inside every terminal: its own name in the owner's layer. |
 | `PAIRMUX_AGENT_HOOKS` | v1.12.0+. Set to `0` to disable [agent hooks](#agent-hooks) for every `new` that inherits it. Existing terminals keep their settings. |
+| `PAIRMUX_CODEX_HOOKS` | v1.12.0+. Set to `notify` to skip Codex's native hooks on subsequent launches and keep end-of-turn notifications. |
 | `PAIRMUX_TERMINAL_DIR` | The terminal's state directory. `new --bare` supplies no such variable; agent hooks do not need it, because each hook command names its terminal's directory itself. |
 | `PAIRMUX_PEEK_AS` | v1.8.0+: the caller identity `peek --diff` keeps its baseline under when `--as` is not given. `mcp serve` sets one per server process. |
 | `PAIRMUX_POLICY` | v1.8.0+: path of the approval policy file. Unset: `policy` in the pairmux config directory — `$XDG_CONFIG_HOME/pairmux` when that is an absolute path, else `%AppData%\pairmux` on Windows, else `~/.config/pairmux` — where a missing file (or no home directory) means no policy. Set: the file must exist, or `run`/`send` refuse with `E_POLICY`. See [Approval policy](./guides/approval-policy.md). |
@@ -203,8 +204,8 @@ pairmux peek worker --screen
 For example, `"agent":{"tool":"claude","hooks":"active"}` means that `new` configured this
 run to report turns. This field is independent of `mode:"sentinel"`, which describes shell
 completion. When `agent.hooks` is `none`, `next` explains why while the terminal is live.
-`ls` rows and `peek` carry the same object, with `agent.state` (`working`, `idle`, `blocked`)
-once the CLI has reported: a host that polls one terminal with `peek` needs no second call.
+`ls` rows and `peek` carry the same object, with [`agent.state`](#ls) (`working`, `idle`, `blocked`)
+once the state is known. A host that polls one terminal with `peek` needs no second call.
 An unrecognised program has no `agent` field.
 
 - **Direct launch.** Pairmux recognises the program basename `claude`, `codex` or `agy`,
@@ -229,8 +230,21 @@ It leaves the agent's configuration files untouched.
 | Agent | What changes for this run | What the CLI reports |
 |---|---|---|
 | Claude Code | `--settings` points to `agent-hooks.json` (0600). Pairmux merges the caller's settings file or inline JSON, preserving existing hooks. It adds `pairmux hook claude EVENT` for the events listed here. If the merge fails it leaves the launch unchanged. | `UserPromptSubmit` starts a turn. `Stop` and `StopFailure` end it. `Notification` can signal a permission prompt or a question. `PostToolUse` and `PostToolUseFailure` detect resumption after a prompt. |
-| Codex | `-c notify=…` invokes `pairmux hook codex notify`. Pairmux chains a top-level `notify` array from `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) with the same payload. An explicit command-line `notify` or a parse error disables the override. A file read error is treated as a missing file. With hooks it also passes `-c check_for_update_on_startup=false`. | Turn ends only. There is no start or permission notification. |
+| Codex | Pairmux passes `-c check_for_update_on_startup=false` and `-c notify=…`, plus five native hooks when supported. It chains the top-level `notify` program from `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) with the same payload. An explicit command-line `notify` or a configuration pairmux cannot read disables these overrides. | Native hooks report turn starts, permission prompts, resumption, stops and interrupts. With `notify` alone, only completed turns are reported. |
 | Antigravity CLI (`agy`) | Per-run `--settings` adds `pairmux hook agy statusline` as the `statusLine` command with `stack_with_default`. Pairmux skips this when the user or run already sets `statusLine`, or when launched through `alc`. | State changes signal start, tool confirmation and end. To recover a clipped final reply, pairmux looks for the full text in the adjacent `transcript_full.jsonl`. |
+
+On Unix, pairmux checks the version of a directly launched Codex before adding native hooks.
+For Codex 0.177.3+ it marks only its own five hooks as reviewed for that run, using command-line
+settings. It writes nothing to `config.toml`. `UserPromptSubmit` confirms delivery.
+`PermissionRequest` signals a prompt and the next `PostToolUse` signals that work resumed.
+`Stop` supplies the final message and `Interrupt` ends a turn without one. When `notify` follows
+`Stop` for the same turn, pairmux still runs the user's notifier and records the answer once.
+
+Older or unknown versions, Windows, launches through `alc` and caller-supplied `hooks.*` keys
+on `-c` or `--config` get `notify` alone. Both modes report `agent.hooks` as `active`.
+If a future Codex shows **Hooks need review** under pairmux, choose **Continue without trusting**.
+Turn ends still arrive through `notify`. Set `PAIRMUX_CODEX_HOOKS=notify` to skip native hooks
+on future launches.
 
 #### Program terminals
 
@@ -538,12 +552,13 @@ backend cannot provide it, pairmux types the text and presses Enter without the 
 | `tell` status | What to do |
 |---|---|
 | `delivered` | The CLI reported a turn start or already finished. Collect the answer with `wait NAME --turn`. |
-| `sent` | Enter was pressed without confirmation. This is normal for Codex, with `--steer` or without hooks. Claude Code and agy can also take longer than the four-second confirmation window. Inspect the screen before retrying. |
+| `sent` | Enter was pressed without confirmation. Expect this with Codex using `notify` alone, with `--steer` or without hooks. A CLI may also take longer than the four-second confirmation window. Inspect the screen before retrying. |
 | `pasted` | Enter was withheld. Inspect `peek NAME --screen` for a dialog or startup screen. Use `send NAME --enter` only if the intended message is waiting in the input box. `ask` also stops here. |
 
 With hooks active, a reported prompt or a recently active turn can cause `E_BUSY`. The
-mid-turn check needs a start event and treats five seconds without output as a possible
-interruption. Check the screen first. `--steer` deliberately sends into the current turn or
+mid-turn check uses the start event, or the last submitted message for Codex with `notify`
+alone. It treats five seconds without output as a possible interruption. Check the screen
+first. `--steer` deliberately sends into the current turn or
 dialog. There may be no separate answer, and Claude Code can take the text as a refusal
 with feedback. The [approval policy](./guides/approval-policy.md) for `send` still applies.
 On `pending-approval`, nothing was typed. Follow `next` for the human decision. Approval
@@ -585,15 +600,17 @@ pairmux wait <name>[,<name>...] [--turn] [--idle MS] [--stable MS [--ignore-rows
   - `turn-end` returns the final message in `output` when provided and `duration_ms` when the
     start was reported. For a saved reply over 24 KiB the middle is omitted. Read the file
     named in `truncated.get_full`. If `output` is absent, use `peek NAME --screen`.
-  - `turn-failed` means the CLI reported a failure, such as Claude Code's `StopFailure`.
-    Read the error and inspect the screen before sending another task.
+  - `turn-failed` means the CLI reported a failure or interruption. With Codex native hooks,
+    pressing Esc during a turn or refusing a permission request leaves the agent idle and
+    reports `interrupted` in `next`. Inspect the screen before sending another task.
   - `blocked` carries the prompt in `output` when available. For agy this is a generic notice.
     Inspect `peek NAME --screen`. Leave decisions outside your authority to the human. After the
     decision, resume `wait NAME --turn`. If a human refused Claude Code's request in the pane,
     the block can persist. Confirm the prompt has gone before sending a new task with
     `tell NAME --steer "…"`.
-  - On `timeout`, check the pane for an unreported dialog, especially with Codex. Resume the
-    wait without repeating the message.
+  - On `timeout`, check the pane for an unreported dialog. Codex's own question dialog can
+    go unreported, as can permission prompts with `notify` alone. Resume the wait without
+    repeating the message.
   - Without active hooks the fallback is `stable` after two seconds of
     unchanged screen text unless you set `--stable` yourself. Use `peek NAME --diff` to read
     the screen. [`ask`](#ask) includes the settled screen in its reply.
@@ -831,9 +848,10 @@ pairmux ls [--tree] [--plain]
 ```
 
 v1.12.0+. Agent rows can show `[claude idle]`, `[codex working]` or `[agy blocked]`.
-`agent.state` is independent of terminal `status`. It is absent before the first signal, on
-dead terminals and without hooks (for example `[agy, no hooks]`). After Codex's first turn,
-input since the last end is enough to show `working`.
+`agent.state` is independent of terminal `status`. It is absent on dead terminals and without
+hooks (for example `[agy, no hooks]`). It normally appears with the first turn signal.
+For Codex with `notify` alone, the first submitted `tell` or `ask` shows `working`, as does
+input after the last turn end.
 
 A person who types a bare `pairmux ls` at an interactive terminal gets [`tui`](#tui), the session
 manager, instead of a table. The listing is printed whenever any flag (`--plain` asks for exactly

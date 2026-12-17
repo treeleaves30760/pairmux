@@ -54,7 +54,7 @@ const (
 	// busyQuiet: an agent that is working keeps its screen moving. One whose
 	// CLI last said "turn started" but whose terminal has printed nothing
 	// for this long is not in the middle of anything tell would interrupt
-	// (its turn was interrupted, which no CLI reports).
+	// (some CLIs say nothing when a turn is interrupted).
 	busyQuiet = 5 * time.Second
 	// maxTellBytes bounds one message.
 	maxTellBytes = 1 << 20
@@ -154,7 +154,7 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 	// or queues it, depending on its CLI; either way the reply to it is no
 	// longer a turn of its own. Say so instead of doing it silently.
 	if hooks && !steer {
-		if rc, busy := c.tellBusy(name, term.Meta.Agent, evs, j); busy {
+		if rc, busy := c.tellBusy(name, term.Meta, evs, j); busy {
 			return rc
 		}
 	}
@@ -183,7 +183,7 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 	if now, err := j.Events(); err == nil && len(now) != len(evs) {
 		evs = now
 		if hooks && !steer {
-			if rc, busy := c.tellBusy(name, term.Meta.Agent, evs, j); busy {
+			if rc, busy := c.tellBusy(name, term.Meta, evs, j); busy {
 				return rc
 			}
 		}
@@ -232,7 +232,7 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 	status := "sent"
 	var next []string
 	switch {
-	case hooks && reportsTurnStart(term.Meta.Agent) && !steer:
+	case hooks && reportsTurnStart(term.Meta) && !steer:
 		if waitTurnStart(j, sentAt, turnStartTimeout) {
 			status = "delivered"
 		} else {
@@ -256,13 +256,13 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 
 // tellBusy refuses a message to an agent that would not take it as a turn
 // of its own: one stopped at a prompt, or in the middle of a turn.
-func (c *Ctx) tellBusy(name, tool string, evs []core.Event, j *journal.Journal) (int, bool) {
+func (c *Ctx) tellBusy(name string, meta core.Meta, evs []core.Event, j *journal.Journal) (int, bool) {
 	if ev, ok := blockedNow(evs); ok {
 		return c.fail(output.CodeBusy,
 			fmt.Sprintf("%s is stopped at a prompt of its own (%s): a message would be typed into it", name, firstLine(ev.Text)),
-			fmt.Sprintf("pairmux peek %s --screen   # see what it asks and answer that first; no question there any more? resend with --steer", name)), true
+			blockedHint(name, ev.Tool)), true
 	}
-	if turnInProgress(evs, j, tool) {
+	if turnInProgress(evs, j, meta) {
 		return c.fail(output.CodeBusy,
 			fmt.Sprintf("%s is in the middle of a turn", name),
 			fmt.Sprintf("pairmux wait %s --turn   # then send; or add --steer to put this into the turn it is working on", name)), true
@@ -281,28 +281,33 @@ func toldBefore(evs []core.Event) bool {
 	return false
 }
 
-// reportsTurnStart reports the CLIs whose hooks say when a turn begins.
-// Codex's notify speaks only at the end of one.
-func reportsTurnStart(tool string) bool {
-	return tool == agents.Claude || tool == agents.Agy
+// Before agent_starts was recorded, Claude Code and agy already reported
+// starts. Codex terminals from then have only notify.
+func reportsTurnStart(meta core.Meta) bool {
+	if meta.AgentHooks == hooksNone {
+		return false
+	}
+	return meta.AgentStarts || meta.Agent == agents.Claude || meta.Agent == agents.Agy
+}
+
+func submittedTell(text string) bool {
+	return strings.HasPrefix(text, "tell") && !strings.HasSuffix(text, "+unsubmitted")
 }
 
 // turnInProgress reports an agent its CLI says is working: the last thing
 // it reported is a turn starting, nothing has been sent to it since (a
-// driver that interrupts a turn sends a key, and no CLI reports an
-// interrupted turn), and its terminal is still printing.
+// driver may have interrupted it with a key), and its terminal is still
+// printing.
 //
-// A CLI that never reports a turn starting (Codex) is working on the last
-// message it was told until it reports that turn's end, for as long as its
-// terminal is still printing.
-func turnInProgress(evs []core.Event, j *journal.Journal, tool string) bool {
+// With notify alone, a submitted tell stands in for a start until the turn
+// ends or the terminal goes quiet.
+func turnInProgress(evs []core.Event, j *journal.Journal, meta core.Meta) bool {
 	for i := len(evs) - 1; i >= 0; i-- {
 		switch evs[i].Type {
 		case core.EvTurnEnd, core.EvTurnBlocked:
 			return false
 		case core.EvSent:
-			told := strings.HasPrefix(evs[i].Text, "tell") && !strings.HasSuffix(evs[i].Text, "+unsubmitted")
-			return told && tool != "" && !reportsTurnStart(tool) && stillPrinting(j)
+			return submittedTell(evs[i].Text) && meta.Agent != "" && !reportsTurnStart(meta) && stillPrinting(j)
 		case core.EvTurnStart:
 			return stillPrinting(j)
 		}

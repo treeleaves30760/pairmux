@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/agents"
+	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/flock"
+	"github.com/treeleaves30760/pairmux/internal/journal"
 )
 
 // `pairmux hook <tool> <event>` is what the hooks new installs for an agent
@@ -72,9 +74,16 @@ func (c *Ctx) cmdHook(args []string) int {
 	case agents.Claude:
 		payload, _ := io.ReadAll(io.LimitReader(hookStdin(), maxHookPayload))
 		if dir != "" {
-			claudeHook(dir, agents.ReadClaude(event, payload))
+			turnHook(dir, tool, agents.ReadClaude(event, payload))
 		}
 	case agents.Codex:
+		if event != "notify" {
+			payload, _ := io.ReadAll(io.LimitReader(hookStdin(), maxHookPayload))
+			if dir != "" {
+				turnHook(dir, tool, agents.ReadCodex(event, payload))
+			}
+			break
+		}
 		// notify [--then <JSON argv>] <payload>: Codex appends the payload.
 		var then []string
 		if len(rest) >= 2 && rest[0] == "--then" {
@@ -85,8 +94,8 @@ func (c *Ctx) cmdHook(args []string) int {
 			return 0
 		}
 		payload := rest[len(rest)-1]
-		if dir != "" && event == "notify" {
-			_ = recordTurn(dir, tool, agents.ReadCodexNotify([]byte(payload)))
+		if dir != "" {
+			turnHook(dir, tool, agents.ReadCodexNotify([]byte(payload)))
 		}
 		// The notify program this run's override replaced gets the same
 		// payload, as Codex would have given it.
@@ -102,11 +111,18 @@ func (c *Ctx) cmdHook(args []string) int {
 	return 0
 }
 
-// claudeHook records one Claude Code hook signal, and keeps the marker that
-// says the agent is stopped at a permission prompt: set when Claude Code
-// reports the prompt, cleared by whatever it reports next. The hooks that
-// tell a prompt was answered run only while the marker is there.
-func claudeHook(dir string, sig agents.Signal) {
+// turnHook keeps the marker while a permission prompt is outstanding. The
+// hook that tells us a prompt was answered runs only while it is there.
+func turnHook(dir, tool string, sig agents.Signal) {
+	if tool == agents.Codex && sig.Kind == agents.TurnEnd && sig.Turn != "" {
+		// Stop and notify name the same turn. Check before clearing the
+		// marker too: a late notify can arrive during the next prompt.
+		release := hookLock(dir)
+		defer release()
+		if lastTurnEnded(dir, sig.Turn) {
+			return
+		}
+	}
 	marker := filepath.Join(dir, agents.BlockedMarker)
 	switch sig.Kind {
 	case agents.None:
@@ -119,7 +135,17 @@ func claudeHook(dir string, sig agents.Signal) {
 			return // not blocked (any more): nothing resumed
 		}
 	}
-	_ = recordTurn(dir, agents.Claude, sig)
+	_ = recordTurn(dir, tool, sig)
+}
+
+func lastTurnEnded(dir, turn string) bool {
+	evs, _ := (&journal.Journal{Dir: dir}).Events()
+	for i := len(evs) - 1; i >= 0; i-- {
+		if evs[i].Type == core.EvTurnEnd {
+			return evs[i].Turn == turn
+		}
+	}
+	return false
 }
 
 // agyStateFile remembers, between two runs of agy's status-line command, the

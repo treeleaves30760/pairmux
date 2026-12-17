@@ -86,8 +86,9 @@ the screen and repeat the wait.
 
 `blocked` means the agent CLI needs a decision. Read `output` and `peek NAME --screen`.
 Only answer prompts you have authority to handle. Use `wait NAME --human --notify` for
-a human handoff, then resume `wait NAME --turn`. Codex reports turn ends only, so a
-permission prompt can look like a timeout.
+a human handoff, then resume `wait NAME --turn`. Codex 0.177.3+ with
+[native hooks](../cli-reference.md#agent-hooks) reports permission prompts and returns
+`turn-failed` on refusal or Esc. With `notify` alone, check the screen for prompts on `timeout`.
 
 ## Report upward
 

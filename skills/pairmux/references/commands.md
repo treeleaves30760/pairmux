@@ -47,6 +47,7 @@ Other environment variables:
   child layer. Anything above or beside it is `E_SCOPE`. `PAIRMUX_OWNER_SOCKET`: the owner's layer,
   where `report` writes. See [hierarchy.md](hierarchy.md).
 - `PAIRMUX_AGENT_HOOKS=0` (v1.12.0+) — disable turn hooks for new program terminals.
+- `PAIRMUX_CODEX_HOOKS=notify` (v1.12.0+) — keep only Codex's end-of-turn notification.
 - `PAIRMUX_NO_TUI`: non-empty keeps a bare `ls` a listing even at an interactive terminal.
 - `PAIRMUX_STATE_DIR`: journal root; otherwise `$XDG_STATE_HOME/pairmux`, then `~/.local/state/pairmux`.
 - `PAIRMUX_TMPDIR`: built-in runtime directory (socket, lock and `<socket>.log`); see troubleshooting.
@@ -142,6 +143,11 @@ pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--no-agent-hooks] [--cmd ".
   On Unix, `--cmd` must be one command of literal words. It can start with assignments, `exec`
   or `env -u NAME KEY=value`. Expansions, pipes, redirects and chained commands run unchanged
   without an `agent` field. On Windows only Codex gets hooks, started as `-- codex`.
+- A direct Codex 0.177.3+ launch on Unix reports turn starts, permission prompts, resumption,
+  stops and interrupts. Pairmux marks only its own five hooks as reviewed for that run and
+  writes nothing to `config.toml`. It still chains the user's configured `notify` program.
+  Older or unknown versions, Windows, `alc`, caller-supplied `-c hooks.*` settings and
+  `PAIRMUX_CODEX_HOOKS=notify` get turn ends only. Both modes show `agent.hooks` as `active`.
 - Inspect `agent.hooks` on `new`, `ls` or `peek`. `active` means pairmux added hooks for that run only.
   The user's config stays untouched. `none` means the CLI was recognised but hooks were
   disabled or could not be installed. Read `next` for the reason. `--no-agent-hooks` (program
@@ -224,8 +230,8 @@ and asks for a final answer starting with `DONE`, `BLOCKED` or `QUESTION`. `--no
 - With bracketed paste, pairmux waits for the message or a new `[Pasted …]` marker to appear
   before Enter. `pasted` means it withheld Enter. Check `peek NAME --screen` before doing anything
   else. Without bracketed paste it types the text and presses Enter without that check.
-- `delivered` means a turn was confirmed. `sent` means Enter was pressed without confirmation
-  (normal for Codex). Check the screen if in doubt.
+- `delivered` means a turn was confirmed. `sent` means Enter was pressed without confirmation,
+  as expected for Codex with `notify` alone. Check the screen if in doubt.
 - `E_BUSY` can mean a turn is in progress or an agent prompt needs a decision. Inspect the
   prompt first. `--steer` deliberately sends into the current turn or dialog and may get no
   separate answer. The `send` approval policy still applies. On `pending-approval` follow `next`.
@@ -242,9 +248,10 @@ own deadline, none of which can wake the others.
   input returns even if it happened before the wait; while the agent has gone on into another turn
   by itself, the wait is for that one. `turn-end` carries the final message in
   `output` when available and `duration_ms` when the start is known. For answers over 24 KiB,
-  `truncated.get_full` names the file to read. `turn-failed` reports an error. On `blocked`
-  inspect the prompt with `peek NAME --screen`.
-  Codex reports only turn ends, so use a timeout and check for dialogs. The answer repeats
+  `truncated.get_full` names the file to read. `turn-failed` reports an error or an interrupt.
+  Codex with native hooks reports an interrupt on Esc or refusal of a permission request.
+  On `blocked` inspect the prompt with `peek NAME --screen`. On `timeout` check for an
+  unreported dialog, especially with `notify` alone. The answer repeats
   until you act on the terminal again. Drop that name from a multi-worker wait as `next` suggests.
   Without hooks the fallback is `stable` after 2 s. Follow with `peek NAME --diff`.
 - `--idle MS` — after `MS` ms of output silence, refresh terminal state and resolve only when it is
@@ -419,8 +426,9 @@ running agents. `ls --tree` (`-r`) lists those layers too, each row with a `path
 `worker/tests`.
 
 v1.12.0+ adds badges such as `[claude idle]`, `[codex working]` and `[agy blocked]`. The optional
-`agent.state` is separate from terminal `status` and absent until the CLI reports, on dead
-terminals, and without hooks.
+`agent.state` is separate from terminal `status` and absent on dead terminals and without hooks.
+It appears when the CLI reports a turn. For Codex with `notify` alone, even the first submitted
+`tell` is enough to show `working`.
 
 For a person, a bare `ls`/`list` at an interactive terminal opens `pairmux tui` instead. It prints
 whenever any flag or `--json` is given, output is captured or piped, or the caller runs inside a pane

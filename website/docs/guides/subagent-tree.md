@@ -73,8 +73,15 @@ Check each delivery. On `pasted`, inspect the input box with `peek NAME --screen
 pairmux withheld Enter. The wait names the first worker to answer or need a decision.
 If `a` answers first, collect `b` with `pairmux wait b --turn`. Waiting on `a` again repeats
 its answer until the next input. On `blocked`, inspect the prompt and involve the human for
-decisions outside the parent's authority. Codex reports only turn ends. On `timeout`, check
-the screen and resume the wait without sending the task again.
+decisions outside the parent's authority. On `timeout`, check the screen and resume the wait
+without sending the task again.
+
+On Unix, a directly launched Codex 0.177.3+ with [native hooks](../cli-reference.md#agent-hooks)
+confirms delivery and reports permission prompts. Approval resumes the turn. Refusal or Esc
+ends it with `turn-failed` and an interruption notice. Older versions and Windows get only
+turn ends through `notify`, so a permission prompt can look like a timeout. If Codex shows
+**Hooks need review**, choose **Continue without trusting**. Turn ends still arrive. Set
+`PAIRMUX_CODEX_HOOKS=notify` to skip native hooks on subsequent launches.
 
 For updates a worker sends on its own, use `pairmux report "…"` inside the worker and
 `pairmux wait a,b --note` in the parent. To watch the entire fleet, use

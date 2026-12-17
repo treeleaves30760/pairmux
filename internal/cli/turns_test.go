@@ -15,6 +15,7 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/agents"
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/journal"
+	"github.com/treeleaves30760/pairmux/internal/output"
 )
 
 // turnDir makes a terminal state directory a hook can write to.
@@ -62,7 +63,7 @@ func TestUnansweredTurn(t *testing.T) {
 		{"steered: its own turn ended", evs(sent, start, sent, end, start, end), 5, time.Second, 1},
 		{"an old turn is not the answer to a new send", evs(sent, start, end, sent), -1, 0, 0},
 		{"a new send, answered", evs(sent, start, end, sent, start, note, end), 6, 2 * time.Second, 0},
-		{"an end with no start reported (Codex)", evs(sent, end), 1, 0, 0},
+		{"an end with no start reported (notify only)", evs(sent, end), 1, 0, 0},
 		{"a turn nobody sent for", evs(core.EvCreated, start, end), 2, time.Second, 0},
 		{"blocked on the way", evs(sent, start, blocked, start, end), 4, 3 * time.Second, 0},
 	} {
@@ -110,20 +111,37 @@ func TestBlockedNowAndAgentState(t *testing.T) {
 			if _, ok := blockedNow(tc.events); ok != tc.blocked {
 				t.Errorf("blockedNow = %v", ok)
 			}
-			if got := agentState(tc.events); got != tc.state {
-				t.Errorf("agentState = %q, want %q", got, tc.state)
+			for _, meta := range []core.Meta{{Agent: agents.Claude}, {Agent: agents.Codex, AgentStarts: true}} {
+				if got := agentState(tc.events, meta); got != tc.state {
+					t.Errorf("%s agentState = %q, want %q", meta.Agent, got, tc.state)
+				}
 			}
 		})
 	}
-	// Codex says nothing when a turn begins: a send after its last turn end
-	// is all there is to go by.
+	// Only a Codex with notify alone needs to infer starts from sends.
+	meta := core.Meta{Agent: agents.Codex, AgentHooks: hooksActive}
 	codex := evs(sent, end, sent)
 	codex[1].Tool = agents.Codex
-	if got := agentState(codex); got != agentWorking {
+	if got := agentState(codex, meta); got != agentWorking {
 		t.Errorf("codex after a send = %q", got)
 	}
-	if got := agentState(codex[:2]); got != agentIdle {
+	if got := agentState(codex[:2], meta); got != agentIdle {
 		t.Errorf("codex after a turn end = %q", got)
+	}
+	codex[0].Text = "tell+brief+unsubmitted"
+	if got := agentState(codex[:1], meta); got != "" {
+		t.Errorf("codex after a paste without Enter = %q", got)
+	}
+	codex[0].Text = "tell+brief"
+	if got := agentState(codex[:1], meta); got != agentWorking {
+		t.Errorf("notify only, first tell = %q", got)
+	}
+	meta.AgentStarts = true
+	if got := agentState(codex[:1], meta); got != "" {
+		t.Errorf("native hooks, first tell before a start = %q", got)
+	}
+	if got := agentState(codex, meta); got != agentIdle {
+		t.Errorf("native hooks, send after an end = %q", got)
 	}
 }
 
@@ -284,10 +302,8 @@ func TestTurnEndEnvelope(t *testing.T) {
 	}
 }
 
-func TestHookCommand(t *testing.T) {
-	dir, j := turnDir(t)
-	t.Setenv(TerminalDirEnv, dir)
-	run := func(stdin string, args ...string) {
+func hookRunner(t *testing.T) func(string, ...string) {
+	return func(stdin string, args ...string) {
 		t.Helper()
 		old := hookStdin
 		hookStdin = func() io.Reader { return strings.NewReader(stdin) }
@@ -298,6 +314,12 @@ func TestHookCommand(t *testing.T) {
 			t.Fatalf("hook %v: rc=%d output=%q (a hook prints nothing and exits 0)", args, rc, out.String())
 		}
 	}
+}
+
+func TestHookCommand(t *testing.T) {
+	dir, j := turnDir(t)
+	t.Setenv(TerminalDirEnv, dir)
+	run := hookRunner(t)
 	run(`{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`, "claude", "UserPromptSubmit")
 	run(`{"notification_type":"permission_prompt","message":"Claude needs your permission"}`, "claude", "Notification")
 	if _, err := os.Stat(filepath.Join(dir, agents.BlockedMarker)); err != nil {
@@ -350,6 +372,185 @@ func TestHookCommand(t *testing.T) {
 	after, _ := j.Events()
 	if len(after) != len(got)+2 || after[len(after)-2].Text != "named" || after[len(after)-1].Text != "named too" || len(spawned) != 2 {
 		t.Errorf("hooks naming their terminal: %d events (had %d), chained %q", len(after), len(got), spawned)
+	}
+}
+
+func TestReportsTurnStart(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`{"agent":"claude","agent_hooks":"active"}`, true},
+		{`{"agent":"claude","agent_hooks":"none"}`, false},
+		{`{"agent":"agy","agent_hooks":"active"}`, true},
+		{`{"agent":"codex","agent_hooks":"active"}`, false},
+		{`{"agent":"codex","agent_hooks":"active","agent_starts":true}`, true},
+		{`{}`, false},
+	} {
+		var meta core.Meta
+		if err := json.Unmarshal([]byte(tc.body), &meta); err != nil {
+			t.Fatal(err)
+		}
+		if got := reportsTurnStart(meta); got != tc.want {
+			t.Errorf("%s: reportsTurnStart = %v", tc.body, got)
+		}
+	}
+}
+
+func TestNewCodexRecordsStarts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("native Codex hooks need sh")
+	}
+	t.Setenv(AgentHooksEnv, "")
+	withPolicy(t, "")
+	bin := t.TempDir()
+	program := filepath.Join(bin, "codex")
+	if err := os.WriteFile(program, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oldProbe, oldStdin := agentProbe, envStdin
+	defer func() { agentProbe, envStdin = oldProbe, oldStdin }()
+	envStdin = func() (io.Reader, bool) {
+		return strings.NewReader("PATH=/elsewhere\x00PAIRMUX_CODEX_HOOKS=notify\x00"), false
+	}
+	agentProbe = func(got, cwd string, env []string) string {
+		if got != program || cwd != bin || strings.Join(env, "|") != "PATH="+bin {
+			t.Fatal("version probe did not use the program's directory and environment")
+		}
+		return "codex-cli 0.177.3"
+	}
+	for name, prefix := range map[string]string{"native": "env -u PAIRMUX_CODEX_HOOKS ", "legacy": ""} {
+		var buf bytes.Buffer
+		c := builtinCtx(t, &buf)
+		line := prefix + "PATH='" + bin + "' codex"
+		if rc := c.cmdNew([]string{"--name", name, "--env-stdin", "--no-log", "--cwd", bin, "--cmd", line}); rc != 0 {
+			t.Fatalf("new %s: %s", name, buf.String())
+		}
+		meta, err := (&journal.Journal{Dir: c.terminalDir(name)}).ReadMeta()
+		if err != nil || meta.Agent != agents.Codex || meta.AgentHooks != hooksActive || meta.AgentStarts != (name == "native") {
+			t.Errorf("new %s: meta = %+v, %v", name, meta, err)
+		}
+	}
+}
+
+func TestCodexHookCommand(t *testing.T) {
+	dir, j := turnDir(t)
+	run := hookRunner(t)
+	hook := func(event, payload string) { run(payload, "codex", event, "--dir", dir) }
+	marker := filepath.Join(dir, agents.BlockedMarker)
+	hook("user_prompt_submit", `{"turn_id":"a","prompt":"hi"}`)
+	hook("post_tool_use", `{"turn_id":"a"}`) // the sandboxed attempt
+	hook("permission_request", `{"turn_id":"a","tool_input":{"description":"Allow it?"}}`)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("no blocked marker: %v", err)
+	}
+	hook("post_tool_use", `{"turn_id":"a"}`)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("the marker outlived the approval")
+	}
+	hook("post_tool_use", `{"turn_id":"a"}`)
+	hook("stop", `{"turn_id":"a","last_assistant_message":"DONE"}`)
+
+	// Even if the next turn is already blocked, the duplicate only runs
+	// the user's program. It cannot answer or unblock the new turn.
+	hook("user_prompt_submit", `{"turn_id":"b"}`)
+	hook("permission_request", `{"turn_id":"b","tool_input":{"command":"touch x"}}`)
+	var spawned []string
+	old := hookSpawn
+	hookSpawn = func(args []string) { spawned = args }
+	defer func() { hookSpawn = old }()
+	const payload = `{"type":"agent-turn-complete","turn-id":"a","last-assistant-message":"duplicate"}`
+	run("", "codex", "notify", "--dir", dir, "--then", `["mine","arg"]`, payload)
+	if strings.Join(spawned, "|") != "mine|arg|"+payload {
+		t.Errorf("chained notify = %q", spawned)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("a duplicate notify cleared the next turn's marker")
+	}
+	hook("interrupt", `{"turn_id":"b"}`)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("the marker outlived the refusal")
+	}
+	hook("post_tool_use", `{"turn_id":"b"}`)
+	got, err := j.Events()
+	if err != nil || len(got) != 7 {
+		t.Fatalf("events = %+v, %v", got, err)
+	}
+	if got[0].Type != core.EvTurnStart || got[1].Text != "Allow it?" || got[2].Reason != agents.Resumed ||
+		got[3].Type != core.EvTurnEnd || got[3].Turn != "a" || got[3].Text != "DONE" || got[3].Tool != agents.Codex ||
+		got[4].Type != core.EvTurnStart || got[5].Text != "touch x" || got[6].Reason != "interrupted" || got[6].File != "" {
+		t.Fatalf("events = %+v", got)
+	}
+	if files, _ := os.ReadDir(filepath.Join(dir, turnsDir)); len(files) != 1 {
+		t.Errorf("got %d turn files, want only the Stop message", len(files))
+	}
+	// With no Stop, notify remains enough to finish a new turn.
+	run("", "codex", "notify", "--dir", dir, `{"type":"agent-turn-complete","turn-id":"c","last-assistant-message":"fallback"}`)
+	if all, _ := j.Events(); len(all) != 8 || all[7].Text != "fallback" {
+		t.Fatalf("notify without Stop: %+v", all)
+	}
+}
+
+// The test pane acknowledges a tell synchronously so the actual tell and
+// wait commands can run against a journal without a terminal or a CLI.
+type codexPane struct {
+	*fakeBuiltin
+	onEnter func()
+}
+
+func (p *codexPane) SendKeys(_ string, keys ...string) error {
+	if len(keys) == 1 && keys[0] == "Enter" && p.onEnter != nil {
+		p.onEnter()
+	}
+	return nil
+}
+
+func TestCodexTellAndWait(t *testing.T) {
+	withPolicy(t, "")
+	var buf bytes.Buffer
+	c := builtinCtx(t, &buf, "w")
+	pane := &codexPane{fakeBuiltin: c.Mux.(*fakeBuiltin)}
+	c.Mux = pane
+	dir := c.terminalDir("w")
+	j, err := journal.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := core.Meta{Name: "w", Agent: agents.Codex, AgentHooks: hooksActive, AgentStarts: true}
+	if err := j.WriteMeta(meta); err != nil {
+		t.Fatal(err)
+	}
+	run := hookRunner(t)
+	pane.onEnter = func() { run(`{"turn_id":"a"}`, "codex", "user_prompt_submit", "--dir", dir) }
+	tell := func() output.Envelope {
+		buf.Reset()
+		c.cmdTell([]string{"w", "do the work"}, false)
+		return decode(t, &buf)
+	}
+	wait := func() output.Envelope {
+		buf.Reset()
+		c.cmdWait([]string{"w", "--turn", "--timeout", "100ms"})
+		return decode(t, &buf)
+	}
+	if e := tell(); e.Status != "delivered" || e.Agent == nil || e.Agent.State != agentWorking {
+		t.Fatalf("new turn = %+v", e)
+	}
+	if e := tell(); e.Error == nil || e.Error.Code != output.CodeBusy {
+		t.Fatalf("working = %+v", e)
+	}
+	run(`{"turn_id":"a","tool_input":{"description":"Allow it?"}}`, "codex", "permission_request", "--dir", dir)
+	if e := wait(); e.Status != "blocked" || e.Output != "Allow it?" || !strings.Contains(strings.Join(e.Next, " "), "wait w --turn") {
+		t.Fatalf("waiting at prompt = %+v", e)
+	}
+	if e := tell(); e.Error == nil || e.Error.Code != output.CodeBusy {
+		t.Fatalf("blocked = %+v", e)
+	}
+	run(`{"turn_id":"a"}`, "codex", "interrupt", "--dir", dir)
+	if e := wait(); e.Status != "turn-failed" || e.Output != "" || !strings.Contains(strings.Join(e.Next, " "), "interrupted") {
+		t.Fatalf("interrupted = %+v", e)
+	}
+	if got := agentInfo(meta, true, j).State; got != agentIdle {
+		t.Errorf("after interruption = %q", got)
 	}
 }
 

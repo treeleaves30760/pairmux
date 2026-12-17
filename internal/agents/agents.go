@@ -13,10 +13,9 @@
 //   - Claude Code 2.1.348: --settings <file|json> adds hooks to the user's
 //     own. UserPromptSubmit says a turn began, Stop that it ended (with the
 //     final message), Notification that the agent waits for a permission.
-//   - Codex CLI 0.177.3: -c notify=[argv] replaces the user's notify program,
-//     which is therefore chained. It reports a completed turn with the final
-//     message, and nothing else. Its native hooks need a trust decision the
-//     user has to make, so they are not used.
+//   - Codex CLI 0.177.3: per-run hooks report turn starts, permission
+//     requests, resumption, stops and interrupts. The older -c notify=[argv]
+//     still reports completed turns and chains the user's notify program.
 //   - Antigravity CLI (agy) 1.5.32: hooks live only in files the user owns,
 //     but --settings takes a statusLine command that is run with the
 //     session's state on every change. The final message is read from the

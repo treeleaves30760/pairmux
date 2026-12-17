@@ -3,23 +3,30 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/agents"
+	"github.com/treeleaves30760/pairmux/internal/pty"
 )
 
 // agentPlan is what new decided about the coding agent in a program
 // terminal's argv: which CLI it is, whether this run was given hooks, and
 // the argv and files that carry them.
 type agentPlan struct {
-	tool  string // "" when the program is not an agent CLI pairmux knows
-	hooks string // hooksActive or hooksNone; "" with no tool
-	why   string // what stood in the way, with hooksNone
-	argv  []string
-	files map[string][]byte
+	tool   string // "" when the program is not an agent CLI pairmux knows
+	hooks  string // hooksActive or hooksNone; "" with no tool
+	starts bool   // this run reports starts and permission prompts too
+	why    string // what stood in the way, with hooksNone
+	argv   []string
+	files  map[string][]byte
 }
 
-// agentExe is the pairmux binary an agent's hooks run; a variable for tests.
-var agentExe = os.Executable
+// Tests can plan a launch without running an installed agent CLI.
+var (
+	agentExe   = os.Executable
+	agentProbe = agents.ProbeVersion
+)
 
 // planAgentHooks recognises an agent CLI in argv and plans its hooks. The
 // argv it returns is argv itself whenever no hooks are installed.
@@ -55,13 +62,47 @@ func (c *Ctx) planAgentHooks(argv []string, dir, cwd string, baseEnv []string, e
 	// A --cmd line can change the environment ahead of its program
 	// (CODEX_HOME=… codex): the user's configuration is where the program
 	// will look for it.
-	p := agents.Install(argv, launch, agents.Options{Exe: exe, Dir: dir, Cwd: cwd, Getenv: agents.ApplyEnv(getenv, edits)})
+	opts := agents.Options{
+		Exe: exe, Dir: dir, Cwd: cwd, Getenv: agents.ApplyEnv(getenv, edits),
+		Version: func(program string) string {
+			return agentVersionInEnv(program, cwd, baseEnv, edits)
+		},
+	}
+	p := agents.Install(argv, launch, opts)
 	if !p.Hooks {
 		plan.why = p.Why
 		return plan
 	}
-	plan.hooks, plan.argv, plan.files = hooksActive, p.Argv, p.Files
+	plan.hooks, plan.starts, plan.argv, plan.files = hooksActive, p.Starts, p.Argv, p.Files
 	return plan
+}
+
+// With --env-stdin or a --cmd prefix, looking up Codex on pairmux's own
+// PATH could give a different version from the one about to start.
+func agentVersionInEnv(program, cwd string, env []string, edits []agents.EnvEdit) string {
+	if env == nil && len(edits) == 0 {
+		return agentProbe(program, cwd, nil)
+	}
+	if env == nil {
+		env = os.Environ()
+	}
+	for _, edit := range edits {
+		env = withoutEnv(env, edit.Name)
+		if !edit.Unset {
+			env = append(env, edit.Name+"="+edit.Value)
+		}
+	}
+	if !strings.Contains(program, "/") {
+		if path, _ := envLookup(env, "PATH"); path == "" {
+			return ""
+		}
+		bin, err := pty.LookPath(program, env)
+		if err != nil || !filepath.IsAbs(bin) {
+			return ""
+		}
+		program = bin
+	}
+	return agentProbe(program, cwd, env)
 }
 
 // writeFiles writes the plan's files into the terminal's directory, which

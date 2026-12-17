@@ -1,12 +1,12 @@
 package cli
 
 import (
-	"github.com/treeleaves30760/pairmux/internal/agents"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/treeleaves30760/pairmux/internal/agents"
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/journal"
 )
@@ -96,6 +96,8 @@ func TestTurnInProgress(t *testing.T) {
 	const (
 		sent, start, end, blocked = core.EvSent, core.EvTurnStart, core.EvTurnEnd, core.EvTurnBlocked
 	)
+	claude := core.Meta{Agent: agents.Claude}
+	native := core.Meta{Agent: agents.Codex, AgentStarts: true}
 	// With no output history there is only the CLI's word to go by.
 	for _, tc := range []struct {
 		name   string
@@ -109,8 +111,10 @@ func TestTurnInProgress(t *testing.T) {
 		{"blocked is its own refusal", evs(sent, start, blocked), false},
 		{"resumed", evs(sent, start, blocked, start), true},
 	} {
-		if got := turnInProgress(tc.events, j, agents.Claude); got != tc.want {
-			t.Errorf("%s: turnInProgress = %v", tc.name, got)
+		for _, meta := range []core.Meta{claude, native} {
+			if got := turnInProgress(tc.events, j, meta); got != tc.want {
+				t.Errorf("%s %s: turnInProgress = %v", meta.Agent, tc.name, got)
+			}
 		}
 	}
 	// A terminal that has printed nothing for a while is not mid-turn,
@@ -119,8 +123,8 @@ func TestTurnInProgress(t *testing.T) {
 	if err := writeFileAt(raw, "output", time.Now().Add(-2*busyQuiet)); err != nil {
 		t.Fatal(err)
 	}
-	// Codex reports no turn starting: it is working on the last message it
-	// was told, until it reports that turn's end.
+	// With only notify, Codex is working on the last message it was told
+	// until it reports that turn's end.
 	told := func(text string, then ...core.EventType) []core.Event {
 		out := append(evs(core.EvCreated, end, sent), evs(then...)...)
 		out[2].Text = text
@@ -142,12 +146,12 @@ func TestTurnInProgress(t *testing.T) {
 		{"a CLI that reports its starts has not started", told("tell"), agents.Claude, false, false},
 		{"no known agent", told("tell"), "", false, false},
 	}
-	if turnInProgress(evs(sent, start), j, agents.Claude) {
+	if turnInProgress(evs(sent, start), j, claude) {
 		t.Error("a long-quiet terminal counted as mid-turn")
 	}
 	for _, tc := range codex {
 		if tc.quiet {
-			if got := turnInProgress(tc.events, j, tc.tool); got != tc.want {
+			if got := turnInProgress(tc.events, j, core.Meta{Agent: tc.tool}); got != tc.want {
 				t.Errorf("%s: turnInProgress = %v", tc.name, got)
 			}
 		}
@@ -155,12 +159,15 @@ func TestTurnInProgress(t *testing.T) {
 	if err := writeFileAt(raw, "output", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if !turnInProgress(evs(sent, start), j, agents.Claude) {
+	if !turnInProgress(evs(sent, start), j, claude) {
 		t.Error("a terminal still printing did not count as mid-turn")
+	}
+	if turnInProgress(told("tell"), j, native) {
+		t.Error("Codex with native hooks has not reported a start yet")
 	}
 	for _, tc := range codex {
 		if !tc.quiet {
-			if got := turnInProgress(tc.events, j, tc.tool); got != tc.want {
+			if got := turnInProgress(tc.events, j, core.Meta{Agent: tc.tool}); got != tc.want {
 				t.Errorf("%s: turnInProgress = %v", tc.name, got)
 			}
 		}
