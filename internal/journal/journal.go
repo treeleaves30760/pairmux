@@ -141,6 +141,16 @@ func (j *Journal) LastModified() (t time.Time, ok bool) {
 	return fi.ModTime(), true
 }
 
+// EventSize lets a waiter skip rescanning an unchanged append-only index.
+// A missing index is empty. Other stat errors leave the caller free to retry.
+func (j *Journal) EventSize() (int64, bool) {
+	fi, err := os.Stat(j.indexPath())
+	if err != nil {
+		return 0, errors.Is(err, os.ErrNotExist)
+	}
+	return fi.Size(), true
+}
+
 // AppendEvent appends one JSON-encoded event as a single line to index.jsonl.
 // A single Write call keeps the line intact under concurrent O_APPEND writers.
 // The event timestamp defaults to now (UTC) when the caller left it zero.

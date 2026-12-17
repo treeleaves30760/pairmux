@@ -236,7 +236,7 @@ func TestWaitRetryHintAllConditions(t *testing.T) {
 	flags := append(retryFlags(seen, "900", "ready|done", true, true, true, true),
 		stableRetryFlags(seen, "1500", "-1", "[0-9]+")...)
 	got := waitRetryHint([]string{"a", "b"}, flags, retryTimeout(time.Minute, true))
-	want := "pairmux wait a,b --idle 900 --pattern 'ready|done' --done --note --human --notify --stable 1500 --ignore-rows -1 --ignore '[0-9]+' --timeout 5m0s"
+	want := "pairmux wait a,b --idle 900 --pattern 'ready|done' --done --note --human --notify --stable 1500 --ignore-rows -1 --ignore '[0-9]+' --timeout 5m"
 	if got != want {
 		t.Fatalf("hint\n got %q\nwant %q", got, want)
 	}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -37,8 +38,8 @@ import (
 // final message.
 
 const (
-	tellUsage = `pairmux tell <name> <text...> | --file F [--steer] [--no-brief]`
-	askUsage  = `pairmux ask <name> <text...> | --file F [--steer] [--no-brief] [--timeout 300s]`
+	tellUsage = `pairmux tell <name>[,<name>...] (<text...> | --file F) [--steer] [--no-brief]`
+	askUsage  = `pairmux ask <name>[,<name>...] (<text...> | --file F) [--steer] [--no-brief] [--timeout 300s]`
 )
 
 const (
@@ -79,11 +80,13 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 	}
 	var file, timeoutS string
 	var steer, noBrief bool
+	beforeDash := -1
 	seen := map[string]bool{}
 	spec := flagSpec{
-		bools: map[string]*bool{"steer": &steer, "no-brief": &noBrief},
-		vals:  map[string]*string{"file": &file},
-		seen:  seen,
+		bools:      map[string]*bool{"steer": &steer, "no-brief": &noBrief},
+		vals:       map[string]*string{"file": &file},
+		seen:       seen,
+		beforeDash: &beforeDash,
 	}
 	if ask {
 		spec.vals["timeout"] = &timeoutS
@@ -95,23 +98,36 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 	if len(pos) == 0 {
 		return c.usage(usageLine, fmt.Sprintf(`pairmux %s worker "run the tests and fix what fails"`, verb))
 	}
+	timeout := 300 * time.Second
 	if seen["timeout"] {
-		if _, err := time.ParseDuration(timeoutS); err != nil {
+		if timeout, err = time.ParseDuration(timeoutS); err != nil {
 			return c.usage(usageLine, "bad --timeout: "+err.Error())
 		}
 	}
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
 	}
-	name := pos[0]
-	if rc, rejected := c.resolveTarget(&name); rejected {
+	// Without an explicit boundary, trailing words are the message, even
+	// if they happen to be terminal names. A file supplies the entire text.
+	n := 1
+	if beforeDash > 0 {
+		n = beforeDash
+	} else if strings.HasSuffix(strings.TrimSpace(pos[0]), ",") {
+		return c.usage(usageLine, "give the names as one comma list without spaces, e.g. a,b")
+	}
+	names, err := waitNames(pos[:n])
+	if err != nil {
+		return c.usage(usageLine, err.Error())
+	}
+	refs := strings.Join(names, ",")
+	if rc, rejected := c.resolveTargets(names); rejected {
 		return rc
 	}
-	text := strings.Join(pos[1:], " ")
+	text := strings.Join(pos[n:], " ")
 	if seen["file"] {
-		if len(pos) > 1 {
+		if n != len(pos) {
 			return c.fail(output.CodeBadArgs, "give the message as arguments or with --file, not both",
-				fmt.Sprintf("pairmux %s %s --file brief.md", verb, name))
+				fmt.Sprintf("pairmux %s %s --file brief.md", verb, refs))
 		}
 		var b []byte
 		if file == "-" {
@@ -120,19 +136,72 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 			b, err = os.ReadFile(file)
 		}
 		if err != nil {
-			return c.fail(output.CodeBadArgs, "read the message: "+err.Error(), fmt.Sprintf("pairmux %s %s --file brief.md", verb, name))
+			return c.fail(output.CodeBadArgs, "read the message: "+err.Error(), fmt.Sprintf("pairmux %s %s --file brief.md", verb, refs))
 		}
 		text = string(b)
 	}
 	text = strings.TrimSpace(mux.PasteText(text))
 	if text == "" {
-		return c.fail(output.CodeBadArgs, "the message is empty", fmt.Sprintf(`pairmux %s %s "..."`, verb, name))
+		return c.fail(output.CodeBadArgs, "the message is empty", fmt.Sprintf(`pairmux %s %s "..."`, verb, refs))
 	}
 	if len(text) > maxTellBytes {
 		return c.fail(output.CodeBadArgs, fmt.Sprintf("the message is over %d bytes", maxTellBytes),
 			"put the detail in a file the agent can read, and send its path")
 	}
 
+	rows := make([]output.Envelope, len(names))
+	deliver := func(i int) {
+		one := *c
+		one.result = &rows[i]
+		one.tellOne(names[i], text, steer, noBrief)
+	}
+	if len(names) == 1 {
+		deliver(0)
+		r := rows[0]
+		if submitted(r) {
+			if ask {
+				c.asking = true
+				waitArgs := []string{names[0], "--turn"}
+				if seen["timeout"] {
+					waitArgs = append(waitArgs, "--timeout", timeoutS)
+				}
+				return c.cmdWait(waitArgs)
+			}
+			r.Next = append(r.Next, fmt.Sprintf("pairmux wait %s --turn   # the agent's answer", names[0]))
+		}
+		return c.emit(r)
+	}
+
+	// A slow input box or a missing turn-start acknowledgement must not
+	// delay every other submission. Bound the number of simultaneous pastes
+	// (and, on tmux, child processes). No send lock spans the gather.
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 8)
+	for i := range names {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			deliver(i)
+			rows[i].Terminal = names[i] // errors too
+		}()
+	}
+	wg.Wait()
+	if ask {
+		for _, r := range rows {
+			if submitted(r) {
+				c.asking = true
+				return c.gather(names, rows, true, timeout)
+			}
+		}
+	}
+	return c.emitMany(rows, "", timeout, nil)
+}
+
+// tellOne checks, pastes and submits exactly one message. Its reply, even
+// when held or refused, is the delivery result for this terminal.
+func (c *Ctx) tellOne(name, text string, steer, noBrief bool) int {
 	term, err := state.ResolveAt(c.Mux, c.StateDir, name)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
@@ -241,17 +310,8 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 	case !bracketed:
 		next = append(next, "typed as keystrokes (the program did not ask for pastes to be marked): check that it was taken as one message")
 	}
-	if !ask {
-		next = append(next, fmt.Sprintf("pairmux wait %s --turn   # the agent's answer", name))
-		return c.emit(output.Envelope{Status: status, Terminal: name, Mode: string(term.Mode),
-			Agent: agentInfo(term.Meta, true, j), Next: next})
-	}
-	waitArgs := []string{name, "--turn"}
-	if seen["timeout"] {
-		waitArgs = append(waitArgs, "--timeout", timeoutS)
-	}
-	c.asking = true
-	return c.cmdWait(waitArgs)
+	return c.emit(output.Envelope{Status: status, Terminal: name, Mode: string(term.Mode),
+		Agent: agentInfo(term.Meta, true, j), Next: next})
 }
 
 // tellBusy refuses a message to an agent that would not take it as a turn

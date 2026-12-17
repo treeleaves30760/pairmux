@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -213,6 +214,7 @@ type Envelope struct {
 	Output     string        `json:"output,omitempty"`
 	Truncated  *TruncInfo    `json:"truncated,omitempty"`
 	Terminals  []TerminalRow `json:"terminals,omitempty"`
+	Results    Results       `json:"results,omitempty"`  // wait --all and multi-terminal tell/ask, in caller order
 	Notes      []string      `json:"notes,omitempty"`    // human messages (pairmux note) the agent hasn't seen
 	Events     []Event       `json:"events,omitempty"`   // fleet changes (events --wait)
 	Approval   *Approval     `json:"approval,omitempty"` // approval request or policy match
@@ -235,6 +237,25 @@ type Envelope struct {
 	// Agent is the coding agent the terminal was started on, if any (new,
 	// tell, ask).
 	Agent *AgentInfo `json:"agent,omitempty"`
+}
+
+// Results reuses the per-terminal fields of a single reply. Only the
+// enclosing command has a schema and an exit outcome. On a row, check Error.
+type Results []Envelope
+
+func (rows Results) MarshalJSON() ([]byte, error) {
+	// The two shallow, empty fields shadow their embedded counterparts
+	// for JSON only. All other fields retain the single-reply encoding.
+	type row struct {
+		*Envelope
+		Schema string `json:"schema,omitempty"`
+		OK     bool   `json:"ok,omitempty"`
+	}
+	out := make([]row, len(rows))
+	for i := range rows {
+		out[i].Envelope = &rows[i]
+	}
+	return json.Marshal(out)
 }
 
 // Emit writes e to w. In JSON mode it writes one line of compact JSON followed by
@@ -286,8 +307,9 @@ func Fail(w io.Writer, jsonMode bool, code, msg, hint string) int {
 func human(e Envelope) string {
 	var b strings.Builder
 
-	// Status line.
-	if e.Error != nil {
+	// Terminal-specific failures have their details on the affected
+	// row. A failure to list the whole layer has no such row.
+	if e.Error != nil && (len(e.Results) == 0 || e.Status == "error" && e.Terminal == "") {
 		b.WriteString("error")
 		if e.Error.Code != "" {
 			b.WriteString("  ")
@@ -342,6 +364,37 @@ func human(e Envelope) string {
 		b.WriteByte('\n')
 	}
 
+	// Keep recovery hints with the affected terminal. The aggregate
+	// repeats the leading terminal's hints for JSON callers. Print those
+	// once, then the command to wait on the outstanding workers.
+	for _, r := range e.Results {
+		promoted := r.Terminal == e.Terminal || e.Status == "timeout" && r.Error != nil
+		if promoted && len(e.Next) >= len(r.Next) && slices.Equal(e.Next[:len(r.Next)], r.Next) {
+			e.Next = e.Next[len(r.Next):]
+		}
+		// A normal turn with a message has two routine hints (check
+		// the answer, ask again). Keep any further context or warning.
+		if r.Status == "turn-end" && r.Output != "" && len(r.Next) >= 2 {
+			r.Next = r.Next[2:]
+		}
+		// Reserve the left margin for headers, even if the answer itself
+		// contains a blank line followed by a convincing status or header.
+		header, body, _ := strings.Cut(human(r), "\n")
+		if r.Status == "waiting" && r.Error != nil {
+			header = "waiting  terminal=" + r.Terminal + "  " + r.Error.Code
+		}
+		fmt.Fprintf(&b, "\n--- %s ---\n", header)
+		for line := range strings.Lines(body) {
+			if line != "\n" {
+				b.WriteString("  ")
+			}
+			b.WriteString(line)
+		}
+	}
+	if len(e.Results) != 0 && len(e.Next) != 0 {
+		b.WriteByte('\n')
+	}
+
 	// Terminals table (ls).
 	if len(e.Terminals) > 0 {
 		writeTerminals(&b, e.Terminals)
@@ -377,7 +430,7 @@ func human(e Envelope) string {
 	}
 
 	// Approval block: the request (or policy match) the reply is about.
-	if a := e.Approval; a != nil {
+	if a := e.Approval; a != nil && len(e.Results) == 0 {
 		if a.Command != "" {
 			b.WriteString("command: " + a.Command + "\n")
 		}
@@ -442,7 +495,7 @@ func human(e Envelope) string {
 
 	// Next hints. Fall back to the error's hint if Next was not populated.
 	next := e.Next
-	if len(next) == 0 && e.Error != nil && e.Error.Hint != "" {
+	if len(next) == 0 && len(e.Results) == 0 && e.Error != nil && e.Error.Hint != "" {
 		next = []string{e.Error.Hint}
 	}
 	if len(next) > 0 {

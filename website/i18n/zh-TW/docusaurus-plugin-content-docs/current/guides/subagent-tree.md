@@ -75,6 +75,14 @@ pairmux wait a,b --turn --timeout 30m
 會拿到同一個回答。收到 `blocked` 時，先看提示，超出上層權限的決定要交給人類。
 收到 `timeout` 時，查看畫面後繼續等，不要重送工作。
 
+要等兩個 worker 都回答，請用 `pairmux wait a,b --turn --all --timeout 30m`。
+要交付相同的工作，請用 `pairmux tell a,b --file brief.md`，也可以用
+`pairmux ask a,b "Find missing tests"` 一次送出工作並收齊回答。
+即使有訊息未能送達，也請查看 `results` 裡的每筆結果。
+遇到權限提示、回合失敗或窗格結束時，等待會提前結束。
+無論是提前結束還是逾時，建議的等待指令都只會包含狀態為 `waiting` 的終端機。
+請看[兩個 worker 負責實作、一個負責審查的範例](./agent-hierarchy.md#a-coordinator-recipe)。
+
 在 Unix 上直接啟動 Codex 0.177.3+ 並啟用[原生 hook](cli-reference.md#agent-hooks)（英文），就能確認訊息是否送達，並收到權限提示。
 核准後會繼續這個回合，拒絕或按 Esc 則以 `turn-failed` 結束並附上中斷通知。
 舊版和 Windows 只能透過 `notify` 收到回合結束通知，所以遇到權限提示時，看起來可能像是逾時。

@@ -80,6 +80,12 @@ its answer until the next input. On `blocked`, inspect the prompt and involve th
 decisions outside the parent's authority. On `timeout`, check the screen and resume the wait
 without sending the task again.
 
+To wait for both answers, use `pairmux wait a,b --turn --all --timeout 30m`. For a
+shared task use `pairmux tell a,b --file brief.md`, or `pairmux ask a,b "Find missing tests"`
+to send and gather in one call. Read each entry in `results` even on a delivery error.
+A prompt, failed turn or dead pane stops the gather early. As on timeout, the suggested
+wait covers only `waiting` rows. See the [two implementers and a reviewer example](./agent-hierarchy.md#a-coordinator-recipe).
+
 On Unix, a directly launched Codex 0.177.3+ with [native hooks](../cli-reference.md#agent-hooks)
 confirms delivery and reports permission prompts. Approval resumes the turn. Refusal or Esc
 ends it with `turn-failed` and an interruption notice. Older versions and Windows get only

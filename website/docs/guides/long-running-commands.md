@@ -65,6 +65,11 @@ has no `duration_ms`. The wait records the command's end, so only the first `wai
 after the command finished gets it, and later ones wait for the next command. Every wait already
 blocked when it finishes gets it.
 
+If `run` left both `build` and `test` running, `pairmux wait build,test --done --all`
+collects both completions in `results`. Check each `exit_code` even when the outer
+status is `gathered`. Leave out commands whose `done` replies you already have.
+On timeout or a dead terminal the suggested wait covers only outstanding commands.
+
 ## Choosing a timeout
 
 `--timeout` is a Go duration (`30s`, `2m`, `1h`). Pick a value that bounds how long you're willing to

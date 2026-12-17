@@ -169,9 +169,13 @@ func (c *Ctx) stableDeadCheck(t *waitTarget) (output.Envelope, bool, int, bool) 
 	if err == nil && current.Alive {
 		return output.Envelope{}, false, 0, false
 	}
+	return t.deadResult(), true, 0, false
+}
+
+func (t *waitTarget) deadResult() output.Envelope {
 	return output.Envelope{Status: string(core.StatusDead), Output: waitCurrentTail(t.j), Next: []string{
 		fmt.Sprintf("pairmux log %s", t.name), "pairmux new",
-	}}, true, 0, false
+	}}
 }
 
 // stableHeld reports that the screen holding still is not news on this

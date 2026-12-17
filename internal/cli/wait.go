@@ -45,11 +45,12 @@ const (
 // with, and the per-condition state that has to survive between polls. One is
 // built per name so a wait over several terminals is genuinely one wait rather
 // than a race between several — the conditions are evaluated against each
-// terminal independently and the first to fire ends it for all of them.
+// terminal independently. By default the first to fire ends it for all of them.
 type waitTarget struct {
 	name string
 	term *state.Terminal
 	j    *journal.Journal
+	row  *output.Envelope // this terminal's slot in a gather, nil for first-wins
 
 	baseSize   int64
 	baseEvents int
@@ -85,6 +86,7 @@ type waitTarget struct {
 	// turnByScreen: it reports none, and the screen holding still stands in.
 	turn         bool
 	turnByScreen bool
+	turnBytes    int64 // length of the last event log with no answer
 
 	// approved is the decision note of an approved run the wait is now
 	// following to completion (see onNote); "" until one arrives.
@@ -102,7 +104,8 @@ type waitTarget struct {
 // completion mark.
 //
 // Several names may be given, separated by spaces or commas. The wait then ends
-// on the first terminal to satisfy a condition and the envelope names it. This
+// on the first terminal to satisfy a condition unless --all gathers their
+// results (gather.go). In a first-wins wait the envelope names the winner. This
 // is the join an agent driving a fleet of terminals needs: without it, waiting
 // on five sub-agents means five processes polling five deadlines, and whichever
 // one finishes first cannot wake the others.
@@ -117,10 +120,10 @@ func (c *Ctx) cmdWait(args []string) int {
 	const usageLine = waitUsage
 
 	var idleS, patternS, timeoutS, stableS, ignoreRowsS, ignoreS string
-	var human, notifyHuman, doneFlag, noteFlag, turnFlag bool
+	var human, notifyHuman, doneFlag, noteFlag, turnFlag, all bool
 	seen := map[string]bool{}
 	pos, err := parseFlags(args, flagSpec{
-		bools: map[string]*bool{"human": &human, "notify": &notifyHuman, "done": &doneFlag, "note": &noteFlag, "turn": &turnFlag},
+		bools: map[string]*bool{"human": &human, "notify": &notifyHuman, "done": &doneFlag, "note": &noteFlag, "turn": &turnFlag, "all": &all},
 		vals: map[string]*string{"idle": &idleS, "pattern": &patternS, "timeout": &timeoutS,
 			"stable": &stableS, "ignore-rows": &ignoreRowsS, "ignore": &ignoreS},
 		seen: seen,
@@ -135,10 +138,13 @@ func (c *Ctx) cmdWait(args []string) int {
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
 	}
-	for i := range names {
-		if rc, rejected := c.resolveTarget(&names[i]); rejected {
-			return rc
-		}
+	if all && (len(names) < 2 || turnFlag == doneFlag || human || notifyHuman || noteFlag ||
+		seen["idle"] || seen["pattern"] || seen["stable"] || seen["ignore"] || seen["ignore-rows"]) {
+		return c.fail(output.CodeBadArgs, "--all needs at least two distinct terminals and only --turn or --done",
+			"pairmux wait a,b --turn --all   # or --done for shells, with optional --timeout D")
+	}
+	if rc, rejected := c.resolveTargets(names); rejected {
+		return rc
 	}
 
 	idleMS := 800
@@ -156,6 +162,9 @@ func (c *Ctx) cmdWait(args []string) int {
 			return c.usage(usageLine, "bad --timeout: "+err.Error())
 		}
 		timeout = d
+	}
+	if all {
+		return c.gather(names, nil, turnFlag, timeout)
 	}
 	stable, rc, failed := c.parseStable(usageLine, seen, stableS, ignoreRowsS, ignoreS)
 	if failed {
@@ -181,10 +190,9 @@ func (c *Ctx) cmdWait(args []string) int {
 	// The note condition itself. --human arms it too, alongside its extras.
 	waitNote := human || noteFlag
 
-	var turnFallback *stableSpec
 	targets := make([]*waitTarget, 0, len(names))
 	for _, name := range names {
-		t, rc, failed := c.armWaitTarget(name, human, doneFlag, noteFlag)
+		t, rc, failed := c.armWaitTarget(name, human, doneFlag, waitNote)
 		if failed {
 			return rc
 		}
@@ -198,23 +206,7 @@ func (c *Ctx) cmdWait(args []string) int {
 		}
 		targets = append(targets, t)
 	}
-	// --turn ends on what the agent's own CLI reports. A terminal whose
-	// agent reports nothing (no hooks on its run, or not an agent pairmux
-	// knows) has only its screen to go by: for those, and only when the
-	// caller gave no --stable of their own, the screen holding still stands
-	// in, and the reply says that is what it was.
-	if turnFlag {
-		for _, t := range targets {
-			t.turn = t.term.Meta.AgentHooks == hooksActive
-			if !t.turn && stable == nil {
-				if turnFallback == nil {
-					turnFallback = &stableSpec{window: turnFallbackStable, rnd: rand.New(rand.NewSource(time.Now().UnixNano()))}
-				}
-				t.stable = &stableState{}
-				t.turnByScreen = true
-			}
-		}
-	}
+	turnFallback := armTurns(targets, turnFlag, stable)
 
 	retry := retryFlags(seen, idleS, patternS, human, doneFlag, noteFlag, notifyHuman)
 	if turnFlag {
@@ -223,12 +215,6 @@ func (c *Ctx) cmdWait(args []string) int {
 	var extraNext []string
 	var summoned *summons
 	finish := func(t *waitTarget, e output.Envelope) int {
-		if t.turnByScreen && e.Status == "stable" {
-			e.Next = append([]string{t.name + " reports no turns, so this is its screen holding still, not the agent saying it is done"}, e.Next...)
-			if c.asking && e.Output == "" {
-				e.Output = c.askScreen(t.term.PaneID)
-			}
-		}
 		// One of several agents answered: the wait for the rest is this
 		// one's name dropped, which is otherwise the caller's to work out
 		// (the turn it just read stays unanswered until it sends again, so
@@ -242,19 +228,13 @@ func (c *Ctx) cmdWait(args []string) int {
 			}
 			e.Next = append(e.Next, waitRetryHint(rest, retry, timeout)+"   # the others")
 		}
-		e.Terminal = t.name
-		e.Mode = string(t.term.Mode)
 		if summoned != nil {
 			e.Notified = summoned.deliveries()
 		}
 		if len(extraNext) > 0 {
 			e.Next = append(append([]string{}, extraNext...), e.Next...)
 		}
-		// The R3 large-journal guard must be reachable from wait: a program
-		// terminal (dev server, tail -f) is driven by send/wait/peek and never
-		// sees run's guard, yet is exactly the workload that grows fastest.
-		e.Next = appendGuard(e.Next, t.j, t.name)
-		return c.emit(e)
+		return c.emit(c.waitResult(t, e))
 	}
 	// A wait that times out has not failed — the agent is meant to wait again, and
 	// the hint it follows must be the *same* wait with a longer deadline. Rebuild
@@ -370,6 +350,43 @@ func (c *Ctx) cmdWait(args []string) int {
 	}
 }
 
+func armTurns(targets []*waitTarget, turnFlag bool, stable *stableSpec) *stableSpec {
+	var turnFallback *stableSpec
+	// --turn ends on what the agent's own CLI reports. A terminal whose
+	// agent reports nothing (no hooks on its run, or not an agent pairmux
+	// knows) has only its screen to go by: for those, and only when the
+	// caller gave no --stable of their own, the screen holding still stands
+	// in, and the reply says that is what it was.
+	if turnFlag {
+		for _, t := range targets {
+			t.turn = t.term.Meta.AgentHooks == hooksActive
+			if !t.turn && stable == nil {
+				if turnFallback == nil {
+					turnFallback = &stableSpec{window: turnFallbackStable, rnd: rand.New(rand.NewSource(time.Now().UnixNano()))}
+				}
+				t.stable = &stableState{}
+				t.turnByScreen = true
+			}
+		}
+	}
+	return turnFallback
+}
+
+// waitResult completes the reply shared by a single wait and a gather row.
+func (c *Ctx) waitResult(t *waitTarget, e output.Envelope) output.Envelope {
+	if t.turnByScreen && e.Status == "stable" {
+		e.Next = append([]string{t.name + " reports no turns, so this is its screen holding still, not the agent saying it is done"}, e.Next...)
+		if c.asking && e.Output == "" {
+			e.Output = c.askScreen(t.term.PaneID)
+		}
+	}
+	e.Terminal = t.name
+	e.Mode = string(t.term.Mode)
+	// Program terminals never see run's large-journal guard.
+	e.Next = appendGuard(e.Next, t.j, t.name)
+	return e
+}
+
 // waitNames splits the positional arguments into terminal names, accepting both
 // separators an agent is likely to reach for ("wait a b c" and "wait a,b,c").
 // Duplicates are dropped rather than rejected: waiting on one terminal twice is
@@ -401,7 +418,7 @@ func waitNames(pos []string) ([]string, error) {
 // are measured against. failed reports that the whole wait must abort with rc:
 // a name that does not resolve is the caller's mistake, not a condition that
 // might yet come true on the others.
-func (c *Ctx) armWaitTarget(name string, human, doneFlag, noteFlag bool) (t *waitTarget, rc int, failed bool) {
+func (c *Ctx) armWaitTarget(name string, human, doneFlag, waitNote bool) (t *waitTarget, rc int, failed bool) {
 	term, err := state.ResolveAt(c.Mux, c.StateDir, name)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
@@ -412,6 +429,11 @@ func (c *Ctx) armWaitTarget(name string, human, doneFlag, noteFlag bool) (t *wai
 	if !term.Alive {
 		return nil, c.fail(output.CodeDead, fmt.Sprintf("terminal %q is dead", name), "pairmux new"), true
 	}
+	return c.armResolved(term, human, doneFlag, waitNote)
+}
+
+func (c *Ctx) armResolved(term *state.Terminal, human, doneFlag, waitNote bool) (t *waitTarget, rc int, failed bool) {
+	name := term.Name
 	program := term.Meta.Shell == ""
 	if doneFlag && program {
 		return nil, c.fail(output.CodeBadArgs, "this terminal runs a program, not a shell",
@@ -427,8 +449,13 @@ func (c *Ctx) armWaitTarget(name string, human, doneFlag, noteFlag bool) (t *wai
 		baseSize: j.Size(),
 		peekHint: fmt.Sprintf("pairmux peek %s", name),
 	}
-	if evs, err := j.Events(); err == nil {
-		t.baseEvents = len(evs)
+	if waitNote {
+		if evs, err := j.Events(); err == nil {
+			t.baseEvents = len(evs)
+		}
+	}
+	if !doneFlag && !human {
+		return t, 0, false
 	}
 
 	// Completion baseline. Only run and wait record a command's end, and each
@@ -568,6 +595,13 @@ func (t *waitTarget) flushCompletion() bool {
 	return ok
 }
 
+// completed takes the output and duration when we observe the mark. A
+// gather records the end only when it actually returns these fields.
+func (t *waitTarget) completed(reveal bool) output.Envelope {
+	return completionEnvelope(t.j, *t.completionHit, t.completionFrom, t.completionEcho,
+		t.completionFull, t.completionStart, t.peekHint, reveal)
+}
+
 // pollWaitTarget evaluates one tick of every armed condition against one
 // terminal. done reports that the wait is over and env is its result; failed
 // reports an error that must abort the whole wait with rc.
@@ -599,13 +633,9 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 			return output.Envelope{}, false, c.fail(output.CodeInternal, err.Error(), ""), true
 		}
 		if t.completionHit != nil {
-			res := *t.completionHit
-			// An approved command is the agent's own, not a human's typing:
-			// its output is what run would have returned, so it is shown.
-			env := completionEnvelope(t.j, res, t.completionFrom, t.completionEcho, t.completionFull,
-				t.completionStart, t.peekHint, !spec.human || t.approved != "")
+			env := t.completed(!spec.human || t.approved != "")
 			if t.completionCmd > 0 {
-				for _, n := range settleReported(t.j, t.completionCmd, res) {
+				for _, n := range settleReported(t.j, t.completionCmd, *t.completionHit) {
 					if n != t.approved { // attached below, once
 						env.Notes = append(env.Notes, n)
 					}
@@ -686,9 +716,7 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 		current, err := state.ResolveAt(c.Mux, c.StateDir, t.name)
 		if err != nil {
 			if errors.Is(err, state.ErrNotFound) {
-				return output.Envelope{Status: string(core.StatusDead), Output: waitCurrentTail(t.j), Next: []string{
-					fmt.Sprintf("pairmux log %s", t.name), "pairmux new",
-				}}, true, 0, false
+				return t.deadResult(), true, 0, false
 			}
 			return output.Envelope{}, false, c.muxErr(err), true
 		}
@@ -727,9 +755,18 @@ func (t *waitTarget) pollTurn() (output.Envelope, bool) {
 	if !t.turn {
 		return output.Envelope{}, false
 	}
+	// Hooks append to the index. Stat before reading so an event arriving
+	// during this read is still noticed on the next tick.
+	size, known := t.j.EventSize()
+	if known && size == t.turnBytes {
+		return output.Envelope{}, false
+	}
 	evs, err := t.j.Events()
 	if err != nil {
 		return output.Envelope{}, false
+	}
+	if known {
+		t.turnBytes = size
 	}
 	if end, started, earlier, ok := unansweredTurn(evs); ok {
 		return turnEndEnvelope(t, end, started, earlier), true
@@ -866,8 +903,25 @@ func retryTimeout(timeout time.Duration, human bool) time.Duration {
 // directly.
 func waitRetryHint(names []string, flags []string, timeout time.Duration) string {
 	parts := append([]string{"pairmux", "wait", strings.Join(names, ",")}, flags...)
-	parts = append(parts, "--timeout", timeout.String())
+	parts = append(parts, "--timeout", timeoutArg(timeout))
 	return strings.Join(parts, " ")
+}
+
+// timeoutArg uses the largest exact unit for whole seconds, so the
+// suggested command reads --timeout 5m or --timeout 90s. Keep fractions.
+func timeoutArg(d time.Duration) string {
+	switch {
+	case d == 0:
+		return "0s"
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%dh", d/time.Hour)
+	case d%time.Minute == 0:
+		return fmt.Sprintf("%dm", d/time.Minute)
+	case d%time.Second == 0:
+		return fmt.Sprintf("%ds", d/time.Second)
+	default:
+		return d.String()
+	}
 }
 
 // answeredEnvelope reports a handoff whose prompt has been answered: the

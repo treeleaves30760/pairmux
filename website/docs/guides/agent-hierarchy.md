@@ -58,9 +58,9 @@ pairmux kill api/tests
 ```
 
 Replies come back in the same terms: `terminal` is `api/tests`, and every suggested `next` command
-addresses `api/tests`, so following them stays on the right layer. A single `wait` may name several
-terminals of **one** layer (`wait api/tests,api/lint`); terminals of different layers need separate
-waits.
+addresses `api/tests`, so following them stays on the right layer. Each `wait`, `tell` or
+`ask` can name several terminals of **one** layer (`wait api/tests,api/lint --done --all`).
+Use separate calls for different layers.
 
 ## Talking to a worker
 
@@ -88,6 +88,11 @@ worker's screen. Once both messages are submitted, `wait` names the first worker
 need a decision in `terminal`. After a `turn-end` from `a`, use `pairmux wait b --turn` for the
 other answer. Reading an answer leaves it available until the next input. On `timeout`, inspect
 the screen and repeat the wait.
+
+To collect both answers together, add `--all` to the turn wait. For the same question
+to two models, use `pairmux ask a,b "Which empty-list cases are missing?"`. Either way,
+read the ordered `results`. The [coordinator recipe](#a-coordinator-recipe) shows how to
+use the answers.
 
 `blocked` means the agent CLI needs a decision. Read `output` and `peek NAME --screen`.
 Only answer prompts you have authority to handle. Use `wait NAME --human --notify` for
@@ -165,18 +170,58 @@ pairmux peek lead --screen
 pairmux ask lead "Use pairmux workers for the /users API and web view. Verify both changes." --timeout 30m
 ```
 
-Inside `lead`, start one worker per directory and check both screens. You can watch from a
-second terminal with `pairmux tui`.
+Inside `lead`, give the implementers separate directories in the same checkout. Start a
+read-only reviewer at the repository root. Inspect each screen for the expected model,
+login and input box before sending work.
 
 ```bash
 pairmux new --name api --cwd ./services/api --size 160x200 -- codex
-pairmux new --name web --cwd ./web --size 160x200 -- claude
+pairmux new --name web --cwd ./web --size 160x200 -- agy
+pairmux new --name review --size 160x200 -- claude
 pairmux peek api --screen
 pairmux peek web --screen
-pairmux tell api "Implement GET /users and test it. Include the commands and results."
-pairmux tell web "Build the /users view. Include a test for an empty response."
-pairmux wait api,web --turn --timeout 30m
+pairmux peek review --screen
 ```
+
+Save the following as `brief.md`. The first message names each terminal, so one file
+can assign distinct jobs. The reviewer reads the committed code while the other two
+edit, avoiding a review of half-written files.
+
+```text
+Use your terminal name to pick one job. Do not commit.
+api   Implement GET /users in services/api. An empty result must be a JSON array.
+web   Build the users view in web. Show an empty state when the array is empty.
+review   Read the API and client at HEAD with git show. Identify one failure case
+         for each implementer. Label findings api and web. Do not edit files.
+Implementers, stay in your directory. Run the affected tests and give the results.
+```
+
+```bash
+pairmux --json tell api,web,review --file brief.md
+# Once all three rows show delivered or sent
+pairmux --json wait api,web,review --turn --all --timeout 30m
+```
+
+Read all three `results` entries, even on error. If `review` answered while `web` stopped
+for permission and `api` is still working, the reply names `web` as `blocked`. Keep the
+review, handle the prompt within your authority and resume `wait web --turn` after the
+decision. The outer `next` also gives the wait for `api` alone. Never repeat the brief
+to recover one missing answer.
+
+Suppose the reviewer found a nil slice that serialises as `null` and a client that
+keeps a stale row after refresh. Verify each finding, then give each implementer its
+own follow-up and gather the new answers.
+
+```bash
+pairmux tell api "Review found a nil slice can encode as null. Return [] and test the response body."
+pairmux tell web "Review found stale rows after refresh. Test a populated list followed by [] and fix it."
+# Check both deliveries before waiting.
+pairmux wait api,web --turn --all --timeout 30m
+```
+
+Check the changed files and test results before reporting back. On a version without
+`--all`, send one `tell` per worker and collect the first answer with `wait api,web --turn`,
+then follow `next` for the remaining worker.
 
 The `api` worker can use its own shell terminal for tests. It includes the result in its
 final message to `lead`. The lead can check the helper directly with `pairmux peek api/tests`.

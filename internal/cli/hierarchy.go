@@ -135,6 +135,25 @@ func (c *Ctx) resolveTarget(name *string) (int, bool) {
 	return 0, false
 }
 
+// resolveTargets keeps the whole list on one layer. Check the prefixes
+// before resolving any path: once resolveTarget moves the invocation, a
+// bare name would otherwise silently address a terminal in the new layer.
+func (c *Ctx) resolveTargets(names []string) (int, bool) {
+	layer := func(name string) string { return name[:strings.LastIndexByte(name, '/')+1] }
+	for _, name := range names[1:] {
+		if layer(name) != layer(names[0]) {
+			return c.fail(output.CodeBadArgs, "terminals are on different layers",
+				"name terminals of one layer per call, e.g. worker/a,worker/b"), true
+		}
+	}
+	for i := range names {
+		if rc, rejected := c.resolveTarget(&names[i]); rejected {
+			return rc, true
+		}
+	}
+	return 0, false
+}
+
 // baseSocket is the endpoint the invocation started on, before any path moved
 // it to another layer.
 func (c *Ctx) baseSocket() string {
@@ -151,6 +170,9 @@ func (c *Ctx) baseSocket() string {
 func (c *Ctx) rewriteAliases(e *output.Envelope) {
 	if len(c.aliases) == 0 {
 		return
+	}
+	for i := range e.Results {
+		c.rewriteAliases(&e.Results[i])
 	}
 	if p, ok := c.aliases[e.Terminal]; ok {
 		e.Terminal = p
