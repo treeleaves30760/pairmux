@@ -364,6 +364,45 @@ and `install.ps1`), so the website was not rebuilt. No tag or artifact was
 rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
 the release 2026-12-02, the day it was published.
 
+**v1.13.0 published and accepted (2026-12-18).** One call briefs several agents
+and gathers every answer: `tell a,b`, `ask a,b` and `wait a,b --turn --all`
+(PR #80, merge `33732f9`). The approval policy covers `send --hex` and keys that
+submit, a decision is recorded before anything is typed, journal failures reach
+the caller, and the built-in server's log is kept and bounded (PR #81, merge
+`654ce63`). PR #79 (merge `ae42253`) adds `govulncheck` to CI and a weekly scan,
+attests every release file, and moves the build from Go 1.25, which had left
+security support, to Go 1.26.12; `go.mod` names the patch release because a
+runner resolved `go 1.26` to a cached 1.26.11 that still carried the
+advisories. PRs #77 and #78 (merges `f7d5338`, `2ba9903`) add the security,
+administration and compatibility guides and the Traditional Chinese site.
+Before #81 merged, the Windows unit jobs found that a note written in the same
+clock tick as the action before it was treated as already seen, so
+`wait --human` could miss an approval's outcome; notes are now ordered by
+journal position (`671fe7a`). A second model reviewed #80 and #81 before each
+merge. The annotated tag is on merged-main commit `dbf2e8f`, whose
+[CI 50108419572](https://github.com/treeleaves30760/pairmux/actions/runs/50108419572) and [Docs 50108419317](https://github.com/treeleaves30760/pairmux/actions/runs/50108419317) passed before tagging,
+including the six vulnerability scans. The standalone tap credential workflow
+was not dispatched this time; the release preflight's own check of the tap
+passed and the cask was pushed. The local validation suite passed in full with
+Go 1.26.12; `TestStreamBackpressureDisconnect` (muxd) failed once while other
+suites were running on the same machine and passed in eight reruns.
+`skills/pairmux/` is byte-identical to `pairmux-skills` main at `c6eb01f`,
+prepared as v0.11.0.
+[Release run 50110045062](https://github.com/treeleaves30760/pairmux/actions/runs/50110045062) passed `validate`, `windows-smoke` and `publish` on its
+first attempt: nine GitHub assets, six PyPI wheels and the Homebrew cask (tap
+commit `395cdeb`). The release was published at 2026-12-17T17:18:42Z, which is
+2026-12-18 in the timezone the tagged `ChangeLog.md` dates it in. This is the
+first release whose files carry build provenance: the attestation step ran
+before anything was public, and afterwards `gh attestation verify FILE --repo
+treeleaves30760/pairmux` passed for each of the nine downloaded release assets
+and each of the six wheels downloaded from PyPI; the certificate names
+`release.yml@refs/tags/v1.13.0` and commit `dbf2e8f`.
+[Published-release acceptance 50113111243](https://github.com/treeleaves30760/pairmux/actions/runs/50113111243) was dispatched about five minutes
+after publication and all seven jobs passed on the first attempt. The manual
+clean-machine smoke tests of checklist step 7 were not run beyond what that
+workflow covers. No tag or artifact was rebuilt or overwritten after PyPI
+publication.
+
 **v1.12.0 published and accepted (2026-12-17).** A release for agents that run
 other coding agents. `new` installs per-run hooks in Claude Code, Codex and agy,
 so a turn's start, end, failure and permission prompt are recorded in the
