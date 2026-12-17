@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-18
+
+One call that returns an agent's real final message. Agent CLIs such as agy and Claude Code end
+a turn while a command they started is still running and go on by themselves when it finishes;
+`ask` used to return the sentence in between. With `--until` it returns the turn that carries
+the answer.
+
 ### Added
 
 - **`--until RE` returns the agent's real final message in one call.** Some agent CLIs end a
@@ -1831,7 +1838,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.13.1...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.14.0...HEAD
+[1.14.0]: https://github.com/treeleaves30760/pairmux/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/treeleaves30760/pairmux/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/treeleaves30760/pairmux/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/treeleaves30760/pairmux/compare/v1.11.0...v1.12.0
