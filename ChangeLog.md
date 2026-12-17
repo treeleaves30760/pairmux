@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-18
+
+Fixes only. A turn whose end the agent's CLI never reports no longer holds `wait --turn`, `ask`
+or a gather until the timeout. Eight defects found while the security pages were written are
+fixed, four of them in what pairmux keeps or lets through: the screen of a `--no-log` terminal,
+an empty `--bare` environment, export redaction, and the Windows runtime directory. One of the
+four is in the built-in server and takes effect once a server started by an older release has
+exited.
+
 ### Fixed
 
 - **A turn whose end the agent's CLI never reports no longer holds `wait --turn` until its
@@ -1803,7 +1812,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.13.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.13.1...HEAD
+[1.13.1]: https://github.com/treeleaves30760/pairmux/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/treeleaves30760/pairmux/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/treeleaves30760/pairmux/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/treeleaves30760/pairmux/compare/v1.10.0...v1.11.0
