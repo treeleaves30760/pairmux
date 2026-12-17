@@ -7,6 +7,8 @@ const sidebars: SidebarsConfig = {
     'getting-started',
     'cli-reference',
     'concepts',
+    'security',
+    'compatibility',
     'skills',
     'integrations',
     {
@@ -14,6 +16,7 @@ const sidebars: SidebarsConfig = {
       label: 'Guides',
       collapsed: false,
       items: [
+        'guides/administration',
         'guides/long-running-commands',
         'guides/interactive-programs',
         'guides/human-collaboration',

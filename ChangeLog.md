@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Security, administration and compatibility guides.** The docs explain who can control a
+  terminal, what pairmux keeps on disk and how to pin and upgrade a build behind a proxy.
+  The compatibility tables cover release platforms and agent hooks. `SECURITY.md` explains
+  how to report a vulnerability privately.
+
 ## [1.12.0] - 2026-12-17
 
 Agents driving other coding agents get a channel that works: `ask` sends a message to the agent in
