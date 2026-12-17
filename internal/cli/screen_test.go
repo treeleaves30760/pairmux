@@ -2,14 +2,18 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/approval"
+	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/journal"
 	"github.com/treeleaves30760/pairmux/internal/mux"
+	"github.com/treeleaves30760/pairmux/internal/screen"
 	"github.com/treeleaves30760/pairmux/internal/state"
 )
 
@@ -191,6 +195,32 @@ type countingMux struct {
 }
 
 func (f *countingMux) CapturePane(string, int) (string, error) { f.captures++; return "x\n", nil }
+
+func TestPeekDiffNoLogUsesLiveScreen(t *testing.T) {
+	var buf bytes.Buffer
+	c := builtinCtx(t, &buf, "t")
+	c.Mux = &countingMux{fakeBuiltin: *c.Mux.(*fakeBuiltin)}
+	j, err := journal.Open(c.terminalDir("t"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.WriteMeta(core.Meta{Name: "t", PaneID: "%0", Socket: c.Mux.SocketName(), NoLog: true}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		buf.Reset()
+		if rc := c.cmdPeek([]string{"t", "--diff", "--as", "agent"}); rc != 0 {
+			t.Fatal(buf.String())
+		}
+		e := decode(t, &buf)
+		if strings.TrimSpace(e.Output) != "x" || strings.Contains(strings.Join(e.Next, " "), "--diff") {
+			t.Errorf("want a normal live screen: %s", buf.String())
+		}
+		if _, err := os.Stat(filepath.Join(j.Dir, screen.BaselineDir)); !os.IsNotExist(err) {
+			t.Fatalf("no-log peek created a baseline directory: %v", err)
+		}
+	}
+}
 
 // TestStableHeldDuringApproval: --stable does not sample (and so cannot fire)
 // while a command is pending approval on the terminal or while the wait is

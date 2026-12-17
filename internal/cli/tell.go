@@ -233,7 +233,12 @@ func (c *Ctx) tellOne(name, text string, steer, noBrief bool) int {
 			return rc
 		}
 	}
-	if rc, stop := c.gate(name, term, heldInput{kind: approval.KindSend, text: text, enter: true}); stop {
+	if rc, stop := c.gate(name, term, heldInput{
+		kind:  approval.KindSend,
+		text:  text,
+		enter: true,
+		tell:  &approval.TellOptions{Steer: steer, NoBrief: noBrief, Name: c.callerName(name)},
+	}); stop {
 		return rc
 	}
 

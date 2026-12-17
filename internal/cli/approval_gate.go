@@ -42,6 +42,7 @@ type heldInput struct {
 	raw   []byte // original --hex payload, replayed unchanged
 	keys  []string
 	enter bool
+	tell  *approval.TellOptions
 }
 
 // policyUnusable is the fail-closed refusal: a policy that exists but cannot be
@@ -130,7 +131,7 @@ func (c *Ctx) gate(name string, term *state.Terminal, in heldInput) (rc int, sto
 	}
 
 	req := &approval.Request{
-		ID: approval.NewID(), Kind: in.kind, Command: in.text, Keys: in.keys, Enter: in.enter, Bytes: in.raw,
+		ID: approval.NewID(), Kind: in.kind, Command: in.text, Keys: in.keys, Enter: in.enter, Bytes: in.raw, Tell: in.tell,
 		Action: string(rule.Action), Rule: rule.Pattern, Reason: rule.Reason, Source: pol.Source(rule),
 		PaneID: term.PaneID, RequestedAt: time.Now().UTC(), Requester: requesterDesc(),
 	}
@@ -388,6 +389,8 @@ func (c *Ctx) cmdApprove(args []string) int {
 		Text: fmt.Sprintf("approved by a human: %s %s (id %s)", req.Kind, info.Display(), req.ID)}
 	note := core.Event{Type: core.EvNote, Decision: "approved"}
 	var sentErr error
+	var extraNext []string
+	var extraNote string
 
 	switch req.Kind {
 	case approval.KindRun:
@@ -420,6 +423,15 @@ func (c *Ctx) cmdApprove(args []string) int {
 				fmt.Sprintf("pairmux approve %s --id %s", name, req.ID))
 		}
 		defer releaseSend()
+		if req.Tell != nil {
+			var rc int
+			var stopped bool
+			rc, stopped, sentErr, extraNote, extraNext = c.replayTell(name, term, j, req, info, auth, &note)
+			if stopped {
+				return rc
+			}
+			break
+		}
 		if rc, failed := c.recordDecision(j, auth); failed {
 			return rc
 		}
@@ -439,8 +451,8 @@ func (c *Ctx) cmdApprove(args []string) int {
 			fmt.Sprintf("pairmux deny %s", name))
 	}
 	env := output.Envelope{
-		Status: "approved", Terminal: name, Mode: string(term.Mode), Approval: info,
-		Next: []string{fmt.Sprintf("pairmux attach %s   # watch it", name), fmt.Sprintf("pairmux peek %s", name)},
+		Status: "approved", Terminal: name, Mode: string(term.Mode), Approval: info, Output: extraNote,
+		Next: append([]string{fmt.Sprintf("pairmux attach %s   # watch it", name), fmt.Sprintf("pairmux peek %s", name)}, extraNext...),
 	}
 	if sentErr != nil {
 		env.Next = append(env.Next, journalWarning(name, "input marker", sentErr))
@@ -451,8 +463,13 @@ func (c *Ctx) cmdApprove(args []string) int {
 	// No expiry, but an old request is approved knowingly: the agent that
 	// asked may have long moved on.
 	if age := time.Since(req.RequestedAt); age >= staleApproval {
-		env.Output = fmt.Sprintf("NOTE: this request was made %s ago (%s); approved anyway",
+		stale := fmt.Sprintf("NOTE: this request was made %s ago (%s); approved anyway",
 			humanizeAge(age), req.RequestedAt.Local().Format("Jan 02 15:04"))
+		if env.Output != "" {
+			env.Output += "\n" + stale
+		} else {
+			env.Output = stale
+		}
 	}
 	return c.emit(env)
 }
@@ -511,6 +528,69 @@ func requestedAgo(requestedAt string) string {
 		return ""
 	}
 	return "requested " + humanizeAge(time.Since(t)) + " ago"
+}
+
+// replayTell delivers a held-back tell or ask with tell's own checks: busy
+// recheck while the request is still pending, first-message brief, bracketed
+// paste, paste-visibility check before Enter, and tell's journal markers.
+func (c *Ctx) replayTell(name string, term *state.Terminal, j *journal.Journal, req *approval.Request,
+	info *output.Approval, auth core.Event, note *core.Event) (rc int, stopped bool, sentErr error, extraNote string, extraNext []string) {
+	evs, _ := j.Events()
+	if term.Meta.AgentHooks == hooksActive && !req.Tell.Steer {
+		if ev, blocked := blockedNow(evs); blocked {
+			return c.fail(output.CodeBusy,
+				fmt.Sprintf("%s is stopped at a prompt of its own (%s), so the request stays pending", name, firstLine(ev.Text)),
+				fmt.Sprintf("pairmux approve %s --id %s   # once the prompt is answered", name, req.ID)), true, nil, "", nil
+		}
+		if turnInProgress(evs, j, term.Meta) {
+			return c.fail(output.CodeBusy,
+				fmt.Sprintf("%s is in the middle of a turn, so the request stays pending", name),
+				fmt.Sprintf("pairmux wait %s --turn   # then pairmux approve %s --id %s", name, name, req.ID)), true, nil, "", nil
+		}
+	}
+	if rc, failed := c.recordDecision(j, auth); failed {
+		return rc, true, nil, "", nil
+	}
+	text := req.Command
+	briefed := false
+	if !req.Tell.NoBrief && !toldBefore(evs) {
+		briefName := req.Tell.Name
+		if briefName == "" {
+			briefName = name
+		}
+		text, briefed = tellBrief(briefName)+text, true
+	}
+	before, _ := c.Mux.CapturePane(term.PaneID, 0)
+	bracketed, err := mux.SendPaste(c.Mux, term.PaneID, text)
+	if err != nil {
+		return c.approvalDeliveryError(name, j, req, err), true, nil, "", nil
+	}
+	parts := "tell"
+	if briefed {
+		parts = "tell+brief"
+	}
+	if bracketed && !c.pasteVisible(term.PaneID, before, text) {
+		sentErr = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts + "+unsubmitted"})
+		note.Text = "approved by a human, pasted but NOT submitted (did not appear in an input box): " + info.Display()
+		extraNote = "NOTE: the message was pasted but did not show up in an input box, so Enter was NOT pressed"
+		extraNext = []string{
+			fmt.Sprintf("pairmux peek %s --screen", name),
+			fmt.Sprintf("pairmux send %s --enter   # only if the screen shows the message waiting to be sent", name),
+		}
+		return 0, false, sentErr, extraNote, extraNext
+	}
+	sentErr = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts})
+	if bracketed {
+		time.Sleep(pasteSettle)
+	}
+	if err := c.Mux.SendKeys(term.PaneID, "Enter"); err != nil {
+		return c.approvalDeliveryError(name, j, req, err), true, nil, "", nil
+	}
+	note.Text = "approved by a human: the message was sent: " + info.Display()
+	if !bracketed {
+		extraNext = append(extraNext, "typed as keystrokes (the program did not ask for pastes to be marked): check that it was taken as one message")
+	}
+	return 0, false, sentErr, "", extraNext
 }
 
 // replaySend delivers a held-back send in send's order: text, keys, Enter.

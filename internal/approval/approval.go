@@ -50,6 +50,10 @@ type Request struct {
 	// Keys and Enter complete a held-back text send, replayed after Command.
 	Keys  []string `json:"keys,omitempty"`
 	Enter bool     `json:"enter,omitempty"`
+	// Tell is set when the held input came from tell or ask, so approve
+	// replays it with tell's busy check, first-message brief, bracketed
+	// paste and paste-visibility check instead of an ordinary send.
+	Tell *TellOptions `json:"tell,omitempty"`
 
 	Action string `json:"action"` // the rule's action (ask)
 	Rule   string `json:"rule"`   // the rule's regexp as written
@@ -61,6 +65,13 @@ type Request struct {
 	PaneID      string    `json:"pane_id"`
 	RequestedAt time.Time `json:"requested_at"`
 	Requester   string    `json:"requester,omitempty"`
+}
+
+// TellOptions records the delivery options of a held tell or ask message.
+type TellOptions struct {
+	Steer   bool   `json:"steer,omitempty"`
+	NoBrief bool   `json:"no_brief,omitempty"`
+	Name    string `json:"name,omitempty"` // terminal name for the first-message brief
 }
 
 // NewID returns a short random request id.

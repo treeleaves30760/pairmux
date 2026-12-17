@@ -627,7 +627,10 @@ func (s *Server) newWindow(req request, hold bool) response {
 	s.nextID++
 	s.mu.Unlock()
 
-	env := append([]string(nil), req.Env...)
+	// Always allocate a non-nil slice so an empty bare environment stays empty
+	// rather than falling back to the server's environment in exec.Cmd.
+	env := make([]string, len(req.Env), len(req.Env)+1)
+	copy(env, req.Env)
 	if !req.Bare {
 		env = append(env, BuiltinPaneEnv+"="+s.socket+"/"+id)
 	}

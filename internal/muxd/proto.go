@@ -27,7 +27,7 @@ type request struct {
 	Pane    string   `json:"pane,omitempty"`
 	Name    string   `json:"name,omitempty"`
 	Dir     string   `json:"dir,omitempty"`
-	Env     []string `json:"env,omitempty"`
+	Env     []string `json:"env"`
 	Argv    []string `json:"argv,omitempty"`
 	Journal string   `json:"journal,omitempty"`
 	Text    string   `json:"text,omitempty"`

@@ -68,7 +68,7 @@ CLI 只允許它操作自己管理的層級和底下各層。`pairmux report` �
 | --- | --- |
 | Unix 上的 tmux | pairmux 呼叫 `tmux -L <name>`。tmux 在 `$TMUX_TMPDIR/tmux-<uid>/` 或 `/tmp/tmux-<uid>/` 下管理通訊端。 |
 | Unix 上的內建後端 | 依序取 `$PAIRMUX_TMPDIR`、`$TMUX_TMPDIR`、`/tmp` 中第一個有值的位置，再接上 `pairmux-<uid>/`。建立時權限為 `0700`。用戶端和伺服器都會確認目錄屬於目前的使用者，而且群組和其他人都無權存取。通訊端從建立起就只限本人存取。若無法將權限設為 `0600`，伺服器就不會啟動。 |
-| Windows 上的內建後端 | `%LOCALAPPDATA%\pairmux\run` 或 `%PAIRMUX_TMPDIR%\run`。建立時使用受保護的 DACL，授予目前使用者和 SYSTEM 完整存取權。若目錄已存在，pairmux 會確認擁有者是目前使用者或權杖的預設擁有者，不會檢查既有的 DACL。 |
+| Windows 上的內建後端 | `%LOCALAPPDATA%\pairmux\run` 或 `%PAIRMUX_TMPDIR%\run`。建立時使用受保護的 DACL，授予目前使用者和 SYSTEM 完整存取權。若目錄已存在，pairmux 會確認擁有者是目前使用者或權杖的預設擁有者，從 1.13.1 起，還會拒絕空的 DACL，以及允許目前使用者、權杖預設擁有者、SYSTEM 與 `BUILTIN\Administrators` 以外對象存取的項目。 |
 | 使用者設定 | 優先用 `$XDG_CONFIG_HOME/pairmux`（環境變數必須設為絕對路徑）。否則在 Windows 上優先用 `%APPDATA%\pairmux`，其餘情況用 `~/.config/pairmux`。 |
 
 內建後端的目錄會為每個端點存放一個 `.sock` 通訊端、`.lock` 和 `.start` 鎖，以及一份 `.log` 診斷紀錄。
@@ -89,14 +89,14 @@ Windows 的主控台偵測程式也會在系統暫存目錄的 `pairmux-console`
   agent hook 仍會記錄事件，但會省略回覆與權限提示的文字，也不寫回合檔案。
   你仍可 attach 或執行 `pairmux peek login --screen`。沒有紀錄時，`peek` 會略過提示偵測。
   中繼資料、留言、暫緩的輸入和程式自己的紀錄仍可能含有敏感資料。
-  **畫面涉及敏感資料時，請避免用 `peek --diff`。** 即使指定 `--no-log`，它仍會儲存比較基準。
+  在 `--no-log` 終端機上，`peek --diff` 會像 `--screen` 一樣回傳目前畫面，不會寫入比較基準（1.13.1 或更新的版本；更早的版本仍會儲存）。
+  **其他涉及敏感資料的畫面仍請避免用 `peek --diff`**，因為它會儲存比較基準。
 - **限制傳入的環境變數。** `new --env-stdin` 會從管線讀取以 NUL 分隔的 `KEY=VALUE` 資料，
   作為基礎環境，避免把值放到 pairmux 指令列上。內建後端透過本機通訊端傳送。
   tmux 使用權限為 `0600` 的 `.pane-env` 檔案，窗格輔助程式啟動時會讀取並刪除它。
   啟動過程若中斷，檔案可能會留下來。程式和探測 agent 版本的行程都能讀取這些值。
   `--bare` 會略過平常替窗格加入的變數，保留繼承來的變數。
-  在 Unix 內建後端使用 `--bare --env-stdin` 時，請勿傳入空的變數清單，
-  否則程式可能繼承伺服器的環境。請明確傳入一組非空的環境變數。
+  搭配 `--bare --env-stdin` 傳入空的變數清單時，程式會以空環境啟動（Windows 在缺少 `SYSTEMROOT` 時仍會補上）。1.13.1 之前，macOS 和 Linux 的內建後端會讓程式繼承伺服器的環境；由舊版啟動的伺服器結束之後，修正才會生效。
 - **讓人類處理憑證。** 執行中的終端機靜下來時，pairmux 會檢查是否正在關閉回顯的情況下讀取整行，
   也會尋找 `Password:` 或 `OTP:` 等用詞。在 Windows 上還能偵測主控台輸入模式。
   可用 `PAIRMUX_SECRET_PROMPT_RE` 擴充用詞。辨認出機密提示時會回報 `awaiting-input`，
@@ -107,8 +107,8 @@ Windows 的主控台偵測程式也會在系統暫存目錄的 `pairmux-console`
   以及執行匯出那台機器的家目錄、使用者名稱和主機名稱。用 `--redact RE` 加入比對規則。
   `--keep-identity` 會保留身分資訊，`--no-redact` 則完全關閉遮蔽。
   單獨出現的密碼、客戶資料或只重畫一部分的權杖仍可能保留下來。
-  `PAIRMUX_SECRET_PROMPT_RE` 請用非擷取群組。若用了擷取群組，匯出時可能遮住提示的一部分，
-  卻讓答案露出來。遮蔽只影響匯出檔，原本的終端機紀錄會完整保留。
+  即使 `PAIRMUX_SECRET_PROMPT_RE` 包含擷取群組，匯出時仍會遮蔽提示後方的答案（1.13.1 或更新的版本；更早的版本請改用非擷取群組）。
+  遮蔽只影響匯出檔，原本的終端機紀錄會完整保留。
 
 ## 網路行為 {#network-behaviour}
 
@@ -176,7 +176,7 @@ pairmux 也會先套用開頭的變數指派和 `env -u` 指定的移除操作�
 
 pairmux 會檢查 `run`、非空的 `send --text`、單次 `send --hex` 中每行可列印的文字，
 以及 `tell` 和 `ask` 加入開場說明前的訊息。啟動程式時也會檢查 `new --cmd` 的指令列或
-`new --` 後依 shell 規則加上引號的引數。符合 `ask` 或 `deny` 都會拒絕啟動。規則不比對
+`new --` 後依 shell 規則加上引號的引數。符合 `ask` 或 `deny` 都會拒絕啟動，且不會回收已結束的終端機或覆寫其封存紀錄。規則不比對
 具名按鍵，也不檢查 attach 後親自鍵入的內容。pairmux 不會把分次呼叫送出的文字拼成一條指令。
 
 有請求待核准時，這個終端機會擋下後續的 `run`、`send --text`、`send --hex`、`tell` 和 `ask`，
@@ -188,7 +188,7 @@ pairmux 會檢查 `run`、非空的 `send --text`、單次 `send --hex` 中每�
 原本就有待核准的請求，這次的新訊息遭到拒絕。agent 用 `pairmux wait deploy --human` 等待。
 請在你自己的互動式 shell 中查看 `pairmux --json ls`，再用 `pairmux approve deploy --id REQUEST_ID`
 或 `pairmux deny deploy --id REQUEST_ID` 做決定。在 TUI 裡可以選取該列，按 `y` 檢視，
-再按 `y` 或 `n` 決定。核准後會把保存的輸入送到原本的窗格，拒絕則會捨棄。
+再按 `y` 或 `n` 決定。核准後會把保存的輸入送到原本的窗格。從 1.13.1 起，被扣住的 `tell` 或 `ask` 會照 `tell` 原本的方式送出：`approve` 會再確認 agent 有空、補上第一則訊息的說明、把訊息一次貼上，而且只有在輸入框裡看得到貼上的內容時才按 Enter。拒絕則會捨棄。
 agent 也可以用 `deny` 撤回請求。請求不會過期，核准前請先確認終端機目前的情況。
 詳見[核准政策](./guides/approval-policy.md)。
 

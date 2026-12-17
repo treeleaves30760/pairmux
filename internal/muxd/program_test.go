@@ -1,6 +1,7 @@
 package muxd
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -205,6 +206,43 @@ func TestBareEnvironment(t *testing.T) {
 		if got[k] != v {
 			t.Fatalf("%s = %q, want %q", k, got[k], v)
 		}
+	}
+}
+
+// An empty bare environment must stay empty, never falling back to the
+// server's environment.
+func TestBareEmptyEnvironment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses /usr/bin/env -0")
+	}
+	t.Setenv("PMX_SERVER_SECRET", "leaked-from-server")
+	c := startServer(t)
+	out := filepath.Join(t.TempDir(), "env")
+	argv := []string{"/bin/sh", "-c", `/usr/bin/env -0 >'` + out + `'`}
+	_, err := c.NewWindow(mux.NewWindowReq{Name: "bare-empty", Argv: argv, BaseEnv: []string{}, Bare: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "env dump", func() bool { _, err := os.Stat(out); return err == nil })
+	// Wait briefly for the shell to finish writing before reading.
+	time.Sleep(50 * time.Millisecond)
+	got := envOf(t, out)
+	if v, ok := got["PMX_SERVER_SECRET"]; ok {
+		t.Fatalf("empty bare environment inherited server variable PMX_SERVER_SECRET=%q (env=%v)", v, got)
+	}
+}
+
+func TestRequestEmptyEnvRoundTrip(t *testing.T) {
+	var wire bytes.Buffer
+	if err := writeMsg(&wire, request{Op: "new-window", Bare: true, Env: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	var got request
+	if err := readMsg(&wire, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Env == nil || len(got.Env) != 0 {
+		t.Fatalf("round-tripped empty Env = %#v, want non-nil empty slice", got.Env)
 	}
 }
 

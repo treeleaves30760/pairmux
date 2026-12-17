@@ -72,7 +72,7 @@ The default socket name is `pairmux`. `--socket` overrides `PAIRMUX_SOCKET`.
 | --- | --- |
 | tmux on Unix | pairmux calls `tmux -L <name>`. tmux manages the socket under `$TMUX_TMPDIR/tmux-<uid>/` or `/tmp/tmux-<uid>/`. |
 | Built-in on Unix | `$PAIRMUX_TMPDIR`, else `$TMUX_TMPDIR`, else `/tmp`, followed by `pairmux-<uid>/`. Created `0700`. Both client and server check for a directory owned by the user with no group or other access. The socket is private from creation. Startup fails if the server cannot set mode `0600`. |
-| Built-in on Windows | `%LOCALAPPDATA%\pairmux\run` or `%PAIRMUX_TMPDIR%\run`. Creation uses a protected DACL granting full access to the current user and SYSTEM. For an existing directory pairmux checks the owner against the user or token's default owner. It does not check the existing DACL. |
+| Built-in on Windows | `%LOCALAPPDATA%\pairmux\run` or `%PAIRMUX_TMPDIR%\run`. Creation uses a protected DACL granting full access to the current user and SYSTEM. For an existing directory pairmux checks the owner against the user or token's default owner From 1.13.1 it also refuses a null DACL, and any allow entry for a principal other than the current user, the token's default owner, SYSTEM or `BUILTIN\Administrators`. |
 | User config | `$XDG_CONFIG_HOME/pairmux` if the variable is an absolute path, otherwise `%APPDATA%\pairmux` on Windows when available, otherwise `~/.config/pairmux`. |
 
 The built-in directory holds a `.sock` socket, `.lock` and `.start` locks and a diagnostic `.log`
@@ -95,15 +95,15 @@ with `0600` on Unix. `notify add` also sets an existing file to `0600`. Keep tha
   record events but omit reply and permission text and skip turn files. You can still attach
   or use `pairmux peek login --screen`. With no log, `peek` skips prompt detection.
   Metadata, notes, held input and the program's own logs can still contain sensitive data.
-  **Avoid `peek --diff` on sensitive screens.** It saves a baseline even with `--no-log`.
+  On a `--no-log` terminal, `peek --diff` returns the live screen as `--screen` does and writes no baseline (1.13.1 and later; earlier releases saved one).
+  **Avoid `peek --diff` on other sensitive screens**, where it does save a baseline.
 - **Pass a limited environment.** `new --env-stdin` reads NUL-separated `KEY=VALUE` records
   from a pipe as the base environment. This keeps the values out of pairmux's command line.
   The built-in backend sends them over the local socket. tmux uses a `0600` `.pane-env` file
   that the pane helper reads and unlinks on startup. An interrupted launch can leave it behind.
   The program and any agent version probe can read the values. `--bare` skips the usual pane
-  additions and leaves inherited variables in place. On the built-in Unix backend, avoid empty
-  input with `--bare --env-stdin`. An empty list can cause the program to inherit the server's
-  environment. Supply an explicit, nonempty set of variables.
+  additions and leaves inherited variables in place. Empty input with `--bare --env-stdin`
+  starts the program with an empty environment (Windows still supplies `SYSTEMROOT` if absent). Before 1.13.1 the built-in backend on macOS and Linux let the program inherit the server's environment instead; the fix takes effect once a server started by an older release has exited.
 - **Hand credentials to a person.** On a quiet running terminal, pairmux looks for line input
   with echo disabled and for wording such as `Password:` or `OTP:`. On Windows it can probe
   console input mode. Extend the wording with `PAIRMUX_SECRET_PROMPT_RE`. A recognised secret
@@ -115,8 +115,8 @@ with `0600` on Unix. `notify add` also sets an existing file to `0600`. Keep tha
   recognised credentials, answers to password-style prompts and the exporting machine's home,
   user and host by default. Add patterns with `--redact RE`. `--keep-identity` skips identity
   masking and `--no-redact` disables masking. A bare password, customer data or a partially
-  redrawn token can survive. Use noncapturing groups in `PAIRMUX_SECRET_PROMPT_RE`. With a
-  capture group, the exporter can mask part of the prompt and leave the answer visible.
+  redrawn token can survive. `PAIRMUX_SECRET_PROMPT_RE` masks the answer after the matched
+  prompt even when the pattern contains capture groups (1.13.1 and later; before that, write the pattern with noncapturing groups).
   Redaction only affects the export. It leaves the journal intact.
 
 ## Network behaviour
@@ -190,7 +190,8 @@ file, a read error or a missing explicit `PAIRMUX_POLICY` file stops the operati
 
 pairmux checks `run`, nonempty `send --text`, printable lines in one `send --hex` call and the
 message in `tell` or `ask` before adding the brief. It also checks `new --cmd` and the shell-quoted
-arguments after `new --`. Both `ask` and `deny` refuse a matching launch. The rules do not match
+arguments after `new --`. Both `ask` and `deny` refuse a matching launch without reclaiming a dead
+terminal or replacing its archive. The rules do not match
 named keys, inspect typing while attached or assemble a command split across calls.
 
 A pending request blocks further input from `run`, `send --text`, `send --hex`, `tell` and `ask` on
@@ -203,7 +204,9 @@ request was already there and the new delivery was refused. The agent waits with
 `pairmux wait deploy --human`. From your own interactive shell, inspect `pairmux --json ls`
 and use `pairmux approve deploy --id REQUEST_ID` or `pairmux deny deploy --id REQUEST_ID`.
 In the TUI, press `y` on the row to review, then `y` or `n` to decide. Approval sends the
-stored input to the original pane. Denial drops it. An agent can also withdraw the request
+stored input to the original pane. From 1.13.1 a held `tell` or `ask` is delivered as `tell` would have
+delivered it: `approve` checks again that the agent is free, adds the first-message brief, pastes the
+message as one paste and presses Enter only if the paste appeared in an input box. Denial drops it. An agent can also withdraw the request
 with `deny`. Requests have no expiry. Check the live context before approving.
 See [Approval policy](./guides/approval-policy.md).
 

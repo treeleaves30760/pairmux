@@ -234,6 +234,13 @@ else
 else the pairmux terminal the caller runs in, else
 .IR default ;
 agents sharing a terminal from outside pairmux terminals need distinct IDs.
+On a
+.B \-\-no\-log
+terminal,
+.B \-\-diff
+falls back to
+.B \-\-screen
+without saving a baseline.
 .TP
 .BR wait " \fINAME\fR[,\fINAME\fR.\|.\|.] [\fB\-\-all\fR] [\fB\-\-turn\fR] [\fB\-\-idle\fR \fIMS\fR] [\fB\-\-stable\fR \fIMS\fR [\fB\-\-ignore\-rows\fR \fIROWS\fR] [\fB\-\-ignore\fR \fIRE\fR]] [\fB\-\-pattern\fR \fIRE\fR] [\fB\-\-note\fR] [\fB\-\-done\fR] [\fB\-\-human\fR] [\fB\-\-notify\fR] [\fB\-\-timeout\fR \fIDUR\fR]"
 Block until a condition is met. Several terminals of one layer may be named,

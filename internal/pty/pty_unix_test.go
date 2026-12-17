@@ -91,3 +91,20 @@ func TestKilledWaitsForTheGroupsSIGKILL(t *testing.T) {
 		t.Fatalf("Killed took %s for a group that died of SIGHUP", took)
 	}
 }
+
+func TestStartEmptyEnvDoesNotInherit(t *testing.T) {
+	t.Setenv("PMX_PTY_SECRET", "leaked")
+	for name, env := range map[string][]string{"empty": {}, "nil": nil} {
+		t.Run(name, func(t *testing.T) {
+			p, err := Start(Options{Argv: []string{"/usr/bin/env"}, Env: env})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			out := readAll(t, p, 5*time.Second)
+			if strings.Contains(out, "PMX_PTY_SECRET") {
+				t.Fatalf("Env=%v inherited parent environment: %q", env, out)
+			}
+		})
+	}
+}

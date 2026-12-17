@@ -183,7 +183,7 @@ pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no
 - `--size COLSxROWS` — v1.9.0+ (built-in), v1.11.0+ (tmux): the terminal's own size (columns 10-1000, rows 2-1000), e.g. `120x40`.
 - `--env-stdin` — v1.9.0+: read the program's environment from stdin instead of inheriting this command's.
 - `--bare` — v1.9.0+: add none of pairmux's own variables to the program's environment. Program terminals only.
-- `--no-log` — v1.9.0+. Skip output logging. Hooks omit agent replies and prompt text. `peek --diff` still saves screen rows. Program terminals only.
+- `--no-log` — v1.9.0+. Skip output logging. Hooks omit agent replies and prompt text. `peek --diff` falls back to `--screen` without saving a baseline. Program terminals only.
 - `--no-agent-hooks` — v1.12.0+. Skip per-run agent settings. Program terminals only.
 - `--agent-hooks` — v1.12.0+. Enable [turn reporting](#agent-hooks) with `--bare`. In this mode pairmux only adds flags. It never rewrites or replaces a host argument or touches the files those arguments name. Mutually exclusive with `--no-agent-hooks`.
 - `--hold-output` — v1.10.0+: start the program, but process none of its output until the first client
@@ -347,7 +347,7 @@ environment. Windows adds `SYSTEMROOT` if missing. Program terminals only.
 **`--no-log`.** `raw.log` stays empty and no `raw.timing` is kept. The terminal retains `meta.json`
 (with `"no_log":true`) and `index.jsonl`. In v1.12.0+, hooks still record turn events, but omit
 answers and prompt text and write no turn files. Use `peek NAME --screen` to read the pane.
-`peek --diff` still saves screen rows under `peek/`. See [Secrets](security.md#secrets).
+`peek --diff` falls back to `--screen` and writes no baseline under `peek/`. See [Secrets](security.md#secrets).
 `attach`, `send`, `peek --screen`/`--diff`, `wait --stable`/`--note`, `kill`, `ls` and the exit status keep
 working. The tail from `peek` and the output of `log` are empty with a `next` that says why.
 `wait --pattern`/`--idle` and `export` fail with `E_BAD_ARGS`. Program terminals only.
@@ -498,7 +498,8 @@ pairmux peek <name> [--screen | --diff [--as ID] | --tail N]
   The first look, a resized or cleared screen, a screen more than two thirds new, and a previous
   look that is over 30 minutes old, of an earlier terminal with the same name, or unreadable all
   return the full screen, numbered, with the reason in the summary line. `--diff` records what it
-  returned; `--screen` and the default `peek` do not touch it. Not combinable with `--tail`.
+  returned; `--screen` and the default `peek` do not touch it. On a `--no-log` terminal, `--diff`
+  falls back to `--screen` and saves no baseline. Not combinable with `--tail`.
 - `--as ID` — v1.8.0+: with `--diff`, the caller whose previous look is compared against. Default:
   `PAIRMUX_PEEK_AS`, else the pairmux terminal the caller runs in (`PAIRMUX_SCOPE`), else `default`.
   Agents sharing a terminal from outside pairmux terminals need distinct IDs, or each sees only the

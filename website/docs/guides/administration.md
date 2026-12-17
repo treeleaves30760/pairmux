@@ -261,7 +261,7 @@ the warning. At that startup the server keeps the newest 2 MiB of logs larger th
 | `PAIRMUX_TMPDIR` | Short root for built-in sockets, locks and diagnostic logs. |
 | `PAIRMUX_SHELL` | Overrides `SHELL` and the platform default for new interactive shells. |
 | `PAIRMUX_POLICY` | Explicit path to the required policy file. |
-| `PAIRMUX_SECRET_PROMPT_RE` | Extra Go regular expression for secret prompts. Invalid patterns are ignored and reported by `doctor`. Use noncapturing groups for export masking. |
+| `PAIRMUX_SECRET_PROMPT_RE` | Extra Go regular expression for secret prompts. Invalid patterns are ignored and reported by `doctor`. |
 | `PAIRMUX_CONSOLE_PROBE` | On Windows, `0`, `off`, `false` or `no` disables the console helper for prompt detection. |
 | `PAIRMUX_AGENT_HOOKS` | Set to `0` in the environment that runs `pairmux new` to disable automatic agent hooks, even with `--env-stdin`. |
 | `PAIRMUX_CODEX_HOOKS` | `notify` keeps only Codex turn-end notifications. pairmux reads it from the launched program's environment. With `--env-stdin`, include it in the piped records. |

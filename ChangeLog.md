@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An approved `tell` or `ask` is delivered the way an unheld one is.** `approve` used to type
+  the held message as an ordinary send. It now checks again that the agent is not in the middle
+  of a turn or stopped at a prompt (the request stays pending if it is), adds the first-message
+  brief when the agent has not had it, pastes the message as one paste, and does not press Enter
+  if the paste did not appear in an input box, saying so in its reply and in the decision note.
+- **A refused `new` no longer discards history.** Reusing a dead terminal's name archived its
+  directory and reclaimed its pane before the launch was checked against the approval policy, so
+  a launch the policy refused still replaced the previous `.prev` archive. The policy is now
+  checked first and a refused launch touches nothing.
+- **`prune` looks inside an orphaned child layer before removing it.** A layer was judged as one
+  directory, so a journal nested in it that was newer than `--older-than`, or still locked by a
+  process settling its events, went with the rest. The layer is now kept unless everything in
+  it can go.
+
+### Security
+
+- **`peek --diff` no longer keeps the screen of a `--no-log` terminal.** `--diff` saves the
+  screen as the baseline for the next comparison, which contradicted `--no-log`. On such a
+  terminal it now returns the live screen, as `--screen` does, and writes nothing.
+- **An empty `--bare --env-stdin` now means an empty environment on the built-in backend.** On
+  macOS and Linux the program inherited the built-in server's environment instead. The fix is in
+  the server, which keeps running across an upgrade: it takes effect once the server has
+  restarted, which it does by itself 30 seconds after its last terminal closes.
+- **Export redaction masks the answer whatever groups `PAIRMUX_SECRET_PROMPT_RE` has.** With a
+  capturing group in the pattern, `export` masked the text that group matched and left the
+  answer to the prompt in the export.
+- **On Windows an existing runtime directory is checked for who may access it, not only for who
+  owns it.** pairmux creates the directory private to the current user, but accepted an existing
+  one on ownership alone. It now refuses a directory whose access list admits anyone other than
+  the current user, `SYSTEM` and the Administrators group, as it refuses a group- or
+  world-accessible directory elsewhere. Anyone who can reach the socket in that directory can
+  type into every terminal.
+
 ## [1.13.0] - 2026-12-18
 
 One call now briefs several agents and gathers every answer: `tell a,b`, `ask a,b` and

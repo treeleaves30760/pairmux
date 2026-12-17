@@ -17,6 +17,8 @@ var (
 
 	procConvertStringSecurityDescriptorToSecurityDescriptorW = modadvapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
 	procGetNamedSecurityInfoW                                = modadvapi32.NewProc("GetNamedSecurityInfoW")
+	procGetAclInformation                                    = modadvapi32.NewProc("GetAclInformation")
+	procGetAce                                               = modadvapi32.NewProc("GetAce")
 	procLocalFree                                            = modkernel32.NewProc("LocalFree")
 )
 
@@ -24,8 +26,34 @@ const (
 	sddlRevision1              = 1
 	seFileObject               = 1
 	ownerSecurityInformation   = 0x00000001
+	daclSecurityInformation    = 0x00000004
 	tokenOwnerInformationClass = 4 // TokenOwner
+
+	aclSizeInformationClass = 2 // AclSizeInformation
+	accessAllowedAceType    = 0 // ACCESS_ALLOWED_ACE_TYPE
+	accessDeniedAceType     = 1 // ACCESS_DENIED_ACE_TYPE
+
+	sidSystem         = "S-1-5-18"     // NT AUTHORITY\SYSTEM
+	sidAdministrators = "S-1-5-32-544" // BUILTIN\Administrators
 )
+
+type aclSizeInformation struct {
+	AceCount      uint32
+	AclBytesInUse uint32
+	AclBytesFree  uint32
+}
+
+type aceHeader struct {
+	AceType  byte
+	AceFlags byte
+	AceSize  uint16
+}
+
+type accessAllowedAce struct {
+	Header   aceHeader
+	Mask     uint32
+	SidStart uint32
+}
 
 func envRoot() string { return os.Getenv("PAIRMUX_TMPDIR") }
 
@@ -42,10 +70,10 @@ func dirUnder(root string) (string, error) {
 }
 
 // Ensure creates the runtime directory if needed and refuses one another user
-// owns. It is created with a protected DACL admitting only the current user
-// and SYSTEM, so a PAIRMUX_TMPDIR on a shared drive (whose inherited ACL may
-// admit every local user) still yields a private socket: anyone who can
-// connect to it can type into every terminal.
+// owns or can access. It is created with a protected DACL admitting only the
+// current user and SYSTEM, so a PAIRMUX_TMPDIR on a shared drive (whose
+// inherited ACL may admit every local user) still yields a private socket:
+// anyone who can connect to it can type into every terminal.
 func Ensure() (string, error) {
 	d, err := dir()
 	if err != nil {
@@ -82,20 +110,27 @@ func check(d string) error {
 	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("runtime directory %s is not a plain directory", d)
 	}
-	owner, err := ownerSID(d)
+	owner, dacl, sd, err := ownerAndDACL(d)
 	if err != nil {
-		return fmt.Errorf("runtime directory %s: read owner: %w", d, err)
+		return fmt.Errorf("runtime directory %s: read security info: %w", d, err)
 	}
+	defer procLocalFree.Call(sd)
 	mine, err := currentOwnerSIDs()
 	if err != nil {
 		return fmt.Errorf("runtime directory %s: identify current user: %w", d, err)
 	}
+	owned := false
+	allowed := map[string]bool{sidSystem: true, sidAdministrators: true}
 	for _, sid := range mine {
+		allowed[sid] = true
 		if sid == owner {
-			return nil
+			owned = true
 		}
 	}
-	return fmt.Errorf("runtime directory %s is owned by %s, not the current user", d, owner)
+	if !owned {
+		return fmt.Errorf("runtime directory %s is owned by %s, not the current user", d, owner)
+	}
+	return checkDACL(d, dacl, allowed)
 }
 
 func createPrivateDir(d string) error {
@@ -127,19 +162,62 @@ func createPrivateDir(d string) error {
 	return nil
 }
 
-func ownerSID(path string) (string, error) {
+func ownerAndDACL(path string) (owner string, dacl uintptr, sd uintptr, err error) {
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
-		return "", err
+		return "", 0, 0, err
 	}
-	var owner *syscall.SID
-	var sd uintptr
-	if rc, _, _ := procGetNamedSecurityInfoW.Call(uintptr(unsafe.Pointer(p)), seFileObject, ownerSecurityInformation,
-		uintptr(unsafe.Pointer(&owner)), 0, 0, 0, uintptr(unsafe.Pointer(&sd))); rc != 0 {
-		return "", syscall.Errno(rc)
+	var ownerPtr *syscall.SID
+	if rc, _, _ := procGetNamedSecurityInfoW.Call(uintptr(unsafe.Pointer(p)), seFileObject,
+		ownerSecurityInformation|daclSecurityInformation,
+		uintptr(unsafe.Pointer(&ownerPtr)), 0, uintptr(unsafe.Pointer(&dacl)), 0, uintptr(unsafe.Pointer(&sd))); rc != 0 {
+		return "", 0, 0, syscall.Errno(rc)
 	}
-	defer procLocalFree.Call(sd)
-	return owner.String()
+	owner, err = ownerPtr.String()
+	if err != nil {
+		procLocalFree.Call(sd)
+		return "", 0, 0, err
+	}
+	return owner, dacl, sd, nil
+}
+
+// checkDACL refuses a directory whose DACL grants access to any principal
+// outside allowed (the current user, the token's default owner, SYSTEM, and
+// BUILTIN\Administrators), matching the Unix path's refusal of unsafe modes.
+func checkDACL(d string, dacl uintptr, allowed map[string]bool) error {
+	if dacl == 0 {
+		return fmt.Errorf("runtime directory %s has a null DACL (grants access to everyone)", d)
+	}
+	var info aclSizeInformation
+	if r, _, err := procGetAclInformation.Call(dacl, uintptr(unsafe.Pointer(&info)),
+		unsafe.Sizeof(info), aclSizeInformationClass); r == 0 {
+		return fmt.Errorf("runtime directory %s: read DACL size: %w", d, err)
+	}
+	for i := uint32(0); i < info.AceCount; i++ {
+		var hdr *aceHeader
+		if r, _, err := procGetAce.Call(dacl, uintptr(i), uintptr(unsafe.Pointer(&hdr))); r == 0 {
+			return fmt.Errorf("runtime directory %s: read ACE %d: %w", d, i, err)
+		}
+		switch hdr.AceType {
+		case accessAllowedAceType:
+			if hdr.AceSize < uint16(unsafe.Sizeof(accessAllowedAce{})) {
+				return fmt.Errorf("runtime directory %s: malformed ACE %d in DACL", d, i)
+			}
+			ace := (*accessAllowedAce)(unsafe.Pointer(hdr))
+			sid, err := (*syscall.SID)(unsafe.Pointer(&ace.SidStart)).String()
+			if err != nil {
+				return fmt.Errorf("runtime directory %s: read ACE %d SID: %w", d, i, err)
+			}
+			if !allowed[sid] {
+				return fmt.Errorf("runtime directory %s has unsafe DACL: grants access to %s", d, sid)
+			}
+		case accessDeniedAceType:
+			// Denying access never widens permissions.
+		default:
+			return fmt.Errorf("runtime directory %s has unsupported ACE type %d in DACL", d, hdr.AceType)
+		}
+	}
+	return nil
 }
 
 func userSID() (string, error) {
