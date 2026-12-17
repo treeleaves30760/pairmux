@@ -424,6 +424,9 @@ func TestCommandHookWindows(t *testing.T) {
 	if _, err := exec.LookPath("powershell.exe"); err != nil {
 		t.Skip("powershell.exe not available")
 	}
+	// The limit is for the runner, not for the hook: a cold powershell.exe
+	// on the Windows ARM64 runner has taken longer than 30 seconds to start.
+	const limit = 3 * time.Minute
 	dir := t.TempDir()
 	out := filepath.Join(dir, "out.txt")
 	canary := filepath.Join(dir, "pwned")
@@ -432,7 +435,7 @@ func TestCommandHookWindows(t *testing.T) {
 	msg := NewMessage("devbox", []Summoned{{Path: hostile, Cwd: `C:\src\shop-api`, Attach: "pairmux attach " + hostile}})
 	tg := mustTarget(t, "cmd Set-Content -LiteralPath $env:PMX_HOOK_OUT -Encoding ascii -Value "+
 		"($env:PAIRMUX_NOTIFY_TERMINALS + '|' + $env:PAIRMUX_NOTIFY_PROJECTS + '|' + $env:PAIRMUX_NOTIFY_HOST)")
-	res := Send(context.Background(), []Target{tg}, msg, 30*time.Second)
+	res := Send(context.Background(), []Target{tg}, msg, limit)
 	if !res[0].OK {
 		t.Fatalf("result = %+v", res[0])
 	}
@@ -447,7 +450,7 @@ func TestCommandHookWindows(t *testing.T) {
 		t.Fatalf("hook saw %q, want %q", got, want)
 	}
 
-	res = Send(context.Background(), []Target{mustTarget(t, "cmd exit 3")}, sampleMessage(), 30*time.Second)
+	res = Send(context.Background(), []Target{mustTarget(t, "cmd exit 3")}, sampleMessage(), limit)
 	if res[0].OK || res[0].Err != "command exited with status 3" {
 		t.Fatalf("failing hook = %+v", res[0])
 	}
