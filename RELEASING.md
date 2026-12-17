@@ -364,6 +364,43 @@ and `install.ps1`), so the website was not rebuilt. No tag or artifact was
 rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
 the release 2026-12-02, the day it was published.
 
+**v1.13.1 published and accepted (2026-12-18).** Fixes only. A turn whose end
+the agent's CLI never reports no longer holds `wait --turn`, `ask` or a gather
+until the timeout: after 30 seconds of an unchanged screen the wait records
+`turn_quiet` and returns `stable` (PR #85, merge `aaa48ec`). It was found in
+use, when two Codex terminals reached their usage limit mid-turn and never
+reported an end, and was confirmed on those same two terminals with the fixed
+build. PR #84 (merge `7b2cbdf`) fixes eight defects found while the security
+pages were written. Both changes were written by one model and reviewed line by
+line by another before merging. The annotated tag is on merged-main commit
+`0a2b44d` (PR #86), whose
+[CI 50129874741](https://github.com/treeleaves30760/pairmux/actions/runs/50129874741), [Docs 50129874600](https://github.com/treeleaves30760/pairmux/actions/runs/50129874600) and
+[Tap credential 50129892346](https://github.com/treeleaves30760/pairmux/actions/runs/50129892346) runs passed before tagging. Locally, with
+Go 1.26.12, the packaging tests, `shellcheck`, the install and `uv` update
+tests, `goreleaser check` and a snapshot build of all nine assets passed on the
+release-preparation tree; `go test -race ./...` and the integration suite on
+both backends passed on `d72a41b`, whose tree is the one `main` had before the
+changelog-only preparation commit. `skills/pairmux/` is byte-identical to
+`pairmux-skills` main at `5c1620e`, published as v0.11.1.
+[Release run 50131488319](https://github.com/treeleaves30760/pairmux/actions/runs/50131488319) passed `validate`, `windows-smoke` and `publish` on its
+first attempt: nine GitHub assets, six PyPI wheels and the Homebrew cask (tap
+commit `4fb8bf8`). The release was published at 2026-12-17T19:04:31Z, which is
+2026-12-18 in the timezone the tagged `ChangeLog.md` dates it in. `gh
+attestation verify FILE --repo treeleaves30760/pairmux --signer-workflow
+treeleaves30760/pairmux/.github/workflows/release.yml --source-ref
+refs/tags/v1.13.1` passed for each of the nine downloaded release assets and
+each of the six wheels downloaded from PyPI.
+[Published-release acceptance 50134310722](https://github.com/treeleaves30760/pairmux/actions/runs/50134310722) was dispatched once PyPI's simple
+index listed all six wheels from the dispatching machine. Six of its seven jobs
+passed on the first attempt; `windows-native` failed one second into `uv tool
+install` with "there is no version of pairmux==1.13.1", because that runner was
+still served an older copy of the index. Rerunning only that job passed.
+Watching the index from one machine is therefore not enough either; PR #87
+makes `scripts/release-acceptance.py`, which every job runs before it installs,
+wait until its own runner sees every wheel. The manual clean-machine smoke
+tests of checklist step 7 were not run beyond what that workflow covers. No tag
+or artifact was rebuilt or overwritten after PyPI publication.
+
 **v1.13.0 published and accepted (2026-12-18).** One call briefs several agents
 and gathers every answer: `tell a,b`, `ask a,b` and `wait a,b --turn --all`
 (PR #80, merge `33732f9`). The approval policy covers `send --hex` and keys that
