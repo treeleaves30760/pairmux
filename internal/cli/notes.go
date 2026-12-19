@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
-	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/journal"
@@ -15,6 +17,12 @@ import (
 // Notes: messages a human (or another agent) leaves for the agent driving a
 // terminal, and when that agent counts as having seen them.
 
+// A command dispatched inside the TUI writes to a buffer. It must never
+// compete with the TUI for input, even though the process has a terminal.
+var noteInput = func(c *Ctx) (io.Reader, bool) {
+	return os.Stdin, c.Stdout == os.Stdout && isTTY() && stdinIsTTY()
+}
+
 // cmdNote records a human message for the agent driving a terminal. The agent
 // sees it in the notes field of its next run/peek envelope (or via wait --human).
 func (c *Ctx) cmdNote(args []string) int {
@@ -22,7 +30,13 @@ func (c *Ctx) cmdNote(args []string) int {
 	if err != nil {
 		return c.usage(noteUsage, err.Error())
 	}
-	if len(pos) < 2 {
+	var input io.Reader
+	if len(pos) == 1 {
+		if r, ok := noteInput(c); ok {
+			input = r
+		}
+	}
+	if len(pos) < 2 && input == nil {
 		if isNotifyAction(pos0(pos)) && !c.terminalExists(pos[0]) {
 			return c.usage(noteUsage, notifyMixupHint(pos[0]))
 		}
@@ -50,17 +64,36 @@ func (c *Ctx) cmdNote(args []string) int {
 		}
 		return c.muxErr(err)
 	}
-	j, err := journal.Open(term.Dir)
-	if err != nil {
-		return c.fail(output.CodeInternal, err.Error(), "")
+	if input != nil {
+		prompt := c.Stdout
+		if c.JSON {
+			prompt = os.Stderr // keep the one-line JSON reply intact
+		}
+		fmt.Fprintf(prompt, "note for the agent driving %s: ", c.callerName(name))
+		line, err := bufio.NewReader(input).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return c.fail(output.CodeInternal, "read note: "+err.Error(), "pairmux note "+name)
+		}
+		text = strings.TrimRight(line, "\r\n")
+		if text == "" {
+			return c.emit(output.Envelope{Status: "cancelled", Terminal: name, Output: "no note recorded"})
+		}
 	}
-	if err := j.AppendEvent(core.Event{Type: core.EvNote, Text: text}); err != nil {
+	if err := appendNote(term.Dir, text); err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
 	return c.emit(output.Envelope{
 		Status: "noted", Terminal: name,
 		Next: []string{"the agent sees this note in its next run/peek, or as output from pairmux wait " + name + " --human"},
 	})
+}
+
+func appendNote(dir, text string) error {
+	j, err := journal.Open(dir)
+	if err != nil {
+		return err
+	}
+	return j.AppendEvent(core.Event{Type: core.EvNote, Text: text})
 }
 
 // pos0 is the first positional, or "".
@@ -90,46 +123,27 @@ func notifyVerb(action string) string {
 	return "configure"
 }
 
-// lastActedOn returns when the agent last did something to this terminal:
-// finished a command, or delivered input to one. Notes older than that have
-// been answered.
+// lastActionIndex returns the last journal position at which the driver
+// acted, or -1 if it never has. Only notes and turns after it can be
+// unanswered. Timestamps can tie or go backwards, and concurrent writers
+// can timestamp events in a different order from their appends.
 //
-// EvSent belongs here for the terminals that never finish a command at all. A
-// pane holding a long-lived program — a pager, an editor, another agent's
-// terminal UI — is driven entirely by send, so its last EvCmdEnd is from
-// whatever launched the program, if there ever was one. Without send as a
-// boundary a note stays unseen for the life of the terminal, and every wait
-// after the first returns it again instantly.
-//
-// EvApproval counts for the same reason: a command held for approval returns
-// the unseen notes in its reply, and the wait --human it then teaches must
-// block for the decision rather than hand those notes back. Pure: unit-tested
-// directly.
-func lastActedOn(evs []core.Event) time.Time {
-	var last time.Time
-	for _, ev := range evs {
-		switch ev.Type {
+// A long-lived program may only receive sends, with no completed commands.
+// A request held for approval also returns the unseen notes to the caller,
+// so its next wait should see the decision, not those same notes again.
+func lastActionIndex(evs []core.Event) int {
+	for i := len(evs) - 1; i >= 0; i-- {
+		switch evs[i].Type {
 		case core.EvCmdEnd, core.EvSent, core.EvApproval:
-			if ev.TS.After(last) {
-				last = ev.TS
-			}
+			return i
 		}
 	}
-	return last
+	return -1
 }
 
-// unseenNotes returns the texts of EvNote events recorded after the agent last
-// acted on the terminal — human messages it has not had a chance to see. When
-// it has never acted, every note is unseen.
+// unseenNotes returns the notes recorded since the driver last acted.
 func unseenNotes(evs []core.Event) []string {
-	acted := lastActedOn(evs)
-	var notes []string
-	for _, ev := range evs {
-		if ev.Type == core.EvNote && (acted.IsZero() || ev.TS.After(acted)) {
-			notes = append(notes, ev.Text)
-		}
-	}
-	return notes
+	return noteTexts(evs[lastActionIndex(evs)+1:])
 }
 
 // readUnseenNotes is unseenNotes over the journal's current event log (best
@@ -143,10 +157,8 @@ func readUnseenNotes(j *journal.Journal) []string {
 	return unseenNotes(evs)
 }
 
-// notesBaseline returns the current event count and the unseen notes as of
-// now. cmdRun calls it before its settlement scan appends anything, so a note
-// that arrived while the previous command was unsettled cannot be eclipsed by
-// the settlement EvCmdEnd's fresh timestamp.
+// notesBaseline snapshots the event count and unseen notes before run or
+// wait appends a cmd_end that would mark those notes seen.
 func notesBaseline(j *journal.Journal) (eventCount int, notes []string) {
 	evs, err := j.Events()
 	if err != nil {
@@ -166,8 +178,12 @@ func notesArrivedSince(j *journal.Journal, baseline int) []string {
 	if baseline < 0 {
 		baseline = 0
 	}
+	return noteTexts(evs[baseline:])
+}
+
+func noteTexts(evs []core.Event) []string {
 	var out []string
-	for _, ev := range evs[baseline:] {
+	for _, ev := range evs {
 		if ev.Type == core.EvNote {
 			out = append(out, ev.Text)
 		}

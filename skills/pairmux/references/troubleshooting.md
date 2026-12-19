@@ -5,7 +5,10 @@ usually tells you the fix — read it first.
 
 ## E_BUSY — the terminal is taken
 
-Two causes, same code:
+**`tell` or `ask` found a busy agent** (v1.12.0+). Check `pairmux peek worker --screen`.
+For a turn in progress, use `pairmux wait worker --turn`. For a permission prompt, resolve it
+first. Use `--steer` only for deliberate input into the current turn. Claude Code can interpret
+text at a permission prompt as a refusal with feedback. Other causes of `E_BUSY` follow.
 
 **A command is still running** — you tried a second `run` (or `run` while a prior command is going):
 ```json
@@ -19,16 +22,109 @@ Fix: `peek` to see what's running, then `wait` for it to finish — or open a **
 {"schema":"pairmux.v1","ok":false,"status":"error","error":{"code":"E_BUSY","message":"another writer holds the lock: … held by pid 22018 …","hint":"pairmux peek build"}}
 ```
 **An approval request is pending** (v1.8.0+) — the terminal holds a command the human's policy
-stopped; every `run`/`send --text` there is refused until a human decides:
+stopped. Until a decision, `run`, `send --text`, `send --hex`, `tell` and `ask` there return `E_BUSY`.
+So do `--enter` and key lists containing `Enter`, `KPEnter`, `C-m` or `C-j`. Other named keys
+such as `C-c` still work.
 ```json
 {"schema":"pairmux.v1","ok":false,"status":"error","next":["pairmux wait sh --human --notify --timeout 600s   # wait for the human's decision; do not retry"],"error":{"code":"E_BUSY","message":"an approval request is already pending on sh: git push --force origin main","hint":"…"}}
 ```
 Follow `next`: block on the handoff wait. Do not retry, and do not run the held command in another
 terminal or your own shell. See [collaboration.md](collaboration.md#approval-holds).
 
-`E_BUSY` returns **immediately** — pairmux never queues. Inspect `ls`/`peek`/`log`, then use an
+On `E_BUSY`, pairmux does not queue the task. Inspect `ls`/`peek`/`log`, then use an
 appropriate blocking wait (`--done --idle 800` for the current shell command) or another terminal.
 Do not build a sleep/retry polling loop. `ls` shows the holder pid inline.
+
+## Some workers are missing from a gather
+
+Read every `results` row, even on `ok:false`. Never resend the list. A delivery error,
+`pasted` or `pending-approval` has its own recovery steps. For an interrupted `ask` or
+`wait --all`, save completed answers and follow `next` for only the `waiting` workers.
+Handle `blocked` separately and resume that worker after the decision. A turn gather also
+stops for `pending-approval`. Follow that row's `--human` hint. If a `tell` or `ask` row has
+both `pending-approval` and `E_BUSY`, the original request is still pending and the new
+message was refused there. On `turn-failed` or `dead` inspect the affected terminal first.
+
+If `tell` or `ask` cannot record the paste before submission, it withholds Enter and returns
+`E_INTERNAL` for that worker. Inspect `pairmux peek NAME --screen` first. Do not paste again.
+Check `next` on each row for journal warnings, including on `pasted` and `done`. If a command's
+completion could not be recorded, another wait can report the same result.
+
+If the wait fails, save the completed answers. A `waiting` row with an `error` still
+needs a wait. A failure to list the layer can leave the original `sent` or `delivered`
+rows in place. Follow the outer `next` without sending again.
+
+Use one comma list for `tell` or `ask`, as in `tell a,b --file brief.md`. If
+`pairmux wait --help` lacks `--all`, send one `tell` per worker and collect answers
+with `wait a,b --turn`, dropping each name as it answers.
+
+## `pasted` — Enter was withheld (v1.12.0+)
+
+`tell` or `ask` could not see the paste appear. Run `pairmux peek worker --screen`. If the
+message is waiting in the input box, use `pairmux send worker --enter` once, then
+`pairmux wait worker --turn`. Otherwise check for a startup menu or dialog before retrying.
+
+## `blocked` — the worker needs a decision (v1.12.0+)
+
+Check `output` if present and `pairmux peek worker --screen`. Answer only an authorised prompt or use
+`pairmux wait worker --human --notify`. Resume `wait worker --turn` after the decision. If a
+human refused a Claude Code request in the pane, the block can outlive the prompt. Confirm
+the composer is ready before sending the next task with `tell worker --steer "…"`.
+
+Codex 0.177.3+ with native hooks reports a permission request as `blocked`. Approval lets it
+resume. Refusal or pressing Esc during the turn returns `turn-failed` with `interrupted` in
+`next` and leaves the agent idle. On `timeout`, check for an unreported dialog with
+`pairmux peek worker --screen`. Older or unknown versions, Windows, launches through `alc`
+and explicit `-c hooks.*` overrides get only turn ends through `notify`.
+
+## Codex shows “Hooks need review” at startup
+
+Choose **Continue without trusting**. Turn ends still arrive through `notify`. Set
+`PAIRMUX_CODEX_HOOKS=notify` before the next `new` to use only those notifications.
+For that run, pairmux normally marks only its own five hooks as reviewed. It writes nothing
+to `config.toml`, and a future Codex version may check those reviews differently.
+
+## `stable` from a terminal with active hooks (v1.13.1+)
+
+The agent's CLI said a turn started but never said it ended, and the text on its screen then did
+not change for 30 seconds. Codex does this when it withholds its final message or reaches its
+usage limit. pairmux records `turn_quiet`, answers `status: stable` and sets `agent.state` to
+`idle`. What you have is the screen, not the agent's message: with `ask` it is in `output`,
+otherwise run `pairmux peek worker --screen`. Read it before deciding.
+
+- Usually the agent has stopped. Send the next message normally with `tell` or `ask`.
+- If the screen shows it still working, do not repeat `wait --turn` in a loop: it answers `stable`
+  at once until you send something. Run `pairmux wait worker --stable 10000`, then `wait --turn`
+  again. A real turn end that arrives late is recorded and returned as `turn-end`.
+- `PAIRMUX_TURN_QUIET=2m` on the waiting command lengthens the 30 seconds for a CLI whose screen
+  can sit still that long.
+
+## `hooks: none` — no turn events (v1.12.0+)
+
+Read `new`'s `next`. Check `--no-agent-hooks`, `PAIRMUX_AGENT_HOOKS=0`, `--bare` without
+`--agent-hooks`, and conflicting settings such as a per-run Codex `notify` or agy `statusLine`.
+With `--bare --agent-hooks`, pairmux only adds flags and leaves the host's arguments and
+the files they name untouched. A bare agy launch with `--settings` therefore gets no hooks.
+Claude Code hooks need 2.1.76 or newer. They load from a separate `--plugin-dir` in the
+terminal's state directory, so keep your `--settings` flag. With no `agent` field, try a direct
+`new --name worker -- claude` launch in a fresh terminal. For the current terminal, `wait --turn`
+uses 2 s of screen stability. Inspect `peek worker --diff` or tune `wait worker --stable 1500`.
+A quiet screen alone cannot establish success.
+
+## `ask`, `tell` or `wait --turn` is unknown — CLI older than v1.12.0
+
+Type the message and press Enter as **two calls**. One `send --text … --enter` arrives as a single
+burst: Codex keeps it in the input box, and so does Claude Code for long or multi-line text.
+
+```bash
+pairmux send worker --text "Read ./brief.md and do what it says."   # one line; a long task goes in a file
+pairmux send worker --key Enter
+pairmux peek worker --screen                    # the input box is empty and the agent is working
+pairmux wait worker --stable 2000 --timeout 30s
+```
+
+On `timeout` with a spinner showing, wait again. `stable` means the screen stopped changing, not
+that the task is done: read the answer on screen. Or upgrade (`pairmux --version`).
 
 ## A hung / stuck command
 
@@ -136,9 +232,10 @@ journal secrecy. Never put credentials in notes. See [collaboration.md](collabor
 
 ## A note from inside a pane says E_NO_TERMINAL or wakes the wrong waiter
 
-`PAIRMUX_SOCKET` inside the pane is its child layer, not its owner. Use `pairmux report "turn complete"`,
-which writes to the pane's own row in the owner's layer; its coordinator waits with
-`pairmux wait worker --note`. See [the runnable recipe](collaboration.md#reporting-from-inside-a-pane).
+Inside the pane, `PAIRMUX_SOCKET` points to its child layer. For an unsolicited update, use
+`pairmux report "The API schema changed"`. It leaves a note on the worker's row in the owner's
+layer. The owner uses `pairmux wait worker --note` for that update and `wait worker --turn` for
+the agent's answer. See [the runnable recipe](collaboration.md#reporting-from-inside-a-pane).
 
 ## E_SCOPE — a layer outside your scope
 
@@ -152,8 +249,8 @@ your owner for anything else with `pairmux report "..."`. Do not unset `PAIRMUX_
 
 `E_POLICY`: the human's approval policy refused the command with a `deny` rule (the message gives the
 reason), refused `new --cmd` because a rule matched it (open a shell terminal and `run` it there, which
-can be held for approval), or the policy file is unreadable/malformed — then every `run` and
-`send --text` fails until the human fixes it. `E_HUMAN_ONLY`: `approve` or `notify add` ran from an
+can be held for approval), or the policy file is unreadable/malformed. A broken file stops every
+[gated command](collaboration.md#approval-holds) until the human fixes it. `E_HUMAN_ONLY`: `approve` or `notify add` ran from an
 agent context. In every case tell the human and change approach; never edit the policy, unset agent
 variables, or run the command through another route.
 
@@ -161,6 +258,10 @@ variables, or run the command through another route.
 
 The installed pairmux is older than v1.8.0. Fall back: `wait --stable` → `wait --idle` or a future
 `--pattern`; `peek --diff` → `peek --screen`. Do not update pairmux yourself mid-task.
+
+`unknown flag --until`: older than v1.14.0. Fall back: `ask` or `wait NAME --turn` without it, read
+the message, and run `wait NAME --turn` again for as long as the message lacks the line you asked
+for and the agent is still working (`peek NAME --screen`).
 
 ## `wait --stable` never returns `stable`
 
@@ -193,7 +294,10 @@ length limit.
 directory" / "too deep" / "unsafe runtime directory" / permission error means: set `PAIRMUX_TMPDIR`
 to a short writable directory you own and retry (socket paths are limited to about 100 bytes; pairmux
 refuses a directory another user owns or can reach). If the server "did not start",
-read `<socket>.log` in that directory (the error names it) and run `pairmux doctor`.
+run `pairmux doctor` for the current log and any archived crash log (`server_logs.current` and
+`server_logs.previous`). A clean exit normally removes the current log. The next start after a
+crash saves the last 1 MiB as `<socket>.log.1`. If archiving fails, startup continues with a
+warning and keeps the current log, trimming it to the newest 2 MiB if it exceeds 4 MiB.
 
 Keep the same `PAIRMUX_BACKEND`, `PAIRMUX_TMPDIR`/`TMUX_TMPDIR`, `PAIRMUX_SOCKET`, and
 `PAIRMUX_STATE_DIR` in every process that needs to share a terminal.
@@ -262,8 +366,9 @@ shows total retained bytes and the largest terminals.
 ## Sentinel mode / `--cmd` terminals
 
 A terminal created with `--cmd` reports `mode:"sentinel"` but is a **program**, not a shell:
-`run` and `wait --done` return `E_BAD_ARGS`. Use `send`/`peek`, `--idle`, future `--pattern`, or a
-`--note` the program leaves with `pairmux report`. Its exit is `dead`, not `done`.
+`run` and `wait --done` return `E_BAD_ARGS`. For a coding agent use `ask` or `tell` and `wait --turn`
+(v1.12.0+). For other programs use `send`/`peek`, `--idle`, a future `--pattern` or an explicit
+`report` with `wait --note`. Program exit gives `dead`.
 
 An unknown interactive **shell**, or a shell whose OSC 133 probe failed, can also report `sentinel`.
 There, injected markers still support `run`/`--done`: POSIX-like shells carry `$?`, Fish uses `$status`,

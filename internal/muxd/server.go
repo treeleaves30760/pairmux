@@ -208,13 +208,19 @@ func Serve(socket string) error {
 		return err // nil: another server owns the endpoint
 	}
 	defer lockFile.Close()
-	truncateLog()
+	logPath := filepath.Join(dir, base+".log")
+	keepLog := false
+	if stdioIsLog {
+		if err := rotateLog(logPath, os.Stderr); err != nil {
+			keepLog = true // it may still contain the only copy of the crash
+			log.Printf("muxd: warning: could not preserve previous server log: %v", err)
+		}
+	}
 	_ = os.Remove(path) // a stale socket from a server that died
-	ln, err := net.Listen("unix", path)
+	ln, err := listenSocket(path)
 	if err != nil {
 		return fmt.Errorf("muxd: listen %s: %w", path, err)
 	}
-	_ = os.Chmod(path, 0o600)
 
 	s := &Server{
 		socket:     socket,
@@ -234,8 +240,9 @@ func Serve(socket string) error {
 	s.shutdown()
 	s.drainConns()
 	_ = os.Remove(path)
-	// A clean exit leaves nothing behind, so endpoints that come and go —
-	// nested layers, doctor probes, tests — do not accumulate files. The lock
+	// A clean exit normally removes the log, so endpoints that come and go —
+	// nested layers, doctor probes, tests — do not accumulate files. A previous
+	// crash log (.log.1) survives clean restarts. The lock
 	// file is removed while still held; acquireEndpointLock re-checks that the
 	// path still names the file it locked, so this cannot admit two servers.
 	//
@@ -245,14 +252,16 @@ func Serve(socket string) error {
 	// possibly the socket while a client connects. The deletes are not retried
 	// here (a successor may keep the file open for its whole life); the file
 	// stays, unlocked or unused. That is harmless: the next server takes the
-	// lock file over, removes a stale socket before it listens and truncates
+	// lock file over, removes a stale socket before it listens and rotates
 	// the log, and clients read a socket nobody listens on as no server. A
 	// KillServer that stopped this server removes what is left (waitGone);
 	// after an idle exit it stays until the endpoint's next server exits.
 	if stdioIsLog {
 		releaseLog()
 	}
-	_ = os.Remove(filepath.Join(dir, base+".log"))
+	if !keepLog {
+		_ = os.Remove(logPath)
+	}
 	_ = removeHeldLock(lockFile, lockPath) // see above: may fail on Windows
 	return nil
 }
@@ -529,6 +538,8 @@ func (s *Server) handle(req request) response {
 		return response{OK: true}
 	case opSendBytes:
 		return p.sendBytes(req)
+	case opSendPaste:
+		return p.sendPaste(req)
 	case "capture":
 		p.mu.Lock()
 		text := p.scr.Capture(req.History)
@@ -616,7 +627,10 @@ func (s *Server) newWindow(req request, hold bool) response {
 	s.nextID++
 	s.mu.Unlock()
 
-	env := append([]string(nil), req.Env...)
+	// Always allocate a non-nil slice so an empty bare environment stays empty
+	// rather than falling back to the server's environment in exec.Cmd.
+	env := make([]string, len(req.Env), len(req.Env)+1)
+	copy(env, req.Env)
 	if !req.Bare {
 		env = append(env, BuiltinPaneEnv+"="+s.socket+"/"+id)
 	}

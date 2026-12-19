@@ -2,14 +2,18 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/approval"
+	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/journal"
 	"github.com/treeleaves30760/pairmux/internal/mux"
+	"github.com/treeleaves30760/pairmux/internal/screen"
 	"github.com/treeleaves30760/pairmux/internal/state"
 )
 
@@ -192,6 +196,32 @@ type countingMux struct {
 
 func (f *countingMux) CapturePane(string, int) (string, error) { f.captures++; return "x\n", nil }
 
+func TestPeekDiffNoLogUsesLiveScreen(t *testing.T) {
+	var buf bytes.Buffer
+	c := builtinCtx(t, &buf, "t")
+	c.Mux = &countingMux{fakeBuiltin: *c.Mux.(*fakeBuiltin)}
+	j, err := journal.Open(c.terminalDir("t"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.WriteMeta(core.Meta{Name: "t", PaneID: "%0", Socket: c.Mux.SocketName(), NoLog: true}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		buf.Reset()
+		if rc := c.cmdPeek([]string{"t", "--diff", "--as", "agent"}); rc != 0 {
+			t.Fatal(buf.String())
+		}
+		e := decode(t, &buf)
+		if strings.TrimSpace(e.Output) != "x" || strings.Contains(strings.Join(e.Next, " "), "--diff") {
+			t.Errorf("want a normal live screen: %s", buf.String())
+		}
+		if _, err := os.Stat(filepath.Join(j.Dir, screen.BaselineDir)); !os.IsNotExist(err) {
+			t.Fatalf("no-log peek created a baseline directory: %v", err)
+		}
+	}
+}
+
 // TestStableHeldDuringApproval: --stable does not sample (and so cannot fire)
 // while a command is pending approval on the terminal or while the wait is
 // following an approved run; it samples again, from a fresh clock, after.
@@ -236,7 +266,7 @@ func TestWaitRetryHintAllConditions(t *testing.T) {
 	flags := append(retryFlags(seen, "900", "ready|done", true, true, true, true),
 		stableRetryFlags(seen, "1500", "-1", "[0-9]+")...)
 	got := waitRetryHint([]string{"a", "b"}, flags, retryTimeout(time.Minute, true))
-	want := "pairmux wait a,b --idle 900 --pattern 'ready|done' --done --note --human --notify --stable 1500 --ignore-rows -1 --ignore '[0-9]+' --timeout 5m0s"
+	want := "pairmux wait a,b --idle 900 --pattern 'ready|done' --done --note --human --notify --stable 1500 --ignore-rows -1 --ignore '[0-9]+' --timeout 5m"
 	if got != want {
 		t.Fatalf("hint\n got %q\nwant %q", got, want)
 	}

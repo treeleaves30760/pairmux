@@ -1,6 +1,6 @@
 // Package policy reads pairmux's approval policy: rules that decide whether a
-// command an agent hands to `run` (or text it hands to `send --text`) goes to
-// the terminal, waits for a human's approval, or is refused.
+// command or input an agent hands to pairmux goes to the terminal, waits for
+// a human's approval, or is refused.
 //
 // It is a guardrail for cooperating agents, not a sandbox. The agent runs as
 // the same user as the person who wrote the rules: it can run the command
@@ -211,9 +211,10 @@ const Starter = `# pairmux approval policy — see https://pairmux-docs.treeleav
 #   deny   refuse it outright
 #   allow  let it through when the regexp matches the WHOLE command
 # First matching rule wins. Regexps are Go RE2; (?i) makes one case-insensitive.
-# Matched against the command given to pairmux run and the text given to
-# pairmux send --text — nothing else. This is a guardrail for cooperating
-# agents, not a sandbox: an agent can run a command through its own shell.
+# Checks run, send --text, printable lines in send --hex, tell, ask and the
+# program command in new. A guardrail for cooperating agents, not a sandbox.
+# Named keys are not matched. Pending requests block submit keys too.
+# An agent can still split a command across calls.
 
 # git: rewriting a shared branch's history.
 ask   \bgit\b.*\bpush\b.*(\s--force(-with-lease)?\b|\s-[a-zA-Z]*f[a-zA-Z]*(\s|$)|\s\+[^\s+])  #force push rewrites remote history

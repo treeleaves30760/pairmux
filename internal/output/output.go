@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -51,15 +52,56 @@ const (
 type Approval struct {
 	ID          string `json:"id,omitempty"`
 	Kind        string `json:"kind,omitempty"`    // run or send
-	Command     string `json:"command,omitempty"` // the exact text held back
+	Command     string `json:"command,omitempty"` // held text or readable rendering of --hex
 	Action      string `json:"action,omitempty"`  // ask, deny or allow
 	Rule        string `json:"rule,omitempty"`    // the matching regexp as written
 	Reason      string `json:"reason,omitempty"`
 	Source      string `json:"source,omitempty"` // policy file:line
 	RequestedAt string `json:"requested_at,omitempty"`
 	Requester   string `json:"requester,omitempty"`
+	// Input is a quoted preview of a held send, including submit bytes,
+	// ordered keys and any final --enter. Command keeps its original value.
+	Input   string   `json:"input,omitempty"`
+	Keys    []string `json:"keys,omitempty"`
+	Enter   bool     `json:"enter,omitempty"`
+	Submits bool     `json:"submits,omitempty"`
 	// CmdID is the command number an approved run was started as (approve).
 	CmdID int `json:"cmd_id,omitempty"`
+}
+
+// Display returns what the approver will send or run.
+func (a *Approval) Display() string {
+	if a.Input != "" {
+		return ApprovalPreview(a.Input)
+	}
+	return ApprovalPreview(a.Command)
+}
+
+// AgentInfo describes the coding agent a terminal was started on (new
+// recognised claude, codex or agy in its argv).
+type AgentInfo struct {
+	// Tool is the agent CLI: claude, codex or agy.
+	Tool string `json:"tool"`
+	// Hooks is active when this run reports its turns to pairmux (wait
+	// --turn and ask then end on the agent's own word), none when it does
+	// not and they fall back to the screen holding still.
+	Hooks string `json:"hooks"`
+	// State is working, idle or blocked (waiting for a permission), from
+	// what the agent's CLI last said; omitted before it has said anything,
+	// without hooks, and for a dead terminal.
+	State string `json:"state,omitempty"`
+}
+
+// Label is the agent as one word group for a listing: "claude working",
+// "codex" before it has reported, "agy, no hooks".
+func (a *AgentInfo) Label() string {
+	switch {
+	case a.State != "":
+		return a.Tool + " " + a.State
+	case a.Hooks != "active":
+		return a.Tool + ", no hooks"
+	}
+	return a.Tool
 }
 
 // TruncInfo describes an output that Render truncated and how to fetch the rest.
@@ -95,6 +137,8 @@ type TerminalRow struct {
 	// Held: a live terminal created with new --hold-output whose output is
 	// still held (omitted otherwise).
 	Held bool `json:"held,omitempty"`
+	// Agent is the coding agent the terminal was started on, if any.
+	Agent *AgentInfo `json:"agent,omitempty"`
 }
 
 // EventsSchemaID names the line format of `pairmux events`. It is versioned
@@ -119,7 +163,7 @@ type Event struct {
 	// Terminals is the full listing, on snapshot only.
 	Terminals []TerminalRow `json:"terminals,omitempty"`
 	// Changes names the fields that changed, on changed only: status,
-	// current_cmd, lock_holder, notes, child_socket, mode, approval.
+	// current_cmd, lock_holder, notes, child_socket, mode, approval, agent.
 	Changes []string `json:"changes,omitempty"`
 	// From is the previous status, on changed when status is among Changes.
 	From string `json:"from,omitempty"`
@@ -170,6 +214,12 @@ type ErrInfo struct {
 	Hint    string `json:"hint,omitempty"`
 }
 
+// ServerLogs lists existing built-in server logs for doctor's endpoint.
+type ServerLogs struct {
+	Current  string `json:"current,omitempty"`
+	Previous string `json:"previous,omitempty"`
+}
+
 // Envelope is the pairmux.v1 response. Schema and OK are always present; every
 // other field is omitted when empty. Next is always populated for non-final
 // states and for errors so an agent always has a concrete next step.
@@ -184,6 +234,7 @@ type Envelope struct {
 	Output     string        `json:"output,omitempty"`
 	Truncated  *TruncInfo    `json:"truncated,omitempty"`
 	Terminals  []TerminalRow `json:"terminals,omitempty"`
+	Results    Results       `json:"results,omitempty"`  // wait --all and multi-terminal tell/ask, in caller order
 	Notes      []string      `json:"notes,omitempty"`    // human messages (pairmux note) the agent hasn't seen
 	Events     []Event       `json:"events,omitempty"`   // fleet changes (events --wait)
 	Approval   *Approval     `json:"approval,omitempty"` // approval request or policy match
@@ -202,7 +253,38 @@ type Envelope struct {
 	Held bool `json:"held,omitempty"`
 	// Server is what kill --all --server did to the endpoint's multiplexer
 	// server: "stopped" (it is gone) or "not_running" (there was none).
-	Server string `json:"server,omitempty"`
+	Server     string      `json:"server,omitempty"`
+	ServerLogs *ServerLogs `json:"server_logs,omitempty"`
+	// Agent is the coding agent the terminal was started on, if any (new,
+	// tell, ask).
+	Agent *AgentInfo `json:"agent,omitempty"`
+	// Until is "matched" or "unmatched" on a turn-end reply when --until
+	// was given; omitted otherwise.
+	Until string `json:"until,omitempty"`
+	// RoutineNextStart and RoutineNextCount locate the routine turn-end hints
+	// inside Next so plain-text gather output drops that pair regardless of
+	// how many lead lines were prepended before it. Never serialized to JSON.
+	RoutineNextStart int `json:"-"`
+	RoutineNextCount int `json:"-"`
+}
+
+// Results reuses the per-terminal fields of a single reply. Only the
+// enclosing command has a schema and an exit outcome. On a row, check Error.
+type Results []Envelope
+
+func (rows Results) MarshalJSON() ([]byte, error) {
+	// The two shallow, empty fields shadow their embedded counterparts
+	// for JSON only. All other fields retain the single-reply encoding.
+	type row struct {
+		*Envelope
+		Schema string `json:"schema,omitempty"`
+		OK     bool   `json:"ok,omitempty"`
+	}
+	out := make([]row, len(rows))
+	for i := range rows {
+		out[i].Envelope = &rows[i]
+	}
+	return json.Marshal(out)
 }
 
 // Emit writes e to w. In JSON mode it writes one line of compact JSON followed by
@@ -254,8 +336,9 @@ func Fail(w io.Writer, jsonMode bool, code, msg, hint string) int {
 func human(e Envelope) string {
 	var b strings.Builder
 
-	// Status line.
-	if e.Error != nil {
+	// Terminal-specific failures have their details on the affected
+	// row. A failure to list the whole layer has no such row.
+	if e.Error != nil && (len(e.Results) == 0 || e.Status == "error" && e.Terminal == "") {
 		b.WriteString("error")
 		if e.Error.Code != "" {
 			b.WriteString("  ")
@@ -307,6 +390,46 @@ func human(e Envelope) string {
 			b.WriteString("  duration=")
 			b.WriteString((time.Duration(*e.DurationMS) * time.Millisecond).String())
 		}
+		if e.Until != "" {
+			b.WriteString("  until=")
+			b.WriteString(e.Until)
+		}
+		b.WriteByte('\n')
+	}
+
+	// Keep recovery hints with the affected terminal. The aggregate
+	// repeats the leading terminal's hints for JSON callers. Print those
+	// once, then the command to wait on the outstanding workers.
+	for _, r := range e.Results {
+		promoted := r.Terminal == e.Terminal || e.Status == "timeout" && r.Error != nil
+		if promoted && len(e.Next) >= len(r.Next) && slices.Equal(e.Next[:len(r.Next)], r.Next) {
+			e.Next = e.Next[len(r.Next):]
+		}
+		// A normal turn with a message has two routine hints (check
+		// the answer, ask again). Drop that pair while keeping any
+		// lead lines prepended before it and any context after it.
+		if r.Status == "turn-end" && r.Output != "" {
+			if r.RoutineNextCount > 0 && r.RoutineNextStart >= 0 && r.RoutineNextStart+r.RoutineNextCount <= len(r.Next) {
+				r.Next = append(append([]string(nil), r.Next[:r.RoutineNextStart]...), r.Next[r.RoutineNextStart+r.RoutineNextCount:]...)
+			} else if r.RoutineNextCount == 0 && len(r.Next) >= 2 {
+				r.Next = r.Next[2:]
+			}
+		}
+		// Reserve the left margin for headers, even if the answer itself
+		// contains a blank line followed by a convincing status or header.
+		header, body, _ := strings.Cut(human(r), "\n")
+		if (r.Status == "waiting" || r.Status == "pending-approval") && r.Error != nil {
+			header = r.Status + "  terminal=" + r.Terminal + "  " + r.Error.Code
+		}
+		fmt.Fprintf(&b, "\n--- %s ---\n", header)
+		for line := range strings.Lines(body) {
+			if line != "\n" {
+				b.WriteString("  ")
+			}
+			b.WriteString(line)
+		}
+	}
+	if len(e.Results) != 0 && len(e.Next) != 0 {
 		b.WriteByte('\n')
 	}
 
@@ -345,19 +468,19 @@ func human(e Envelope) string {
 	}
 
 	// Approval block: the request (or policy match) the reply is about.
-	if a := e.Approval; a != nil {
+	if a := e.Approval; a != nil && len(e.Results) == 0 {
 		if a.Command != "" {
-			b.WriteString("command: " + a.Command + "\n")
+			b.WriteString("command: " + a.Display() + "\n")
 		}
 		if a.Rule != "" {
-			b.WriteString("rule:    " + a.Action + " " + a.Rule)
+			b.WriteString("rule:    " + ApprovalPreview(a.Action+" "+a.Rule))
 			if a.Source != "" {
-				b.WriteString("   (" + a.Source + ")")
+				b.WriteString("   (" + ApprovalPreview(a.Source) + ")")
 			}
 			b.WriteByte('\n')
 		}
 		if a.Reason != "" {
-			b.WriteString("reason:  " + a.Reason + "\n")
+			b.WriteString("reason:  " + ApprovalPreview(a.Reason) + "\n")
 		}
 	}
 
@@ -410,7 +533,7 @@ func human(e Envelope) string {
 
 	// Next hints. Fall back to the error's hint if Next was not populated.
 	next := e.Next
-	if len(next) == 0 && e.Error != nil && e.Error.Hint != "" {
+	if len(next) == 0 && len(e.Results) == 0 && e.Error != nil && e.Error.Hint != "" {
 		next = []string{e.Error.Hint}
 	}
 	if len(next) > 0 {
@@ -505,8 +628,11 @@ func writeTerminals(b *strings.Builder, rows []TerminalRow) {
 		if r.Held {
 			cmd += "  [held]"
 		}
+		if r.Agent != nil {
+			cmd += "  [" + r.Agent.Label() + "]"
+		}
 		if r.Approval != nil {
-			cmd += "  [approval: " + r.Approval.Command
+			cmd += "  [approval: " + r.Approval.Display()
 			if ago := approvalAge(r.Approval.RequestedAt, time.Now()); ago != "" {
 				cmd += ", requested " + ago + " ago"
 			}

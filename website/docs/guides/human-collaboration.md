@@ -12,7 +12,7 @@ than attach/detach itself, is the explicit hand-back signal.
 
 ## The three human commands
 
-- **`pairmux watch`** — a live dashboard of every terminal: status, lock holder, current command, last activity. Awaiting-input rows are flagged `!!`, dead rows `xx`. `Ctrl-C` quits.
+- **`pairmux watch`** — a live dashboard of every terminal: status, lock holder, current command, last activity. Awaiting-input rows are flagged `!!`, dead rows `xx`; in v1.12.0+ so is a coding agent stopped at a permission prompt, whose row ends in `[claude blocked]`. `Ctrl-C` quits.
 - **`pairmux attach [name]`** — from an interactive terminal, step into the live pane. Detach with
   `Ctrl-b d` on either backend. The command refuses a non-interactive stdin or stdout. What it opens
   depends on the [backend](../concepts.md#terminal-backends):
@@ -22,8 +22,8 @@ than attach/detach itself, is the explicit hand-back signal.
     separate named socket. A terminal created with `new --size` (v1.11.0+ on tmux) goes back to its
     own size once the last client has left.
   - **built-in:** your terminal attaches straight to the pane, with no session or window list and no
-    status bar, on the alternate screen so your own scrollback survives. `Ctrl-b d` detaches,
-    `Ctrl-b Ctrl-b` sends a literal `Ctrl-b`, and other keys after `Ctrl-b` are dropped. With no
+    status bar, on the alternate screen so your own scrollback survives. Press `Ctrl-b ?` for
+    [help](#keys-while-attached) or `Ctrl-b d` to detach. With no
     name it opens the only live terminal (several → `E_BAD_ARGS` listing them). It works inside tmux
     but refuses to attach a pane to itself. While you are attached the pane takes your terminal's
     size (with several humans, the latest attach or resize wins) and returns to its own size
@@ -42,7 +42,8 @@ than attach/detach itself, is the explicit hand-back signal.
     output, such as a filter that masks secrets: it receives the program's output as written and is
     never sent a redraw of the screen in its place (one synchronisation frame aside), with no prefix
     key. See [attach](../cli-reference.md#attach).
-- **`pairmux note <name> <text>`** — append a non-secret message. `run` and `peek` expose unseen notes
+- **`pairmux note <name> [text...]`** — append a non-secret message. Omit the text at an
+  interactive terminal to get a one-line prompt. `run` and `peek` expose unseen notes
   in `notes`; `wait --human` returns one as `status: human-done` with the note text in `output`.
 - **Subscribe** — `wait --done` blocks until the terminal's command finishes and reports its
   `exit_code`, whoever started it. Any number of agents can hold one at once. A command that `run`
@@ -61,6 +62,23 @@ pairmux watch — 15:15:04 — socket pairmux  (Ctrl-C to quit)
 !! review      awaiting-input  hooks  -      6s   printf 'Human approval [y/N] '; read answer
    dev        idle            hooks  -      1s   -
 ```
+
+## Keys while attached
+
+On the **built-in backend**, the hint disappears after four seconds or on your first keystroke.
+Press `Ctrl-b` for a short key list or `Ctrl-b ?` for help. From help, press `n` to write a note,
+`s` for the session manager, `r` to redraw, or `d` to detach. Any other key closes help. You can
+also use these keys directly after `Ctrl-b`. Press `Ctrl-b Ctrl-b` to send a literal `Ctrl-b`.
+
+On **tmux**, use the prefix shown in the status line. With the default bindings,
+`Ctrl-b ?` opens the pairmux menu. Choose `N` to leave a note, `d` to detach, or `?` for
+all tmux keys. If you rebound `?`, your binding stays in place.
+
+For example, after answering a prompt, press `Ctrl-b n` on the built-in backend or
+`Ctrl-b ? N` on tmux. Type `Signed in. Please continue.` and press Enter. The agent can
+see the note immediately, even before you detach. An empty line cancels. Keep secrets out
+of notes because the journal retains them. See [attach](../cli-reference.md#attach) for
+`--quiet`, `--stream` and `PAIRMUX_ATTACH_HINT`.
 
 ## The handoff story
 

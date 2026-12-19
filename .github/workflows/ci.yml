@@ -85,6 +85,9 @@ jobs:
           }
           Write-Host "install.ps1 parses clean with no analyzer findings"
 
+  govulncheck:
+    uses: ./.github/workflows/govulncheck.yml
+
   windows-installer:
     runs-on: windows-latest
     steps:

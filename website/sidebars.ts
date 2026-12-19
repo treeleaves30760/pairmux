@@ -5,8 +5,10 @@ import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
 const sidebars: SidebarsConfig = {
   docsSidebar: [
     'getting-started',
-    'cli-reference',
+    {type: 'doc', id: 'cli-reference', label: 'CLI Reference'},
     'concepts',
+    'security',
+    'compatibility',
     'skills',
     'integrations',
     {
@@ -14,6 +16,7 @@ const sidebars: SidebarsConfig = {
       label: 'Guides',
       collapsed: false,
       items: [
+        'guides/administration',
         'guides/long-running-commands',
         'guides/interactive-programs',
         'guides/human-collaboration',
@@ -26,7 +29,7 @@ const sidebars: SidebarsConfig = {
         'guides/export-replay',
       ],
     },
-    'changelog',
+    {type: 'doc', id: 'changelog', label: 'Changelog'},
   ],
 };
 

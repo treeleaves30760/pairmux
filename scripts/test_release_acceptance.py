@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import textwrap
 import tempfile
 import unittest
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -94,8 +96,18 @@ class PublishedInventoryContract:
                                       "url": url, "digests": {"sha256": hashlib.sha256(data).hexdigest()}})
         self.latest = dict(self.release)
         self.all_pypi = {"releases": {self.version: self.pypi["urls"]}}
+        # What the simple index lists on each successive read; the last entry repeats.
+        self.simple = [[wheel["filename"] for wheel in self.pypi["urls"]]]
+        self.simple_reads = 0
+        # The upload time the simple index gives each file; None leaves the field out.
+        self.uploaded = None
 
     def fetch(self, url):
+        if url == MODULE.SIMPLE_INDEX:
+            listed = self.simple[min(self.simple_reads, len(self.simple) - 1)]
+            self.simple_reads += 1
+            stamp = {} if self.uploaded is None else {"upload-time": self.uploaded}
+            return json.dumps({"files": [{"filename": name, **stamp} for name in listed]}).encode()
         if url.endswith("/releases/tags/" + self.tag):
             return json.dumps(self.release).encode()
         if url.endswith("/releases/latest"):
@@ -133,6 +145,74 @@ class PublishedInventoryContract:
                     patch("sys.stdout", io.StringIO()):
                 self.assertEqual(MODULE.main(), 0)
             return dict(line.split("=", 1) for line in github_output.read_text().splitlines())
+
+    def test_simple_index_that_catches_up_is_waited_for(self):
+        every = self.simple[0]
+        self.simple = [[], every[:1], every]
+        naps = []
+        with patch.object(MODULE.time, "sleep", naps.append):
+            self.verify()
+        self.assertEqual(naps, [MODULE.SIMPLE_INDEX_POLL] * 2)
+        self.assertEqual(self.simple_reads, 3)
+
+    def test_current_simple_index_costs_no_wait(self):
+        with patch.object(MODULE.time, "sleep", self.fail):
+            self.verify()
+        self.assertEqual(self.simple_reads, 1)
+
+    def test_simple_index_that_never_catches_up_fails_and_names_the_wheel(self):
+        every = self.simple[0]
+        self.simple = [every[1:]]
+        now = [0.0]
+
+        def nap(seconds):
+            now[0] += seconds
+
+        with patch.object(MODULE, "fetch", self.fetch):
+            with self.assertRaisesRegex(ValueError, "simple index still does not list " + re.escape(every[0])):
+                MODULE.await_simple_index(set(every), sleep=nap, clock=lambda: now[0])
+        self.assertEqual(now[0], MODULE.SIMPLE_INDEX_WAIT)
+
+    def settle(self, uploaded, at):
+        """The naps await_simple_index takes when the wheels were uploaded at `uploaded` and it is `at`."""
+        self.uploaded = uploaded
+        naps = []
+        with patch.object(MODULE, "fetch", self.fetch), patch("sys.stderr", io.StringIO()) as said:
+            MODULE.await_simple_index(set(self.simple[-1]), sleep=naps.append, clock=lambda: 0.0,
+                                      now=lambda: datetime.fromisoformat(at))
+        return naps, said.getvalue()
+
+    def test_an_upload_younger_than_an_index_copy_can_live_is_waited_out(self):
+        naps, said = self.settle("2026-12-17T21:21:11.666136Z", "2026-12-17T21:25:27+00:00")
+        # 255.33 s old: 404.67 s of the 660 are left, rounded up.
+        self.assertEqual(naps, [405])
+        self.assertIn("waiting 405 more", said)
+
+    def test_an_older_upload_costs_no_wait(self):
+        naps, said = self.settle("2026-12-17T21:21:11.666136Z", "2026-12-17T21:32:12+00:00")
+        self.assertEqual((naps, said), ([], ""))
+
+    def test_the_wait_for_expiry_follows_the_wait_for_the_listing(self):
+        every = self.simple[0]
+        self.simple = [[], every]
+        naps, _ = self.settle("2026-12-17T21:21:11Z", "2026-12-17T21:21:41+00:00")
+        self.assertEqual(naps, [MODULE.SIMPLE_INDEX_POLL, 630])
+
+    def test_settle_seconds(self):
+        at = datetime(2026, 12, 17, 21, 30, tzinfo=timezone.utc)
+        for times, want in (
+                ([], 0),
+                ([None, "", "yesterday"], 0),
+                # The newest of several decides.
+                (["2026-12-17T21:00:00Z", "2026-12-17T21:29:00Z", "2026-12-17T21:10:00Z"], 600),
+                # No zone is read as UTC, which is what PyPI means.
+                (["2026-12-17T21:29:00"], 600),
+                (["2026-12-17T21:19:00Z"], 0),
+                # A runner clock behind PyPI's waits the full time and no longer.
+                (["2026-12-17T21:45:00Z"], MODULE.SIMPLE_INDEX_SETTLE),
+        ):
+            with self.subTest(times=times):
+                self.assertEqual(MODULE.settle_seconds(times, at), want)
 
     def test_github_outputs_name_the_shape(self):
         outputs = self.outputs()

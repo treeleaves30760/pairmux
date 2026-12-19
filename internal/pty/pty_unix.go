@@ -85,10 +85,17 @@ func start(o Options) (Pty, error) {
 		slave.Close()
 		return fail(err)
 	}
+	// Options.Env is the complete environment: nil and empty both mean an empty
+	// environment, never inheriting the server's own (exec.Cmd treats nil as
+	// inherit).
+	env := o.Env
+	if env == nil {
+		env = []string{}
+	}
 	cmd := &exec.Cmd{
 		Path:   path,
 		Args:   o.Argv,
-		Env:    o.Env,
+		Env:    env,
 		Dir:    o.Dir,
 		Stdin:  slave,
 		Stdout: slave,

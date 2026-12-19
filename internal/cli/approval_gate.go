@@ -11,6 +11,7 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/approval"
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/journal"
+	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/policy"
 	"github.com/treeleaves30760/pairmux/internal/state"
@@ -19,8 +20,8 @@ import (
 // The approval gate.
 //
 // An opt-in policy file (package policy) lists commands a person wants to see
-// before an agent runs them. run and send --text consult it before anything is
-// locked or typed. A deny rule refuses the command; an ask rule parks it in the
+// before an agent runs them. run, send --text/--hex, tell and ask consult
+// it before typing. A deny rule refuses the command; an ask rule parks it in the
 // terminal's state directory (package approval) and tells the agent to block on
 // wait --human. A human then runs approve — which types the command into the
 // terminal exactly as run would have — or deny, which leaves the reason as a
@@ -31,14 +32,17 @@ import (
 // command through its own shell tool, edit the policy, or spell the command so
 // no rule matches. What the gate does not see at all: commands a human types
 // into an attached pane, commands inside scripts, input sent with --key, and
-// whatever a program terminal (new --cmd) runs once started.
+// whatever a program terminal (new --cmd) runs once started. It never
+// assembles a command split across calls.
 
 // heldInput is what a gated entry point would have sent.
 type heldInput struct {
 	kind  string // approval.KindRun or approval.KindSend
-	text  string // the command, or the --text
+	text  string // the command, message, or printable view of a byte send
+	raw   []byte // original --hex payload, replayed unchanged
 	keys  []string
 	enter bool
+	tell  *approval.TellOptions
 }
 
 // policyUnusable is the fail-closed refusal: a policy that exists but cannot be
@@ -47,6 +51,33 @@ func (c *Ctx) policyUnusable(err error) int {
 	return c.fail(output.CodePolicy,
 		"the approval policy cannot be used, so nothing is run until it is fixed: "+err.Error(),
 		"a human fixes the file; pairmux policy shows which one")
+}
+
+// Only contention is retryable. A read-only or full state directory needs
+// attention even when the first failed write was opening a lock file.
+func (c *Ctx) approvalLockError(err error, busy, hint string) int {
+	if errors.Is(err, approval.ErrLocked) || errors.Is(err, journal.ErrLocked) {
+		return c.fail(output.CodeBusy, busy+err.Error(), hint)
+	}
+	return c.fail(output.CodeInternal, "cannot lock the approval state: "+err.Error(),
+		"check free space and the terminal journal's permissions")
+}
+
+func (c *Ctx) checkPendingApproval(name, dir string) (int, bool) {
+	req, err := approval.Load(dir)
+	if err == nil && req == nil {
+		return 0, false
+	}
+	msg := fmt.Sprintf("an approval request is already pending on %s", name)
+	var info *output.Approval
+	if req != nil {
+		info = requestInfo(req)
+		msg += ": " + info.Display()
+	} else {
+		msg += " (its record is unreadable: " + err.Error() + ")"
+	}
+	return c.failApproval(output.CodeBusy, msg,
+		decisionWait(name)+"   # wait for the human's decision; do not retry", info), true
 }
 
 // gate applies the approval policy to one run or send. stop reports that the
@@ -65,31 +96,33 @@ func (c *Ctx) gate(name string, term *state.Terminal, in heldInput) (rc int, sto
 	}
 	release, err := approval.Lock(term.Dir)
 	if err != nil {
-		return c.fail(output.CodeBusy, err.Error(), fmt.Sprintf("retry, or pairmux ls to see %s's pending approval", name)), true
+		return c.approvalLockError(err, "", fmt.Sprintf("retry, or pairmux ls to see %s's pending approval", name)), true
 	}
 	defer release()
 
-	// While a request is pending nothing else is typed through pairmux: the
-	// human approves a command in the context they can see, and a later run
-	// that cds elsewhere or exports a variable would change what it does.
-	if req, err := approval.Load(term.Dir); err != nil || req != nil {
-		msg := fmt.Sprintf("an approval request is already pending on %s", name)
-		if req != nil {
-			msg += ": " + req.Command
-		} else {
-			msg += " (its record is unreadable: " + err.Error() + ")"
-		}
-		return c.fail(output.CodeBusy, msg,
-			decisionWait(name)+"   # wait for the human's decision; do not retry"), true
+	// Freeze other gated input until a decision. A later cd or export
+	// could change the command's meaning. cmdSend checks submit-only
+	// calls separately and keeps non-submitting keys such as C-c available.
+	if rc, busy := c.checkPendingApproval(name, term.Dir); busy {
+		return rc, true
 	}
 
-	rule, matched := pol.Match(in.text)
+	var rule policy.Rule
+	var matched bool
+	if len(in.raw) > 0 {
+		in.text, rule, matched = matchHex(pol, in.raw)
+	} else {
+		rule, matched = pol.Match(in.text)
+	}
 	if !matched || rule.Action == policy.Allow {
 		return 0, false
 	}
 	info := &output.Approval{
 		Kind: in.kind, Command: in.text, Action: string(rule.Action),
 		Rule: rule.Pattern, Reason: rule.Reason, Source: pol.Source(rule),
+	}
+	if in.kind == approval.KindSend {
+		describeSend(info, in.raw, in.keys, in.enter)
 	}
 	if rule.Action == policy.Deny {
 		return c.failApproval(output.CodePolicy,
@@ -98,7 +131,7 @@ func (c *Ctx) gate(name string, term *state.Terminal, in heldInput) (rc int, sto
 	}
 
 	req := &approval.Request{
-		ID: approval.NewID(), Kind: in.kind, Command: in.text, Keys: in.keys, Enter: in.enter,
+		ID: approval.NewID(), Kind: in.kind, Command: in.text, Keys: in.keys, Enter: in.enter, Bytes: in.raw, Tell: in.tell,
 		Action: string(rule.Action), Rule: rule.Pattern, Reason: rule.Reason, Source: pol.Source(rule),
 		PaneID: term.PaneID, RequestedAt: time.Now().UTC(), Requester: requesterDesc(),
 	}
@@ -110,11 +143,16 @@ func (c *Ctx) gate(name string, term *state.Terminal, in heldInput) (rc int, sto
 	// seen, so the wait the agent is told to run blocks for the decision
 	// instead of handing an old note straight back.
 	notes := readUnseenNotes(j)
+	// Publish the request only after its record is safe. An unrecorded
+	// request must never become approvable, even after a crash.
+	if err := j.AppendEventSync(core.Event{Type: core.EvApproval,
+		Text: fmt.Sprintf("requested %s: %s (rule %s, id %s)", req.Kind, info.Display(), req.Source, req.ID)}); err != nil {
+		return c.fail(output.CodeInternal, "cannot record approval request, nothing sent: "+err.Error(),
+			"check free space and the terminal journal's permissions"), true
+	}
 	if err := approval.Save(term.Dir, req); err != nil {
 		return c.fail(output.CodeInternal, err.Error(), ""), true
 	}
-	_ = j.AppendEvent(core.Event{Type: core.EvApproval,
-		Text: fmt.Sprintf("requested %s: %s (rule %s)", req.Kind, req.Command, req.Source)})
 	return c.emit(output.Envelope{
 		Status: "pending-approval", Terminal: name, Mode: string(term.Mode),
 		Approval: requestInfo(req), Notes: notes,
@@ -164,22 +202,20 @@ func reasonOr(reason, pattern string) string {
 
 // failApproval is fail with the policy match attached.
 func (c *Ctx) failApproval(code, msg, hint string, info *output.Approval) int {
-	e := output.Envelope{Status: "error", Error: &output.ErrInfo{Code: code, Message: msg, Hint: hint}, Approval: info}
-	c.rewriteAliases(&e)
-	if e.Error.Hint != "" {
-		e.Next = []string{e.Error.Hint}
-	}
-	output.Emit(c.Stdout, c.JSON, e)
-	return 1
+	return c.emit(output.Envelope{Status: "error", Error: &output.ErrInfo{Code: code, Message: msg, Hint: hint}, Approval: info})
 }
 
 // requestInfo renders a stored request for an envelope or a listing row.
 func requestInfo(r *approval.Request) *output.Approval {
-	return &output.Approval{
+	info := &output.Approval{
 		ID: r.ID, Kind: r.Kind, Command: r.Command, Action: r.Action, Rule: r.Rule,
 		Reason: r.Reason, Source: r.Source, RequestedAt: r.RequestedAt.UTC().Format(time.RFC3339),
 		Requester: r.Requester,
 	}
+	if r.Kind == approval.KindSend {
+		describeSend(info, r.Bytes, r.Keys, r.Enter)
+	}
+	return info
 }
 
 // pendingInfo is a terminal directory's pending request for a listing row,
@@ -266,7 +302,7 @@ func (c *Ctx) lockedRequest(name, id string) (term *state.Terminal, req *approva
 	}
 	release, err = approval.Lock(term.Dir)
 	if err != nil {
-		return nil, nil, nil, nil, c.fail(output.CodeBusy, err.Error(), "retry in a moment"), true
+		return nil, nil, nil, nil, c.approvalLockError(err, "", "retry in a moment"), true
 	}
 	req, loadErr = approval.Load(term.Dir)
 	if loadErr == nil && req == nil {
@@ -277,7 +313,7 @@ func (c *Ctx) lockedRequest(name, id string) (term *state.Terminal, req *approva
 	if req != nil && id != "" && req.ID != id {
 		release()
 		return nil, nil, nil, nil, c.fail(output.CodeBadArgs,
-			fmt.Sprintf("request %s is no longer pending on %s; the pending one is %s: %s", id, name, req.ID, req.Command),
+			fmt.Sprintf("request %s is no longer pending on %s; the pending one is %s: %s", id, name, req.ID, requestInfo(req).Display()),
 			fmt.Sprintf("pairmux ls   # read it, then decide with --id %s", req.ID)), true
 	}
 	return term, req, release, loadErr, 0, false
@@ -288,6 +324,23 @@ func (c *Ctx) lockedRequest(name, id string) (term *state.Terminal, req *approva
 // command: it summons the human (--notify) and allows a person's pace.
 func decisionWait(name string) string {
 	return fmt.Sprintf("pairmux wait %s --human --notify --timeout 600s", name)
+}
+
+// recordDecision runs under approval.lock. A human authorization is separate
+// from the decision note: wait must see that note only after a successful
+// dispatch, with cmd_start or sent already in the journal. Denials and
+// withdrawals also wake only after the request has been cleared.
+func (c *Ctx) recordDecision(j *journal.Journal, ev core.Event) (int, bool) {
+	if err := j.AppendEventSync(ev); err != nil {
+		return c.fail(output.CodeInternal, "cannot record approval decision, request stays pending: "+err.Error(),
+			"check free space and the terminal journal's permissions before deciding again"), true
+	}
+	// Clear before typing, so a crash cannot make a command run twice.
+	if err := approval.Clear(j.Dir); err != nil {
+		return c.fail(output.CodeInternal, "decision recorded but request not cleared, nothing sent: "+err.Error(),
+			"inspect the pending request with pairmux ls"), true
+	}
+	return 0, false
 }
 
 // cmdApprove sends a held-back command to its terminal, exactly as run (or
@@ -332,6 +385,12 @@ func (c *Ctx) cmdApprove(args []string) int {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
 	info := requestInfo(req)
+	auth := core.Event{Type: core.EvAuthorization, Decision: "approved",
+		Text: fmt.Sprintf("approved by a human: %s %s (id %s)", req.Kind, info.Display(), req.ID)}
+	note := core.Event{Type: core.EvNote, Decision: "approved"}
+	var sentErr error
+	var extraNext []string
+	var extraNote string
 
 	switch req.Kind {
 	case approval.KindRun:
@@ -340,60 +399,120 @@ func (c *Ctx) cmdApprove(args []string) int {
 		}
 		releaseWrite, err := j.AcquireWriteLock()
 		if err != nil {
-			return c.fail(output.CodeBusy, "the terminal is busy, so the request stays pending: "+err.Error(),
+			return c.approvalLockError(err, "the terminal is busy, so the request stays pending: ",
 				fmt.Sprintf("pairmux approve %s --id %s   # again once it is free", name, req.ID))
 		}
 		defer releaseWrite()
 		if rc, failed := c.settleForDispatch(name, term, j); failed {
 			return rc // still running: the request stays pending
 		}
-		// Cleared before typing, so a crash in between leaves the command not
-		// run rather than runnable twice.
-		if err := approval.Clear(term.Dir); err != nil {
-			return c.fail(output.CodeInternal, err.Error(), "")
-		}
-		cmdID, _, _, rc, failed := c.dispatchCommand(name, term, j, req.Command)
-		if failed {
-			_ = approval.Save(term.Dir, req) // not typed: the human may try again
+		if rc, failed := c.recordDecision(j, auth); failed {
 			return rc
 		}
+		cmdID, _, _, err := c.dispatchCommand(term, j, req.Command)
+		if err != nil {
+			return c.approvalDeliveryError(name, j, req, err)
+		}
 		info.CmdID = cmdID
-		_ = j.AppendEvent(core.Event{Type: core.EvNote, Decision: "approved", CmdID: cmdID,
-			Text: fmt.Sprintf("approved by a human: %s — running as command %d", req.Command, cmdID)})
+		note.CmdID = cmdID
+		note.Text = fmt.Sprintf("approved by a human: %s — running as command %d", info.Display(), cmdID)
 	case approval.KindSend:
 		releaseSend, err := j.AcquireSendLock()
 		if err != nil {
-			return c.fail(output.CodeBusy, "another send is in flight, so the request stays pending: "+err.Error(),
+			return c.approvalLockError(err, "another send is in flight, so the request stays pending: ",
 				fmt.Sprintf("pairmux approve %s --id %s", name, req.ID))
 		}
 		defer releaseSend()
-		if err := approval.Clear(term.Dir); err != nil {
-			return c.fail(output.CodeInternal, err.Error(), "")
+		if req.Tell != nil {
+			var rc int
+			var stopped bool
+			rc, stopped, sentErr, extraNote, extraNext = c.replayTell(name, term, j, req, info, auth, &note)
+			if stopped {
+				return rc
+			}
+			break
+		}
+		if rc, failed := c.recordDecision(j, auth); failed {
+			return rc
 		}
 		if err := c.replaySend(term, req); err != nil {
-			_ = approval.Save(term.Dir, req)
-			return c.muxErr(err)
+			return c.approvalDeliveryError(name, j, req, err)
 		}
 		// The offset (raw.log's size by now) gives export a timing anchor, as
 		// for an ordinary send.
-		_ = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: sentParts(true, req.Keys, req.Enter)})
-		_ = j.AppendEvent(core.Event{Type: core.EvNote, Decision: "approved",
-			Text: "approved by a human: the input was sent: " + req.Command})
+		parts := sentParts(true, req.Keys, req.Enter)
+		if len(req.Bytes) > 0 {
+			parts = "hex"
+		}
+		sentErr = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts})
+		note.Text = "approved by a human: the input was sent: " + info.Display()
 	default:
 		return c.fail(output.CodeInternal, fmt.Sprintf("unknown request kind %q", req.Kind),
 			fmt.Sprintf("pairmux deny %s", name))
 	}
 	env := output.Envelope{
-		Status: "approved", Terminal: name, Mode: string(term.Mode), Approval: info,
-		Next: []string{fmt.Sprintf("pairmux attach %s   # watch it", name), fmt.Sprintf("pairmux peek %s", name)},
+		Status: "approved", Terminal: name, Mode: string(term.Mode), Approval: info, Output: extraNote,
+		Next: append([]string{fmt.Sprintf("pairmux attach %s   # watch it", name), fmt.Sprintf("pairmux peek %s", name)}, extraNext...),
+	}
+	if sentErr != nil {
+		env.Next = append(env.Next, journalWarning(name, "input marker", sentErr))
+	}
+	if warning := decisionNoteWarning(j, name, note); warning != "" {
+		env.Next = append(env.Next, warning)
 	}
 	// No expiry, but an old request is approved knowingly: the agent that
 	// asked may have long moved on.
 	if age := time.Since(req.RequestedAt); age >= staleApproval {
-		env.Output = fmt.Sprintf("NOTE: this request was made %s ago (%s); approved anyway",
+		stale := fmt.Sprintf("NOTE: this request was made %s ago (%s); approved anyway",
 			humanizeAge(age), req.RequestedAt.Local().Format("Jan 02 15:04"))
+		if env.Output != "" {
+			env.Output += "\n" + stale
+		} else {
+			env.Output = stale
+		}
 	}
 	return c.emit(env)
+}
+
+// A failed notification cannot undo a recorded decision or an actual send.
+func decisionNoteWarning(j *journal.Journal, name string, note core.Event) string {
+	if err := j.AppendEventSync(note); err != nil {
+		return journalWarning(name, "decision delivery note (the waiting agent may not wake)", err)
+	}
+	return ""
+}
+
+// Only a failure known to precede all input can safely re-arm a request.
+// A failed first write may still have delivered bytes (or lost its reply).
+func (c *Ctx) approvalDeliveryError(name string, j *journal.Journal, req *approval.Request, deliveryErr error) int {
+	var se *runSendError
+	recordFailed := req.Kind == approval.KindRun && errors.As(deliveryErr, &se) && se.Stage == runSendRecord
+	unsupported := len(req.Bytes) != 0 && errors.Is(deliveryErr, mux.ErrSendBytesUnsupported)
+	hint := fmt.Sprintf("pairmux peek %s --screen   # inspect the input before doing anything else", name)
+	if recordFailed || unsupported {
+		if err := approval.Save(j.Dir, req); err != nil {
+			return c.fail(output.CodeInternal,
+				fmt.Sprintf("delivery failed (%v) and could not restore request %s: %v", deliveryErr, req.ID, err), hint)
+		}
+		if recordFailed {
+			return c.dispatchError(name, deliveryErr)
+		}
+		return c.muxErr(deliveryErr)
+	}
+
+	// A plain note wakes --human without reporting approval, following
+	// the aborted command or implying that a denial made it safe to retry.
+	text := fmt.Sprintf("approved request %s: delivery failed part-way. Input may have reached the terminal. Do not retry. %s", req.ID, hint)
+	code := output.CodeTmux
+	if se != nil && se.AbortErr != nil {
+		code = output.CodeInternal
+	}
+	message := fmt.Sprintf("delivery failed part-way (%v). Request %s stays cleared. Do not retry", deliveryErr, req.ID)
+	if err := j.AppendEventSync(core.Event{Type: core.EvNote, Text: text}); err != nil {
+		code = output.CodeInternal
+		message += ". Could not record the warning, the agent may still be waiting: " + err.Error()
+	}
+	return c.fail(code, message, hint)
 }
 
 // staleApproval is the age past which approve points out how old the request
@@ -411,8 +530,74 @@ func requestedAgo(requestedAt string) string {
 	return "requested " + humanizeAge(time.Since(t)) + " ago"
 }
 
+// replayTell delivers a held-back tell or ask with tell's own checks: busy
+// recheck while the request is still pending, first-message brief, bracketed
+// paste, paste-visibility check before Enter, and tell's journal markers.
+func (c *Ctx) replayTell(name string, term *state.Terminal, j *journal.Journal, req *approval.Request,
+	info *output.Approval, auth core.Event, note *core.Event) (rc int, stopped bool, sentErr error, extraNote string, extraNext []string) {
+	evs, _ := j.Events()
+	if term.Meta.AgentHooks == hooksActive && !req.Tell.Steer {
+		if ev, blocked := blockedNow(evs); blocked {
+			return c.fail(output.CodeBusy,
+				fmt.Sprintf("%s is stopped at a prompt of its own (%s), so the request stays pending", name, firstLine(ev.Text)),
+				fmt.Sprintf("pairmux approve %s --id %s   # once the prompt is answered", name, req.ID)), true, nil, "", nil
+		}
+		if turnInProgress(evs, j, term.Meta) {
+			return c.fail(output.CodeBusy,
+				fmt.Sprintf("%s is in the middle of a turn, so the request stays pending", name),
+				fmt.Sprintf("pairmux wait %s --turn   # then pairmux approve %s --id %s", name, name, req.ID)), true, nil, "", nil
+		}
+	}
+	if rc, failed := c.recordDecision(j, auth); failed {
+		return rc, true, nil, "", nil
+	}
+	text := req.Command
+	briefed := false
+	if !req.Tell.NoBrief && !toldBefore(evs) {
+		briefName := req.Tell.Name
+		if briefName == "" {
+			briefName = name
+		}
+		text, briefed = tellBrief(briefName)+text, true
+	}
+	before, _ := c.Mux.CapturePane(term.PaneID, 0)
+	bracketed, err := mux.SendPaste(c.Mux, term.PaneID, text)
+	if err != nil {
+		return c.approvalDeliveryError(name, j, req, err), true, nil, "", nil
+	}
+	parts := "tell"
+	if briefed {
+		parts = "tell+brief"
+	}
+	if bracketed && !c.pasteVisible(term.PaneID, before, text) {
+		sentErr = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts + "+unsubmitted"})
+		note.Text = "approved by a human, pasted but NOT submitted (did not appear in an input box): " + info.Display()
+		extraNote = "NOTE: the message was pasted but did not show up in an input box, so Enter was NOT pressed"
+		extraNext = []string{
+			fmt.Sprintf("pairmux peek %s --screen", name),
+			fmt.Sprintf("pairmux send %s --enter   # only if the screen shows the message waiting to be sent", name),
+		}
+		return 0, false, sentErr, extraNote, extraNext
+	}
+	sentErr = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts})
+	if bracketed {
+		time.Sleep(pasteSettle)
+	}
+	if err := c.Mux.SendKeys(term.PaneID, "Enter"); err != nil {
+		return c.approvalDeliveryError(name, j, req, err), true, nil, "", nil
+	}
+	note.Text = "approved by a human: the message was sent: " + info.Display()
+	if !bracketed {
+		extraNext = append(extraNext, "typed as keystrokes (the program did not ask for pastes to be marked): check that it was taken as one message")
+	}
+	return 0, false, sentErr, "", extraNext
+}
+
 // replaySend delivers a held-back send in send's order: text, keys, Enter.
 func (c *Ctx) replaySend(term *state.Terminal, req *approval.Request) error {
+	if len(req.Bytes) > 0 {
+		return mux.SendBytes(c.Mux, term.PaneID, req.Bytes)
+	}
 	if err := c.Mux.SendLiteral(term.PaneID, req.Command); err != nil {
 		return err
 	}
@@ -454,14 +639,11 @@ func (c *Ctx) cmdDeny(args []string) int {
 		return rc
 	}
 	defer release()
-	if err := approval.Clear(term.Dir); err != nil {
-		return c.fail(output.CodeInternal, err.Error(), "")
-	}
 	what := "the request"
 	var info *output.Approval
 	if loadErr == nil {
-		what = req.Command
 		info = requestInfo(req)
+		what = info.Display()
 	}
 	decision, text := "denied", "denied: "+what
 	if marker, agent := agentContext(); agent {
@@ -472,12 +654,24 @@ func (c *Ctx) cmdDeny(args []string) int {
 	} else {
 		text += " — no reason given"
 	}
-	if j, err := journal.Open(term.Dir); err == nil {
-		_ = j.AppendEvent(core.Event{Type: core.EvNote, Decision: decision, Text: text})
+	j, err := journal.Open(term.Dir)
+	if err != nil {
+		return c.fail(output.CodeInternal, err.Error(), "check the terminal journal, the request stays pending")
+	}
+	record := core.Event{Type: core.EvAuthorization, Decision: decision, Text: text}
+	if req != nil {
+		record.Text += " (id " + req.ID + ")"
+	}
+	if rc, failed := c.recordDecision(j, record); failed {
+		return rc
 	}
 	next := "the agent's wait wakes with this reason as a note"
 	if decision == "withdrawn" {
 		next = "recorded as withdrawn by an agent, not as a human's denial; the waiting agent is told so"
+	}
+	note := core.Event{Type: core.EvNote, Decision: decision, Text: text}
+	if warning := decisionNoteWarning(j, name, note); warning != "" {
+		next = warning
 	}
 	return c.emit(output.Envelope{
 		Status: decision, Terminal: name, Mode: string(term.Mode), Approval: info, Output: text,

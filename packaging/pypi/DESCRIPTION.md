@@ -136,7 +136,7 @@ PyPI package requirements and wheel targets:
 
 If you can clone the repository but cannot reach PyPI, install a development build from the clone
 with no build dependencies: `python -m pip install .` or `uv tool install .` builds the binary with
-a local Go 1.25+ toolchain, or packages a release binary you downloaded from
+a local Go 1.26+ toolchain, or packages a release binary you downloaded from
 [GitHub Releases](https://github.com/treeleaves30760/pairmux/releases) when you set
 `PAIRMUX_PREBUILT_BINARY` to its absolute path. Such builds get a development version and are not
 `pairmux update` targets. See the

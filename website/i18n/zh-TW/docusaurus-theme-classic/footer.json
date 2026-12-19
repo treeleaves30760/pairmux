@@ -1,0 +1,50 @@
+{
+  "link.title.Docs": {
+    "message": "文件",
+    "description": "The title of the footer links column with title=Docs in the footer"
+  },
+  "link.title.Project": {
+    "message": "專案",
+    "description": "The title of the footer links column with title=Project in the footer"
+  },
+  "link.item.label.Getting Started": {
+    "message": "入門",
+    "description": "The label of footer link with label=Getting Started linking to /"
+  },
+  "link.item.label.APT Migration": {
+    "message": "從 APT 移轉（英文）",
+    "description": "The label of footer link with label=APT Migration linking to /migrating-from-apt"
+  },
+  "link.item.label.CLI Reference": {
+    "message": "CLI 參考（英文）",
+    "description": "The label of footer link with label=CLI Reference linking to /cli-reference"
+  },
+  "link.item.label.Concepts": {
+    "message": "基本概念",
+    "description": "The label of footer link with label=Concepts linking to /concepts"
+  },
+  "link.item.label.Changelog": {
+    "message": "更新紀錄（英文）",
+    "description": "The label of footer link with label=Changelog linking to /changelog"
+  },
+  "link.item.label.Home": {
+    "message": "首頁",
+    "description": "The label of footer link with label=Home linking to https://pairmux.treeleaves30760.com"
+  },
+  "link.item.label.PyPI": {
+    "message": "PyPI",
+    "description": "The label of footer link with label=PyPI linking to https://pypi.org/project/pairmux/"
+  },
+  "link.item.label.pairmux (GitHub)": {
+    "message": "pairmux（GitHub）",
+    "description": "The label of footer link with label=pairmux (GitHub) linking to https://github.com/treeleaves30760/pairmux"
+  },
+  "link.item.label.pairmux-skills": {
+    "message": "pairmux-skills",
+    "description": "The label of footer link with label=pairmux-skills linking to https://github.com/treeleaves30760/pairmux-skills"
+  },
+  "copyright": {
+    "message": "© 2026 pairmux 貢獻者。採用 MIT 授權，以 Docusaurus 建置。",
+    "description": "The footer copyright"
+  }
+}

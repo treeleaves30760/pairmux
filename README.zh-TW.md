@@ -124,11 +124,15 @@ agent 可以用 `pairmux events` 追蹤所有 terminal
 
 ## 文件
 
-文件網站目前只有英文版。
+請看[繁體中文文件](https://pairmux-docs.treeleaves30760.com/zh-TW/)，下列連結通往英文版。
 
 - [入門與所有安裝方式](https://pairmux-docs.treeleaves30760.com/)
 - [CLI 參考與 `pairmux.v1` envelope](https://pairmux-docs.treeleaves30760.com/cli-reference)
 - [概念：terminal 後端、完成偵測、狀態與歷史紀錄](https://pairmux-docs.treeleaves30760.com/concepts)
+- [資訊安全概覽](https://pairmux-docs.treeleaves30760.com/security)
+- [私下通報資安漏洞](./SECURITY.md)
+- [在組織內部署 pairmux](https://pairmux-docs.treeleaves30760.com/guides/administration)
+- [相容性](https://pairmux-docs.treeleaves30760.com/compatibility)
 - [與人類協作](https://pairmux-docs.treeleaves30760.com/guides/human-collaboration)
 - [Agent 階層](https://pairmux-docs.treeleaves30760.com/guides/agent-hierarchy)與 [TUI](https://pairmux-docs.treeleaves30760.com/guides/tui)
 - [用戶端中斷後接手執行中的 worker](https://pairmux-docs.treeleaves30760.com/guides/fleet-recovery)

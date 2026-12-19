@@ -28,6 +28,19 @@ npm run start
 This command starts a local development server and opens a browser window.
 Most changes are reflected live without restarting the server.
 
+## Keeping the translation in step
+
+When you change a translated English page in `docs/`, update its `zh-TW` twin
+under `i18n/zh-TW/docusaurus-plugin-content-docs/current/` in the same pull
+request. Keep the same relative path, examples and English heading IDs. Use
+`{#english-slug}` in Markdown and `{/* #english-slug */}` in MDX.
+
+The CLI reference, changelog and APT migration guide fall back to English.
+Use paths relative to the docs root without a leading `./` or `../` when a
+link crosses between the two source trees, for example `cli-reference.md#run`.
+Add `（英文）` after those links in Chinese. Run `npm run build` to check both
+locales.
+
 ## Build
 
 ```bash

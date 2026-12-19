@@ -7,6 +7,293 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`pairmux doctor` says what each agent CLI will report, and whether the approval policy
+  loads.** `ask` returns an agent's own final message only when its CLI reports its turns to
+  pairmux, which depends on the CLI, its version and the operating system; until now you found
+  out by starting a terminal and reading `agent.hooks`, or by wondering why `ask` came back
+  `stable` with a screen in `output`. `doctor` now has a row for each of `claude`, `codex` and
+  `agy` found on `PATH`: `reports its turns to pairmux`, `reports completed turns only` (an
+  older Codex, with the version that reports more), or `does not report turns` with the reason.
+  It asks the code `new` uses, so the answer is the one a real start would get; to do so it runs
+  `<program> --version` and reads the files `new` reads, writes nothing and starts no agent.
+  These rows never make the status `issues`. A further row gives the approval policy's path and
+  number of rules, never a rule's text. A policy that cannot be read or parsed is an issue there,
+  with the consequence spelled out, instead of being found by the first command it refuses.
+
+## [1.14.0] - 2026-12-18
+
+One call that returns an agent's real final message. Agent CLIs such as agy and Claude Code end
+a turn while a command they started is still running and go on by themselves when it finishes;
+`ask` used to return the sentence in between. With `--until` it returns the turn that carries
+the answer.
+
+### Added
+
+- **`--until RE` returns the agent's real final message in one call.** Some agent CLIs end a
+  turn while a command they started is still running, and start the next turn by themselves
+  when it finishes. `ask` and `wait --turn` returned at the first of those ends, with a
+  sentence such as "the tests are now running" as the agent's final message, and the caller
+  had to notice and wait again. `pairmux ask NAME --file brief.md --until '(?m)^STATUS:'` (and
+  `wait --turn --until`, for one terminal, several, or `--all`) returns only a turn whose whole
+  final message matches the Go regular expression; a turn that ends without matching is passed
+  over, and stays unanswered so a plain `wait --turn` still returns it. The reply carries
+  `until: "matched"`. When a turn ends without matching, the screen holds still for the
+  turn-quiet window (30 seconds, `PAIRMUX_TURN_QUIET`), and no process the agent started since
+  the message is still running, that turn is returned with `until: "unmatched"`: the agent looks
+  finished without writing what was asked for. A job that detached itself from the agent is not
+  seen; where the process table cannot be read, the still screen alone decides and `next` says
+  how to wait longer. `blocked`, `turn-failed`, `pending-approval`, `dead` and `stable` return at
+  once as before, and a timeout says how many turn ends were passed over. The MCP tools
+  `pairmux_wait` and `pairmux_ask` take the same pattern as `until`.
+
+## [1.13.1] - 2026-12-18
+
+Fixes only. A turn whose end the agent's CLI never reports no longer holds `wait --turn`, `ask`
+or a gather until the timeout. Eight defects found while the security pages were written are
+fixed, four of them in what pairmux keeps or lets through: the screen of a `--no-log` terminal,
+an empty `--bare` environment, export redaction, and the Windows runtime directory. One of the
+four is in the built-in server and takes effect once a server started by an older release has
+exited.
+
+### Fixed
+
+- **A turn whose end the agent's CLI never reports no longer holds `wait --turn` until its
+  timeout.** An agent can go back to its prompt without running its stop hook: Codex does when
+  it withholds its final message or reaches its usage limit. `wait --turn`, `ask` and a gather
+  then waited out their whole timeout, `ls` kept showing `working`, and `tell` answered
+  `E_BUSY`. While a turn is open on a terminal with active hooks, `wait --turn` now also
+  watches the screen. When its text has not changed for 30 seconds (`PAIRMUX_TURN_QUIET` sets
+  another window) it records `turn_quiet` and returns `status: stable`, with a first `next` line
+  saying that this is the screen and not the agent's final message; `ask` puts the screen in
+  `output`. The terminal's `agent.state` goes back to `idle`, the next `tell` or `ask` is
+  accepted, and in a gather that row settles without stopping the others. If the agent's real
+  turn end arrives afterwards and nothing has been sent since, it is recorded and the next
+  `wait --turn` returns it.
+- **An approved `tell` or `ask` is delivered the way an unheld one is.** `approve` used to type
+  the held message as an ordinary send. It now checks again that the agent is not in the middle
+  of a turn or stopped at a prompt (the request stays pending if it is), adds the first-message
+  brief when the agent has not had it, pastes the message as one paste, and does not press Enter
+  if the paste did not appear in an input box, saying so in its reply and in the decision note.
+- **A refused `new` no longer discards history.** Reusing a dead terminal's name archived its
+  directory and reclaimed its pane before the launch was checked against the approval policy, so
+  a launch the policy refused still replaced the previous `.prev` archive. The policy is now
+  checked first and a refused launch touches nothing.
+- **`prune` looks inside an orphaned child layer before removing it.** A layer was judged as one
+  directory, so a journal nested in it that was newer than `--older-than`, or still locked by a
+  process settling its events, went with the rest. The layer is now kept unless everything in
+  it can go.
+
+### Security
+
+- **`peek --diff` no longer keeps the screen of a `--no-log` terminal.** `--diff` saves the
+  screen as the baseline for the next comparison, which contradicted `--no-log`. On such a
+  terminal it now returns the live screen, as `--screen` does, and writes nothing.
+- **An empty `--bare --env-stdin` now means an empty environment on the built-in backend.** On
+  macOS and Linux the program inherited the built-in server's environment instead. The fix is in
+  the server, which keeps running across an upgrade: it takes effect once the server has
+  restarted, which it does by itself 30 seconds after its last terminal closes.
+- **Export redaction masks the answer whatever groups `PAIRMUX_SECRET_PROMPT_RE` has.** With a
+  capturing group in the pattern, `export` masked the text that group matched and left the
+  answer to the prompt in the export.
+- **On Windows an existing runtime directory is checked for who may access it, not only for who
+  owns it.** pairmux creates the directory private to the current user, but accepted an existing
+  one on ownership alone. It now refuses a directory whose access list admits anyone other than
+  the current user, `SYSTEM` and the Administrators group, as it refuses a group- or
+  world-accessible directory elsewhere. Anyone who can reach the socket in that directory can
+  type into every terminal.
+
+## [1.13.0] - 2026-12-18
+
+One call now briefs several agents and gathers every answer: `tell a,b`, `ask a,b` and
+`wait a,b --turn --all`. The approval policy holds more of what can submit a command, and a
+decision is on record before anything is typed. This release is built with Go 1.26.12; releases
+through 1.12.0 used a Go line that has left security support, so upgrade. From this release,
+archives, RPMs, `checksums.txt` and the PyPI wheels carry build provenance that
+`gh attestation verify` can check.
+
+### Added
+
+- **Brief several workers and gather their answers.** `pairmux tell a,b --file brief.md`
+  reports each delivery. `pairmux ask a,b "What did we miss?"` sends the same question
+  to both and waits for their answers. `wait a,b --turn --all` collects turns in name order,
+  including answers already in. A permission prompt, pending approval, failed turn or dead pane
+  ends the wait early.
+  On those outcomes or a timeout, `results` keeps the answers and `next` waits only for the
+  remaining workers. Shells support `--done --all`. The MCP tools accept the same lists.
+
+- **Go vulnerability scans and release attestations.** CI checks all six release targets
+  with `govulncheck` on pull requests, pushes to `main` and a weekly schedule. From this
+  release, use `gh attestation verify` to check the origin of an archive, RPM,
+  `checksums.txt` or PyPI wheel before installing.
+
+- **Traditional Chinese documentation for Taiwan.** Choose 繁體中文 in the site navigation
+  for the introduction, concepts, security, compatibility, skills, integrations and all guides.
+  The CLI reference, changelog and APT migration page remain in English.
+
+- **Security, administration and compatibility guides.** The docs explain who can control a
+  terminal, what pairmux keeps on disk and how to pin and upgrade a build behind a proxy.
+  The compatibility tables cover release platforms and agent hooks. `SECURITY.md` explains
+  how to report a vulnerability privately.
+
+### Changed
+
+- **Held sends show what approval will type.** Listings show the input, keys and whether it
+  submits. Exports apply the same redaction to authorization markers and decision notes.
+- **Release acceptance requires an explicit tag.** The workflow no longer preselects `v0.6.0`.
+
+### Fixed
+
+- **Restarting the built-in server preserves the previous crash log.** The last 1 MiB is saved
+  as `.log.1`. On Unix a new server reconnects its log if the previous server removed it.
+  If archiving fails, startup continues and keeps the newest 2 MiB of logs larger than 4 MiB.
+  `pairmux doctor` shows the current and previous log paths when they exist.
+- **Notes stay visible when the clock repeats or moves backwards.** `wait --human` now
+  finds an approval decision or delivery warning recorded just after an action, even
+  when both share a timestamp. `peek`, `ls` and the TUI use the same journal order.
+- **A partially delivered approval cannot be approved again.** If a write may have reached the
+  terminal, pairmux leaves the request cleared and warns the person and the waiting agent to
+  inspect the screen. Denial and withdrawal wake the agent only after the request is cleared.
+- **Journal failures are visible to the caller.** `tell` and `ask` withhold Enter if the paste
+  cannot be recorded. For input already sent, finished commands and killed terminals, `next`
+  warns about the missing record so the caller can avoid repeating the action. In a batch,
+  each terminal keeps its own error or warning in `results`.
+
+### Security
+
+- **Built with Go 1.26.** Go 1.25 stopped receiving security fixes, and the first scan found
+  standard-library advisories in `net/http`, `crypto/x509` and `mime/multipart` that are
+  fixed only in Go 1.26. In pairmux they are reachable from the code that sends push and
+  webhook notifications. Releases through 1.12.0 were built with Go 1.25; upgrade to the
+  next release. Building from source now needs Go 1.26.12 or newer. macOS 12 remains supported.
+- **An approval must be recorded before pairmux types anything.** If the journal cannot record
+  a decision, `approve` and `deny` return `E_INTERNAL` and leave the request pending.
+- **The approval policy checks printable lines in `send --hex`.** A rule can hold or refuse the
+  entire call, including a command submitted with CR or LF. Approval sends the original bytes.
+  The check handles common escape sequences, line resets and deletions. It helps cooperating
+  agents avoid mistakes. It is not a sandbox. An agent can still split a command across calls.
+- **Approval previews show invisible Unicode formatting as escapes.** The dialog flags a
+  shortened preview and keeps the rule, reason, submit status and decision keys in view.
+- **A pending approval blocks Enter and submit keys.** Other named keys such as `C-c` still work.
+- **The built-in server creates its Unix socket with private permissions.** Startup fails if
+  pairmux cannot set mode 0600.
+
+## [1.12.0] - 2026-12-17
+
+Agents driving other coding agents get a channel that works: `ask` sends a message to the agent in
+a terminal and returns the agent's own final message, with the turn's end reported by the agent's
+CLI rather than guessed from the screen. A person who attaches to a terminal is shown how to get
+help: `Ctrl-b ?` lists the keys.
+
+### Added
+
+- **`pairmux ask <name> <text...>` and `pairmux tell <name> <text...>`.** `tell` delivers a message
+  to the coding agent in a terminal so that it arrives: as one bracketed paste, with Enter pressed
+  only once the screen shows the text (or the CLI's `[Pasted …]` placeholder) in an input box. It
+  answers `delivered` (the agent's CLI confirmed the turn started), `sent`, or `pasted` when the
+  text never showed — a dialog is in the way — and Enter was therefore not pressed. `ask` is `tell`
+  followed by `wait --turn`: one call that returns the agent's final message as `output`.
+  `--file F` (`-` for stdin) reads a long message from a file. The first message to a terminal
+  begins with one paragraph telling the agent which pairmux terminal it is in and to start its
+  final message with `DONE`, `BLOCKED` or `QUESTION` (`--no-brief` omits it). A message for an
+  agent that is mid-turn or stopped at a permission prompt is refused with `E_BUSY` — there the
+  text would be taken as the answer to the prompt — unless `--steer` sends it on purpose. A
+  message of a few letters (`ok`, `1`) counts as shown only at the end of a new line, the way an
+  input box shows it: a clock that moved on a dialog's screen is not it. Why not
+  `send --text S --enter`: measured against the current CLIs, Codex never submits text typed that
+  way and Claude Code swallows the Enter after long or multi-line text.
+- **`wait --turn` waits for an agent's turn to end.** It returns `turn-end` with the final message
+  and `duration_ms`, `turn-failed`, or `blocked` with the prompt's text when the agent stopped to
+  ask for permission. The latest turn that ended since the driver's last input returns at once;
+  when the agent has gone on into another turn by itself, the wait is for that one, and `next`
+  says how many earlier turns ended. Given several terminals it returns the first to finish and
+  names the rest in `next`. A long message is cut in the middle and `truncated.get_full` names
+  the file that holds all of it. On a terminal without hooks it falls back to the screen holding
+  still for two seconds, and says so.
+- **`new` gives a coding agent's CLI hooks for that one run.** The command recognises `claude`,
+  `codex` and `agy` after `--` or in a simple `--cmd` line, including behind `alc`, `env`,
+  `exec` and `NAME=value`. Claude Code 2.1.76 or newer loads a plugin from the terminal's
+  state directory through `--plugin-dir`. The caller's `--settings` and other `--plugin-dir`
+  flags stay in place, so a host can update its settings file while the session runs. A
+  permission prompt is reported as Claude Code draws it (its `PermissionRequest` hook, about
+  six seconds ahead of its notification) with the tool and the command or file it asks for.
+  On Unix, a directly launched Codex 0.177.3+ reports turn starts, permission prompts,
+  resumption, turn ends and interrupts. For that run, pairmux marks only its own five
+  hooks as reviewed and writes nothing to `config.toml`. It keeps
+  `-c notify=…` as a fallback, chains the user's configured `notify` program and records each
+  turn end once. For agy, pairmux adds a `statusLine` command stacked on the default.
+  The hooks run `pairmux hook <tool> <event>`, which
+  records `turn_start`, `turn_end` and `turn_blocked` events on the terminal and keeps each final
+  message in `<terminal dir>/turns/`. Nothing is written outside the terminal's state directory,
+  and the user's own hooks keep running. The reply carries
+  `"agent":{"tool":…,"hooks":"active"|"none"}`; `ls` shows `[claude working]`, `[codex idle]`,
+  `[agy blocked]` and its JSON rows carry `agent.state`; `peek --json` carries the same `agent`
+  object, for a host that polls one terminal. `watch` shows the same label at the end of a row
+  and flags an agent stopped at a permission prompt with `!!`. `--no-agent-hooks` and
+  `PAIRMUX_AGENT_HOOKS=0` start the program exactly as given. So does `--bare` by default.
+  With `--bare --agent-hooks`, pairmux only adds flags. It never replaces or rewrites a host
+  argument, touches the files those arguments name or adds environment variables. A bare
+  agy launch with its own `--settings` therefore gets no hooks. With `--no-log`, hooks
+  record turn events without the agent's words.
+- **MCP: `pairmux_ask`, and `turn` on `pairmux_wait`.** `pairmux_ask` takes `terminal`, `message`,
+  `wait` (false returns once the message is delivered), `steer` and `timeout`.
+- **`mux.Paster`.** Both backends can paste text as a bracketed paste when, and only when, the
+  program in the pane asked for bracketed paste: the built-in server through a new `send-paste`
+  operation, tmux through `paste-buffer -p` after reading `#{bracket_paste_flag}`. A tmux before
+  3.7 has no such format: there `paste-buffer -p` still adds the markers only for a program that
+  asked, and `tell` looks for the text on the screen before pressing Enter either way. An older
+  built-in server types the text as before.
+- **`pairmux attach` shows how to get help and detach.** On the built-in backend the hint
+  disappears after four seconds or on the first key. Press `Ctrl-b ?` for help, `Ctrl-b n` to
+  leave a note, `Ctrl-b s` for the session manager, or `Ctrl-b r` to redraw. These keys also
+  work with `--ignore-size`. On tmux the status line shows the configured prefix. If prefix
+  `?` still lists the stock bindings, it opens a pairmux menu with `N` for a note and `?`
+  for the full key list. The note item needs tmux 3.3 or newer: its popup runs `pairmux note`
+  directly, never through a shell, for the terminal pairmux recorded on the pane (not the
+  window's name, which a program can change). `PAIRMUX_ATTACH_HINT=0` disables the initial
+  hint and removes the tmux menu. `--quiet` adds neither and omits the manager shortcut; on
+  tmux, where every attached client shares the status line and the key table, it leaves what
+  another attach set up. `--stream` stays unchanged.
+- **The built-in attach client reads whole keys.** A key that closes the key list, the help
+  or a message is consumed entire — an arrow key, a mouse report, a multi-byte character or
+  a whole bracketed paste, also when it arrives in pieces — so no part of it reaches the
+  program. Mouse reporting is off while a layer is open. In the note editor an Escape
+  followed at once by another byte (Option-Backspace) is a key with no text, not a cancel,
+  and the text that arrives right behind the Enter that saves a note (the rest of a
+  multi-line paste on a terminal without bracketed paste) is dropped rather than typed into
+  the program. A bracketed paste whose end never arrives stops shielding `Ctrl-b` after
+  five seconds.
+- **`pairmux note NAME` prompts for one line when stdin and stdout are terminals.** An empty
+  line cancels. Scripts can still pass the message on the command line.
+
+### Changed
+
+- **Next steps for a terminal that runs a coding agent point at `ask`.** `peek` and `wait` used to
+  suggest `pairmux send <name> --text ... --enter` there.
+
+### Known limits
+
+- Older Codex versions, Windows, launches through `alc`, an unknown version or caller-supplied
+  `-c hooks.*` settings leave Codex with `notify` alone. It reports only completed turns.
+  `tell` treats it as busy after a message while the screen keeps moving. On `timeout`, use
+  `peek --screen` to check for prompts. Even with native hooks, Codex's own question dialog
+  can go unreported. Pressing Esc during a turn or refusing a permission request with native
+  hooks ends the turn with `turn-failed` and an interruption notice.
+- If a future Codex shows **Hooks need review** under pairmux, choose **Continue without trusting**.
+  Turn ends still arrive through `notify`. Set `PAIRMUX_CODEX_HOOKS=notify` for subsequent
+  launches to skip native hooks.
+- A Claude Code permission request that a human refuses in the pane ends the turn without an
+  event: the terminal stays `blocked` until the next message (`tell --steer`).
+- Claude Code does not say which tool call a permission prompt belongs to. When it runs several
+  at once, another one finishing is taken as the prompt having been answered.
+- On Windows only Codex gets turn reporting (`new -- codex`). The hook commands pairmux
+  writes for Claude Code and agy require `sh`.
+- A terminal keeps the final messages of its latest 200 turns as files; an older turn keeps the
+  first 400 bytes in its event.
+- Terminals created by `alc` are `--bare`, so they have no hooks until `alc` passes
+  `--agent-hooks`.
+
 ## [1.11.0] - 2026-12-09
 
 pairmux 1.11.0 is for agents that drive another coding agent's terminal UI. `new --size` now works
@@ -1566,7 +1853,11 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.14.0...HEAD
+[1.14.0]: https://github.com/treeleaves30760/pairmux/compare/v1.13.1...v1.14.0
+[1.13.1]: https://github.com/treeleaves30760/pairmux/compare/v1.13.0...v1.13.1
+[1.13.0]: https://github.com/treeleaves30760/pairmux/compare/v1.12.0...v1.13.0
+[1.12.0]: https://github.com/treeleaves30760/pairmux/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/treeleaves30760/pairmux/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/treeleaves30760/pairmux/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/treeleaves30760/pairmux/compare/v1.8.0...v1.9.0

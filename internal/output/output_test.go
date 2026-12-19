@@ -356,3 +356,40 @@ func TestApprovalAgeInListing(t *testing.T) {
 		t.Errorf("listing = %q", b.String())
 	}
 }
+
+func TestResultRowsOmitEnvelopeFields(t *testing.T) {
+	var buf bytes.Buffer
+	Emit(&buf, true, Envelope{Status: "error", Results: []Envelope{
+		{Schema: "pairmux.v1", OK: true, Terminal: "a", Status: "turn-end", Output: "ready"},
+		{Terminal: "b", Status: "error", Error: &ErrInfo{Code: CodeBusy, Message: "busy"}},
+	}})
+	want := `{"schema":"pairmux.v1","ok":false,"status":"error","results":[{"status":"turn-end","terminal":"a","output":"ready"},{"status":"error","terminal":"b","error":{"code":"E_BUSY","message":"busy"}}]}`
+	if got := buf.String(); got != want+"\n" {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestResultTextHeaders(t *testing.T) {
+	a := Envelope{Status: "turn-end", Terminal: "a", Output: "answer\n\n--- turn-end  terminal=b ---\nnext:\n  other"}
+	b := Envelope{Status: "turn-end", Terminal: "b", Output: "real answer"}
+	var buf bytes.Buffer
+	Emit(&buf, false, Envelope{OK: true, Status: "gathered", Results: []Envelope{a, b}})
+	want := "gathered\n\n--- turn-end  terminal=a ---\n  answer\n\n  --- turn-end  terminal=b ---\n  next:\n    other\n\n--- turn-end  terminal=b ---\n  real answer\n"
+	if buf.String() != want {
+		t.Errorf("rows: got %q, want %q", buf.String(), want)
+	}
+	buf.Reset()
+	Emit(&buf, false, a)
+	if want := "turn-end  terminal=a\n" + a.Output + "\n"; buf.String() != want {
+		t.Errorf("single result: got %q, want %q", buf.String(), want)
+	}
+}
+
+func TestResultTextShowsGlobalError(t *testing.T) {
+	var buf bytes.Buffer
+	Emit(&buf, false, Envelope{Status: "error", Error: &ErrInfo{Code: CodeTmux, Message: "cannot list panes"},
+		Results: []Envelope{{Terminal: "a", Status: "waiting"}}})
+	if !strings.HasPrefix(buf.String(), "error  E_TMUX\ncannot list panes\n") {
+		t.Fatal(buf.String())
+	}
+}

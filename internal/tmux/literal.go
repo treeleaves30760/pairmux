@@ -60,14 +60,21 @@ func (c *Client) SendLiteral(paneID, text string) error {
 }
 
 func (c *Client) pasteLiteral(paneID, text string) error {
+	return c.pasteBuffer(paneID, text, false)
+}
+
+// pasteBuffer pastes text into the pane in one write; bracket adds
+// paste-buffer's -p, which wraps it in the bracketed-paste markers when the
+// pane's program has asked for them.
+func (c *Client) pasteBuffer(paneID, text string, bracket bool) error {
 	name := pasteBufferName()
 	sanitizeOff := !c.noPasteS.Load()
-	_, err := c.runInput([]byte(text), pasteArgs(name, paneID, sanitizeOff)...)
+	_, err := c.runInput([]byte(text), pasteArgs(name, paneID, sanitizeOff, bracket)...)
 	if err != nil && sanitizeOff && unknownPasteFlagS(err) {
 		// A tmux older than paste sanitising: the whole command line failed to
 		// parse, so nothing was loaded or typed. It does not sanitise either.
 		c.noPasteS.Store(true)
-		_, err = c.runInput([]byte(text), pasteArgs(name, paneID, false)...)
+		_, err = c.runInput([]byte(text), pasteArgs(name, paneID, false, bracket)...)
 	}
 	if err != nil {
 		// paste-buffer failed after load-buffer ran (a missing pane): do not
@@ -79,8 +86,11 @@ func (c *Client) pasteLiteral(paneID, text string) error {
 
 // pasteArgs is the single tmux command line that loads stdin into buffer name
 // and pastes it into paneID raw; see literalSendKeysMax.
-func pasteArgs(name, paneID string, sanitizeOff bool) []string {
+func pasteArgs(name, paneID string, sanitizeOff, bracket bool) []string {
 	paste := []string{"paste-buffer", "-d", "-r"}
+	if bracket {
+		paste = append(paste, "-p")
+	}
 	if sanitizeOff {
 		paste = append(paste, "-S")
 	}
@@ -98,4 +108,27 @@ func pasteBufferName() string {
 // predates paste sanitising.
 func unknownPasteFlagS(err error) bool {
 	return strings.Contains(err.Error(), "unknown flag -S")
+}
+
+// SendPaste implements mux.Paster. tmux knows whether the pane's program
+// asked for bracketed paste, and from 3.7 says so in bracket_paste_flag: 1
+// pastes the text with the markers, 0 types it as SendLiteral types it.
+//
+// An older tmux expands the format to nothing. It still knows: paste-buffer
+// -p adds the markers only for a program that asked. So the text is pasted
+// that way and reported as bracketed, which is the safe answer of the two —
+// a caller told "bracketed" looks for the text on the screen before it
+// presses Enter, and one told "typed" presses it unseen.
+func (c *Client) SendPaste(paneID, text string) (bool, error) {
+	if text == "" {
+		return false, nil
+	}
+	flag, err := c.displayPane(paneID, "#{bracket_paste_flag}")
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(flag) == "0" {
+		return false, c.SendLiteral(paneID, text)
+	}
+	return true, c.pasteBuffer(paneID, text, true)
 }

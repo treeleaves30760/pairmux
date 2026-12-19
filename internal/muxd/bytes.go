@@ -1,6 +1,7 @@
 package muxd
 
 import (
+	"runtime"
 	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/mux"
@@ -34,4 +35,46 @@ func (p *pane) sendBytes(req request) response {
 		return fail("%v", err)
 	}
 	return response{OK: true}
+}
+
+// opSendPaste hands a pane text as one paste (mux.Paster): between the
+// bracketed-paste markers when the pane's program has asked for them, typed
+// as "send-text" types it otherwise. Added after protoVersion 1 like
+// opSendBytes: an older server answers errUnknownOp, which SendPaste reports
+// as mux.ErrPasteUnsupported.
+const opSendPaste = "send-paste"
+
+// SendPaste implements mux.Paster.
+func (c *Client) SendPaste(paneID, text string) (bool, error) {
+	if text == "" {
+		return false, nil
+	}
+	resp, err := c.call(request{Op: opSendPaste, Pane: paneID, Text: text})
+	if err != nil {
+		if strings.Contains(err.Error(), errUnknownOp) {
+			return false, mux.ErrPasteUnsupported
+		}
+		return false, err
+	}
+	return resp.Bracketed, nil
+}
+
+// sendPaste is the server side of opSendPaste. The mode is read and the
+// input queued under the pane's lock order used by every other send, so the
+// markers and the text reach the program as one write.
+func (p *pane) sendPaste(req request) response {
+	p.mu.Lock()
+	bracketed := p.scr.Modes().BracketedPaste
+	p.mu.Unlock()
+	b := literalInput(req.Text, runtime.GOOS)
+	if bracketed {
+		out := make([]byte, 0, len(b)+len(mux.PasteStart)+len(mux.PasteEnd))
+		out = append(out, mux.PasteStart...)
+		out = append(out, b...)
+		b = append(out, mux.PasteEnd...)
+	}
+	if err := p.enqueue(b); err != nil {
+		return fail("%v", err)
+	}
+	return response{OK: true, Bracketed: bracketed}
 }

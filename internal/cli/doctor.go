@@ -10,8 +10,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/treeleaves30760/pairmux/internal/agents"
 	"github.com/treeleaves30760/pairmux/internal/backend"
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/detect"
@@ -19,6 +21,7 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/muxd"
 	"github.com/treeleaves30760/pairmux/internal/output"
+	"github.com/treeleaves30760/pairmux/internal/policy"
 	"github.com/treeleaves30760/pairmux/internal/push"
 	"github.com/treeleaves30760/pairmux/internal/rundir"
 	"github.com/treeleaves30760/pairmux/internal/shellhooks"
@@ -51,13 +54,26 @@ func (c *Ctx) cmdDoctor(args []string) int {
 		backendCheck,
 		c.checkStateDir(),
 		c.checkLiveProbe(backendOK),
+	}
+	checks = append(checks, checkAgents()...)
+	checks = append(checks,
+		checkPolicy(),
 		checkNotifier(),
 		checkPush(loadPush()),
-	}
+	)
 	if ck, present := checkSecretPromptEnv(); present {
 		checks = append(checks, ck)
 	}
 
+	logs := serverLogs(c.Mux.SocketName())
+	if logs != nil {
+		if logs.Current != "" {
+			checks = append(checks, doctorCheck{name: "built-in server log", ok: true, detail: logs.Current})
+		}
+		if logs.Previous != "" {
+			checks = append(checks, doctorCheck{name: "previous server log", ok: true, detail: logs.Previous})
+		}
+	}
 	body, issues, topFix := renderDoctor(checks)
 	status := "ok"
 	var next []string
@@ -67,7 +83,32 @@ func (c *Ctx) cmdDoctor(args []string) int {
 			next = []string{topFix}
 		}
 	}
-	return c.emit(output.Envelope{Status: status, Output: body, Next: next})
+	return c.emit(output.Envelope{Status: status, Output: body, Next: next, ServerLogs: logs})
+}
+
+// serverLogs also checks when auto-selection switched to tmux after a
+// built-in server crashed. Use the same short name as the spawner.
+func serverLogs(socket string) *output.ServerLogs {
+	dir, err := rundir.Verify()
+	if err != nil {
+		return nil
+	}
+	base, err := rundir.FileBase(socket)
+	if err != nil {
+		return nil
+	}
+	existing := func(suffix string) string {
+		path := filepath.Join(dir, base+suffix)
+		if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+			return path
+		}
+		return ""
+	}
+	logs := &output.ServerLogs{Current: existing(".log"), Previous: existing(".log.1")}
+	if logs.Current == "" && logs.Previous == "" {
+		return nil
+	}
+	return logs
 }
 
 // checkBackend reports which multiplexer this invocation uses and why, and
@@ -236,6 +277,133 @@ func (c *Ctx) checkLiveProbe(backendOK bool) doctorCheck {
 			"; check your shell rc (oh-my-zsh / powerlevel10k / starship) is not clobbering the prompt hooks"
 	}
 	return ck
+}
+
+// Package-level seams for checkAgents so unit tests can fake PATH, --version
+// output and GOOS without running external binaries.
+var (
+	doctorLookPath     = exec.LookPath
+	doctorProbeVersion = func(program string) string { return agents.ProbeVersion(program, "", nil) }
+	doctorGOOS         = runtime.GOOS
+)
+
+// checkAgents says, for each agent CLI on PATH, what pairmux will hear from it.
+// It asks agents.Install, the code `new` uses, so the answer is the one a real
+// start would get on this machine with this version. Install only plans: it
+// reads what `new` reads (Codex's config.toml, agy's settings.json) and writes
+// nothing. The version is probed once here, for the three CLIs at the same
+// time, and handed to Install so no program runs twice.
+//
+// A row is never a failed check. An agent pairmux cannot listen to is a
+// missing feature, and doctor's status is about a broken environment.
+func checkAgents() []doctorCheck {
+	tools := []string{agents.Claude, agents.Codex, agents.Agy}
+	type foundAgent struct {
+		tool string
+		path string
+		ver  string
+	}
+	var found []foundAgent
+	for _, tool := range tools {
+		if path, err := doctorLookPath(tool); err == nil {
+			found = append(found, foundAgent{tool: tool, path: path})
+		}
+	}
+	if len(found) == 0 {
+		return []doctorCheck{{
+			name:   "agents",
+			ok:     true,
+			detail: "none of claude, codex, agy on PATH; pairmux drives any terminal program, and reports turns for these three",
+		}}
+	}
+
+	var wg sync.WaitGroup
+	for i := range found {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			found[i].ver = doctorProbeVersion(found[i].path)
+		}(i)
+	}
+	wg.Wait()
+
+	throwawayDir := filepath.Join(os.TempDir(), "pairmux-doctor")
+	checks := make([]doctorCheck, 0, len(found))
+	for _, fa := range found {
+		argv := []string{fa.path}
+		launch, _ := agents.Detect(argv)
+		rawVer := fa.ver
+		plan := agents.Install(argv, launch, agents.Options{
+			Exe:     "pairmux",
+			Dir:     throwawayDir,
+			GOOS:    doctorGOOS,
+			Version: func(string) string { return rawVer },
+		})
+		ver := cleanVersion(rawVer)
+		ck := doctorCheck{name: "agent " + fa.tool, ok: true}
+		if plan.Hooks {
+			if plan.Starts {
+				ck.detail = fmt.Sprintf("%s (%s): reports its turns to pairmux", fa.path, ver)
+			} else {
+				ck.detail = fmt.Sprintf("%s (%s): reports completed turns only", fa.path, ver)
+				if fa.tool == agents.Codex && doctorGOOS != "windows" && os.Getenv("PAIRMUX_CODEX_HOOKS") != "notify" {
+					ck.fix = fmt.Sprintf("Codex %s or later also reports permission prompts and interrupted turns", agents.CodexHooksMinVersion)
+				}
+			}
+		} else {
+			ck.detail = fmt.Sprintf("%s (%s): does not report turns: %s", fa.path, ver, plan.Why)
+			ck.fix = "ask and wait --turn fall back to the screen holding still for this agent"
+		}
+		checks = append(checks, ck)
+	}
+	return checks
+}
+
+// cleanVersion returns the first non-empty line of a --version probe, trimmed,
+// or "unknown version" when the probe returned nothing.
+func cleanVersion(raw string) string {
+	for _, line := range strings.Split(raw, "\n") {
+		if s := strings.TrimSpace(line); s != "" {
+			return s
+		}
+	}
+	return "unknown version"
+}
+
+// checkPolicy reports whether the approval policy loads. It never prints rule
+// text because doctor may be run by an agent.
+func checkPolicy() doctorCheck {
+	path, explicit, _ := policy.Path()
+	pol, err := policy.Load()
+	if err != nil {
+		target := path
+		if target == "" {
+			target = "the policy file"
+		}
+		return doctorCheck{
+			name:   "approval policy",
+			ok:     false,
+			detail: err.Error(),
+			fix:    fmt.Sprintf("every gated command is refused with E_POLICY until a human fixes or removes %s", target),
+		}
+	}
+	if pol == nil {
+		return doctorCheck{
+			name:   "approval policy",
+			ok:     true,
+			detail: "none: no command is held for approval",
+			fix:    "pairmux policy init writes a starter (a human runs it)",
+		}
+	}
+	detail := fmt.Sprintf("%d rule(s) from %s", len(pol.Rules), pol.Path)
+	if explicit {
+		detail += " (" + policy.Env + ")"
+	}
+	return doctorCheck{
+		name:   "approval policy",
+		ok:     true,
+		detail: detail,
+	}
 }
 
 // checkSecretPromptEnv validates the optional PAIRMUX_SECRET_PROMPT_RE
@@ -641,7 +809,7 @@ func removeProbeRuntimeFiles(sock string) {
 	if err != nil {
 		return
 	}
-	for _, ext := range []string{".lock", ".log", ".sock"} {
+	for _, ext := range []string{".lock", ".log", ".log.1", ".sock"} {
 		_ = os.Remove(filepath.Join(dir, base+ext))
 	}
 }

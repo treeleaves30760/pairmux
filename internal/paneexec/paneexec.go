@@ -196,7 +196,7 @@ func Encode(env []string) []byte {
 // Decode parses Encode's output.
 func Decode(data []byte) ([]string, error) {
 	if len(data) == 0 {
-		return nil, nil
+		return []string{}, nil
 	}
 	if data[len(data)-1] != 0 {
 		return nil, errors.New("environment file is truncated")

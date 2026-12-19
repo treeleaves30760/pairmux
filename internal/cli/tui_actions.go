@@ -308,8 +308,19 @@ func (a *tuiApp) setFlash(kind byte, msg string) {
 	a.flash, a.flashKind, a.flashAt = msg, kind, time.Now()
 }
 
-// openApproval shows the selected terminal's held-back command — verbatim,
-// with the rule that matched — and lets the human approve it (y) or deny it
+// A successful decision can still have failed to notify the agent.
+func (a *tuiApp) decisionFlash(e output.Envelope, success string) {
+	for _, step := range e.Next {
+		if strings.HasPrefix(step, "warning:") {
+			a.setFlash('e', e.Status+" — "+step)
+			return
+		}
+	}
+	a.setFlash('o', success)
+}
+
+// openApproval shows the selected terminal's held-back command and matching
+// rule, then lets the human approve it (y) or deny it
 // with a reason (n). Both pin the request id they showed, so a request that
 // was replaced while the dialog was open is not decided by mistake.
 func (a *tuiApp) openApproval(n *treeNode) {
@@ -318,33 +329,19 @@ func (a *tuiApp) openApproval(n *treeNode) {
 		return
 	}
 	node, req := *n, *n.Approval
-	width := min(72, max(a.w, 40)-8)
-	body := []string{"Command:"}
-	for _, l := range hardWrap(output.PrintableLine(req.Command), width-2) {
-		body = append(body, "  "+l)
+	result := "running in "
+	if req.Kind == "send" {
+		result = "sent to "
 	}
-	body = append(body, "")
-	if req.Rule != "" {
-		body = append(body, hardWrap(output.PrintableLine("Rule:    "+req.Action+" "+req.Rule+"   ("+req.Source+")"), width)...)
-	}
-	if req.Reason != "" {
-		body = append(body, hardWrap(output.PrintableLine("Reason:  "+req.Reason), width)...)
-	}
-	if req.Requester != "" {
-		body = append(body, hardWrap(output.PrintableLine("From:    "+req.Requester), width)...)
-	}
-	if ago := requestedAgo(req.RequestedAt); ago != "" {
-		body = append(body, "When:    "+ago)
-	}
-	body = append(body, "", "y runs it in "+node.Path+" now · n denies it · esc decides later")
 	a.confirm = &tuiConfirm{
-		title: "Approve a held-back " + req.Kind + "?", body: body, yesText: "approve", noText: "deny",
+		title: "Approve a held-back " + req.Kind + "?", yesText: "approve", noText: "deny",
+		layout: func(w, h int) []string { return approvalBody(req, node.Path, w, h) },
 		yes: func() {
 			e := a.exec(node.Socket, "approve", node.Term.Name, "--id", req.ID)
 			if m := envErr(e); m != "" {
 				a.setFlash('e', "approve: "+m)
 			} else {
-				a.setFlash('o', "approved — running in "+node.Path)
+				a.decisionFlash(e, "approved — "+result+node.Path)
 			}
 			a.refresh()
 		},
@@ -357,10 +354,11 @@ func (a *tuiApp) openApproval(n *treeNode) {
 					if strings.TrimSpace(v[0]) != "" {
 						args = append(args, "--", v[0])
 					}
-					if m := envErr(a.exec(node.Socket, args...)); m != "" {
+					e := a.exec(node.Socket, args...)
+					if m := envErr(e); m != "" {
 						return m
 					}
-					a.setFlash('o', "denied — the agent was told")
+					a.decisionFlash(e, "denied — the agent was told")
 					a.refresh()
 					return ""
 				},
@@ -368,5 +366,69 @@ func (a *tuiApp) openApproval(n *treeNode) {
 			a.mode = modeForm
 		},
 	}
+	a.confirm.fit(a.w, a.h)
 	a.mode = modeConfirm
+}
+
+// The overlay needs two borders and starts at row one or later. Reserve
+// space for the decision before giving the command any remaining rows.
+func approvalBody(req output.Approval, path string, w, h int) []string {
+	width, rows := min(72, max(w, 40)-8), max(h, 10)-3
+	header := "Command (submits)"
+	if req.Kind == "send" {
+		header = "Input (no submit)"
+		if req.Submits {
+			header = "Input (submits)"
+		}
+	}
+	safe := func(s string) string { return output.PrintableLine(output.ApprovalPreview(s)) }
+	var required []string
+	if req.Rule != "" {
+		required = append(required, safe("Rule:    "+req.Action+" "+req.Rule))
+	}
+	if req.Reason != "" {
+		required = append(required, safe("Reason:  "+req.Reason))
+	}
+	var details []string
+	for _, line := range required {
+		details = append(details, hardWrap(line, width)...)
+	}
+	// Even an unusually long rule must leave room for the reason, a
+	// preview row, its full-listing hint, the submit status and the keys.
+	if len(details) > rows-4 {
+		details = nil
+		for _, line := range required {
+			details = append(details, clip(line, width))
+		}
+		details = append(details, "More: pairmux --json ls --tree")
+	}
+	for _, field := range [][2]string{
+		{"Source:  ", req.Source},
+		{"From:    ", req.Requester},
+		{"When:    ", requestedAgo(req.RequestedAt)},
+	} {
+		if field[1] != "" && len(details) < rows-4 {
+			details = append(details, clip(safe(field[0]+field[1]), width))
+		}
+	}
+	preview := hardWrap(output.PrintableLine(req.Display()), width-2)
+	available := rows - len(details) - 2 // header and keyboard shortcuts
+	body := []string{header}
+	if len(preview) > available {
+		body[0] += " · truncated"
+		body = append(body, "Full: pairmux ls --plain --tree")
+		preview = preview[:available-1]
+	}
+	for _, line := range preview {
+		body = append(body, "  "+line)
+	}
+	if len(body)+len(details)+1 < rows {
+		body = append(body, "")
+	}
+	body = append(body, details...)
+	keys := "y approve · n deny · esc later"
+	if target := "y approve for " + safe(path) + " · n deny · esc later"; strWidth(target) <= width {
+		keys = target
+	}
+	return append(body, keys)
 }

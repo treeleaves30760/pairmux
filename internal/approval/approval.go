@@ -42,12 +42,18 @@ var ErrLocked = errors.New("approval: approval.lock is held by another process")
 type Request struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"` // KindRun or KindSend
-	// Command is the exact text that was held back: the command for run, the
-	// --text for send. It is what the rule matched and what approve sends.
+	// Command is the text held back, or a readable rendering of a byte send.
 	Command string `json:"command"`
-	// Keys and Enter complete a held-back send, replayed after Command.
+	// Bytes holds an entire --hex send, including any submits. When present
+	// it is the only input replayed, even for non-UTF-8 or control bytes.
+	Bytes []byte `json:"bytes,omitempty"`
+	// Keys and Enter complete a held-back text send, replayed after Command.
 	Keys  []string `json:"keys,omitempty"`
 	Enter bool     `json:"enter,omitempty"`
+	// Tell is set when the held input came from tell or ask, so approve
+	// replays it with tell's busy check, first-message brief, bracketed
+	// paste and paste-visibility check instead of an ordinary send.
+	Tell *TellOptions `json:"tell,omitempty"`
 
 	Action string `json:"action"` // the rule's action (ask)
 	Rule   string `json:"rule"`   // the rule's regexp as written
@@ -59,6 +65,13 @@ type Request struct {
 	PaneID      string    `json:"pane_id"`
 	RequestedAt time.Time `json:"requested_at"`
 	Requester   string    `json:"requester,omitempty"`
+}
+
+// TellOptions records the delivery options of a held tell or ask message.
+type TellOptions struct {
+	Steer   bool   `json:"steer,omitempty"`
+	NoBrief bool   `json:"no_brief,omitempty"`
+	Name    string `json:"name,omitempty"` // terminal name for the first-message brief
 }
 
 // NewID returns a short random request id.

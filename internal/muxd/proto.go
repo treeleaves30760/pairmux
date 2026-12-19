@@ -27,7 +27,7 @@ type request struct {
 	Pane    string   `json:"pane,omitempty"`
 	Name    string   `json:"name,omitempty"`
 	Dir     string   `json:"dir,omitempty"`
-	Env     []string `json:"env,omitempty"`
+	Env     []string `json:"env"`
 	Argv    []string `json:"argv,omitempty"`
 	Journal string   `json:"journal,omitempty"`
 	Text    string   `json:"text,omitempty"`
@@ -60,6 +60,8 @@ type response struct {
 	Attached int             `json:"attached,omitempty"`
 	Active   bool            `json:"active,omitempty"`
 	Screen   *mux.ScreenInfo `json:"screen,omitempty"`
+	// Bracketed: a "send-paste" went between the bracketed-paste markers.
+	Bracketed bool `json:"bracketed,omitempty"`
 }
 
 // Operations added after protoVersion 1 was fixed. They are additions, not

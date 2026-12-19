@@ -17,9 +17,9 @@ import (
 // --help prints it; the constants that predate this file (peekUsage,
 // eventsUsage, exportUsage, notifyUsage, setupUsage) live with their commands.
 const (
-	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--hold-output] [--cmd "..." | -- <program> [args...]]`
+	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--hold-output] [--no-agent-hooks | --agent-hooks] [--cmd "..." | -- <program> [args...]]`
 	runUsage     = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
-	waitUsage    = `pairmux wait <name>[,<name>...] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
+	waitUsage    = `pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
 	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter] | --hex HEX..."
 	logUsage     = "pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]"
 	lsUsage      = "pairmux ls [--tree] [--plain]"
@@ -28,7 +28,7 @@ const (
 	attachUsage  = "pairmux attach [name] [--ignore-size | --stream] [--quiet]"
 	watchUsage   = "pairmux watch [--interval 2s]"
 	tuiUsage     = "pairmux tui [--interval 1s]"
-	noteUsage    = "pairmux note <name> <text...>"
+	noteUsage    = "pairmux note <name> [text...]"
 	reportUsage  = `pairmux report <text...>`
 	approveUsage = `pairmux approve <name> [--id ID]`
 	denyUsage    = `pairmux deny <name> [reason...] [--id ID]`
@@ -76,6 +76,13 @@ func hf(names, arg, desc string) helpFlag {
 	return helpFlag{names: strings.Split(names, ","), arg: arg, desc: desc}
 }
 
+// tellFlags are tell's flags, which ask shares.
+var tellFlags = []helpFlag{
+	hf("file", "F", "read the message from file F (- for stdin) instead of the arguments"),
+	hf("steer", "", "send even while the agent is mid-turn or stopped at a prompt: the text goes\ninto what it is doing, and there may be no separate turn to answer it"),
+	hf("no-brief", "", "do not prepend the first-message brief"),
+}
+
 var intervalFlag = func(def string) helpFlag {
 	return hf("interval", "D", "refresh period (Go duration; default "+def+")")
 }
@@ -93,6 +100,8 @@ var commandHelp = map[string]*cmdHelp{
 			hf("bare", "", "add none of pairmux's own variables (PAIRMUX_*, TERM, TMUX) to the\nprogram's environment: it is not told it runs in a pairmux terminal"),
 			hf("no-log", "", "keep no output history on disk (peek --screen, send, attach still work)"),
 			hf("hold-output", "", "do not read the program's output until the first attach that sizes the\nterminal (attach or attach --stream), or until it exits; program terminals\nonly, built-in backend only"),
+			hf("no-agent-hooks", "", "start claude, codex or agy (also behind alc) exactly as given: without it\nnew adds, for this run only, the flags that make the CLI report its turns\n(wait --turn, ask); "+AgentHooksEnv+"=0 does the same for every new"),
+			hf("agent-hooks", "", "with --bare, only add flags. Keep every host argument and leave the files\nthey name untouched. Claude Code 2.1.76+ gets --plugin-dir. agy with its own\n--settings gets no hooks. The environment stays unchanged. With --no-log,\nhooks record turn events without the agent's words"),
 		}},
 	"run": {usage: runUsage, command: true,
 		about: "Type one command into a shell terminal and block until it finishes, a prompt appears, or\nthe timeout passes (status running: not an error). The command is ONE quoted argument.",
@@ -105,13 +114,16 @@ var commandHelp = map[string]*cmdHelp{
 		about: "Show recent output and the derived status. Read-only: no lock, nothing recorded.",
 		flags: []helpFlag{
 			hf("screen", "", "the rendered screen (for full-screen programs) instead of the output tail;\n6+ blank rows in a row show as one \"… N blank rows …\" line"),
-			hf("diff", "", "the screen rows that changed since this caller's previous --diff"),
+			hf("diff", "", "the screen rows that changed since this caller's previous --diff\n(falls back to --screen on --no-log terminals without saving a baseline)"),
 			hf("as", "ID", "with --diff: whose previous look to compare with (default $PAIRMUX_PEEK_AS,\nthe pairmux terminal you run in, else default)"),
 			hf("tail", "N", "output lines to show (default 60)"),
 		}},
 	"wait": {usage: waitUsage,
-		about: "Block until a condition holds on any of the named terminals; the first one wins. Without a\ncondition flag it waits for idle. A timeout is an outcome: its next hint is the retry.",
+		about: "Block on names separated by spaces or commas. First wins unless --all is set. Without a\ncondition flag it waits for idle. A timeout is an outcome: its next hint is the retry.",
 		flags: []helpFlag{
+			hf("all", "", "gather ordered results for two or more names with --turn or --done alone\n(no --human or --notify). A block, failed turn or death returns early.\nWith --turn a pending-approval row also stops the wait. Use its --human\nhint separately. On timeout or interruption, next retries only waiting rows.\nCheck each row's next for journal warnings, including on done."),
+			hf("turn", "", "the agent in the terminal ends its turn (returns its final message), or\nstops at a permission prompt (status blocked); if a hooked turn stays still\non screen for 30s by default (PAIRMUX_TURN_QUIET) without reporting its end,\nreturns status stable and closes the turn; without hooks on that terminal,\nits screen holding still for 2s"),
+			hf("until", "RE", "with --turn: return only a turn whose final message matches RE (Go regular\nexpression, matched against the whole message). A turn that ends without\nmatching is passed over, for agents that end a turn while their command is\nstill running. If the screen then holds still for the turn-quiet window and\nno process the agent started since your message is still running (or the\nprocess table cannot be read), that turn is returned with until=unmatched"),
 			hf("idle", "MS", "output quiet for MS milliseconds and the shell idle (default 800)"),
 			hf("stable", "MS", "the rendered screen unchanged for MS milliseconds (full-screen programs)"),
 			hf("ignore-rows", "ROWS", "with --stable: rows left out (1-based, negative from the bottom, A..B)"),
@@ -124,13 +136,23 @@ var commandHelp = map[string]*cmdHelp{
 			hf("timeout", "D", "overall deadline (Go duration; default 300s)"),
 		}},
 	"send": {usage: sendUsage,
-		about: "Deliver input to the program in a terminal: text, then keys, then Enter. No lock, so it\ncan answer a running program. At least one flag is required.",
+		about: "Deliver text, then keys, then Enter, or send exact bytes. At least one flag is required.\nPolicy checks nonempty text and printable lines in --hex. A pending approval blocks both,\n--enter and key lists containing Enter, KPEnter, C-m or C-j. Other keys still work.",
 		flags: []helpFlag{
 			hf("text", "S", "literal text (no key names interpreted)"),
 			hf("key", "K", "a named key, repeatable: Enter Escape Tab Space Up Down Left Right Home End\nPPage NPage BSpace DC F1-F12 C-a..C-z M-a..M-z; WheelUp WheelDown: one mouse\nwheel notch, for a program that enabled mouse reports (scrolls agents' TUIs back)"),
 			hf("enter", "", "press Enter last"),
 			hf("hex", "HEX...", "exact bytes instead: every argument up to the next flag is an even-length\nhex string (e.g. --hex 02 3a ff), sent concatenated with no key names, no newline\ntranslation and no UTF-8 check; not combined with the flags above"),
 		}},
+	"tell": {usage: tellUsage,
+		about: "Send a message to a coding agent. Policy checks the text before the first-message brief.\nIf a bracketed paste does not appear, status is pasted and Enter is withheld. Otherwise\npairmux records the message before Enter. Failure at this step withholds Enter and returns\nE_INTERNAL. A submitted message is delivered if confirmed, otherwise sent.\nUse tell a,b TEXT or tell a,b --file F for several workers. Check each row's error and next.\nA pending-approval row with E_BUSY identifies an earlier request. Other deliveries proceed.",
+		flags: tellFlags},
+	"ask": {usage: askUsage,
+		about: "tell, then wait --turn: one call that returns the agent's own final message (status\nturn-end), blocked when it stops at a permission prompt, or timeout (the hint resumes the\nwait without sending again). Without hooks on the terminal — or if a hooked turn holds\nstill on screen for 30s by default without reporting its end — it returns status stable\nwith the settled screen in output.\nUse one comma list, as in ask a,b TEXT or ask a,b --file F, to gather answers in results.\nEach delivery is independent. Check every row's error and next, even on success.\nA paste record failure withholds Enter. A pending-approval row with E_BUSY identifies an\nearlier request. Only submitted messages enter the wait. Never resend the whole batch.",
+		flags: append(append([]helpFlag{}, tellFlags...),
+			hf("until", "RE", "wait until a normal turn end's full final message matches the RE2 regex RE\n(see wait --turn --until)"),
+			hf("timeout", "D", "how long to wait for the turn to end (Go duration; default 300s)"))},
+	"hook": {usage: hookUsage,
+		about: "What the hooks new installs for an agent CLI run. Not typed by hand: it reads the CLI's\nhook payload, records the turn event on the terminal it runs in, prints nothing, exits 0."},
 	"log": {usage: logUsage,
 		about: "Read retained output. With no flag: a bounded recent view (last 500 lines). The selectors\nare complete and mutually exclusive.",
 		flags: []helpFlag{
@@ -148,7 +170,7 @@ var commandHelp = map[string]*cmdHelp{
 		about: "Kill a terminal, or every managed terminal. Journals are kept; prune reclaims them.",
 		flags: []helpFlag{
 			hf("all", "", "kill every terminal on this endpoint"),
-			hf("server", "", "with --all only: also stop this endpoint's multiplexer server, and return\nonce it is gone (built-in: no process, socket, lock or log left). On tmux a\nserver holding windows pairmux does not manage is refused, nothing killed"),
+			hf("server", "", "with --all only: also stop this endpoint's multiplexer server, and return\nonce it is gone (built-in: archived crash logs stay). On tmux a server\nholding windows pairmux does not manage is refused, nothing killed"),
 		}},
 	"prune": {usage: pruneUsage,
 		about: "Delete the retained journals of dead terminals and the .prev archives of reused names.\nA live terminal loses only its .prev archive. Pruned history cannot be recovered.",
@@ -157,10 +179,22 @@ var commandHelp = map[string]*cmdHelp{
 			hf("dry-run", "", "list what would be pruned; remove nothing"),
 		}},
 	"attach": {usage: attachUsage,
-		about: "Take over a terminal (needs an interactive terminal). Detach with Ctrl-b d, then tell\nthe agent what you did: pairmux note <name> \"...\". With no name: the only live terminal.",
+		about: "Take over a terminal (needs an interactive terminal). With no name, the built-in\n" +
+			"backend picks the only live terminal. tmux opens the current window.\n\n" +
+			"Built-in keys (also with --ignore-size):\n" +
+			"  Ctrl-b ?       show help (press d, s, n or r there, or another key to close)\n" +
+			"  Ctrl-b d       detach and leave the program running\n" +
+			"  Ctrl-b n       leave a note for the agent (Enter saves, Esc cancels)\n" +
+			"  Ctrl-b s       open or return to the session manager (unless --quiet)\n" +
+			"  Ctrl-b r       redraw the screen\n" +
+			"  Ctrl-b Ctrl-b  send Ctrl-b to the program\n\n" +
+			"tmux uses your prefix (default Ctrl-b). Prefix d detaches. If ? still has its\n" +
+			"default binding, prefix ? opens a menu (N for a note, ? for all tmux keys).\n" +
+			"PAIRMUX_ATTACH_HINT=0 disables the initial hint and tmux menu. Set it to 1 to\n" +
+			"show them even with --quiet.",
 		flags: []helpFlag{
 			hf("ignore-size", "", "never resize the terminal for this window: watch it from a smaller or larger\nwindow without changing its size for whoever else is attached (or for the agent);\nthe screen is shown clipped to the window's top-left corner, or padded"),
-			hf("quiet", "", "print nothing after the attach ends (for a program that wraps attach)"),
+			hf("quiet", "", "hide the initial hint and print nothing after the attach ends"),
 			hf("stream", "", "receive the program's output as it wrote it, never a redraw of the screen\n(one synchronisation frame aside); no Ctrl-b prefix, no screen switch of its\nown; ends when the program exits or on a signal; implies --quiet; built-in only"),
 		}},
 	"watch": {usage: watchUsage, word: true,
@@ -182,20 +216,20 @@ var commandHelp = map[string]*cmdHelp{
 			hf("exit-with-parent", "", "stop once the process that started events has exited"),
 		}},
 	"note": {usage: noteUsage,
-		about: "Leave a message for the agent driving a terminal. It sees it in the notes of its next\nrun or peek, or wakes on it in wait --human / --note. Not to be confused with notify."},
+		about: "Leave a message for the agent driving a terminal. It sees it in the notes of its next\nrun or peek, or wakes on it in wait --human / --note. With interactive stdin and stdout,\nomit the text to enter one line at a prompt. An empty line cancels."},
 	"report": {usage: reportUsage,
 		about: "From inside a pairmux terminal: leave a note on it in the layer that owns it, which the\nowner wakes on with wait <name> --note. Outside a terminal it fails."},
 	"notify": {usage: notifyUsage, word: true, text: notifyHelp},
 	"approve": {usage: approveUsage,
 		about: "Run the command an approval policy held back on a terminal (or deliver the held send),\nand wake the agent waiting on it. A person only: refused in an agent context.",
-		flags: []helpFlag{hf("id", "ID", "approve only this request (the id ls and the dialog show)")}},
+		flags: []helpFlag{hf("id", "ID", "approve only this request (see approval.id in pairmux --json ls)")}},
 	"deny": {usage: denyUsage,
 		about: "Drop the held-back command; the reason reaches the waiting agent as a note. From an agent\ncontext it is recorded as withdrawn, not as a human's denial.",
 		flags: []helpFlag{hf("id", "ID", "deny only this request")}},
 	"policy": {usage: policyUsage, word: true,
-		about: "The approval policy file: show it (default), check which rule a command matches (nothing\nis run), or init it with starter rules. Path: $PAIRMUX_POLICY, else the pairmux config dir."},
+		about: "The approval policy file: show it (default), check which rule a command matches (nothing\nis run), or init it with starter rules. Path: $PAIRMUX_POLICY, else the pairmux config dir.\nChecks run, send --text, printable lines in send --hex, tell and ask before the brief,\nand the initial program in new --cmd or new --. This guardrail for cooperating agents\ndoes not sandbox programs or combine separate calls."},
 	"doctor": {usage: doctorUsage, word: true,
-		about: "Probe the backend, the state directory, shell integration per shell, notifications and the\noff-desk notify targets; prints a fix for each issue."},
+		about: "Probe the backend, the state directory, shell integration per shell, installed coding\nagent CLIs (claude, codex, agy), the approval policy, notifications and the off-desk\nnotify targets. Show paths to current and previous built-in logs when present."},
 	"update": {usage: updateUsage, word: true,
 		about: "Reinstall the running uv tool installation of pairmux from PyPI (latest stable release).\nNo flags. Other installs (Homebrew, RPM, pipx, manual) use their own manager."},
 	"skill": {usage: skillUsage, word: true,

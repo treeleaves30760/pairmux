@@ -1,0 +1,34 @@
+{
+  "title": {
+    "message": "pairmux",
+    "description": "The title in the navbar"
+  },
+  "item.label.Home": {
+    "message": "首頁",
+    "description": "Navbar item with label Home"
+  },
+  "item.label.Docs": {
+    "message": "文件",
+    "description": "Navbar item with label Docs"
+  },
+  "item.label.CLI Reference": {
+    "message": "CLI 參考（英文）",
+    "description": "Navbar item with label CLI Reference"
+  },
+  "item.label.APT Migration": {
+    "message": "從 APT 移轉（英文）",
+    "description": "Navbar item with label APT Migration"
+  },
+  "item.label.Changelog": {
+    "message": "更新紀錄（英文）",
+    "description": "Navbar item with label Changelog"
+  },
+  "item.label.PyPI": {
+    "message": "PyPI",
+    "description": "Navbar item with label PyPI"
+  },
+  "item.label.GitHub": {
+    "message": "GitHub",
+    "description": "Navbar item with label GitHub"
+  }
+}

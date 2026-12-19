@@ -227,3 +227,32 @@ func TestKillAllServerRefusesForeignTmuxWindows(t *testing.T) {
 		t.Errorf("tmux socket left: %v", files)
 	}
 }
+
+func TestBuiltinCrashLogOnRestart(t *testing.T) {
+	if !builtinIT() {
+		t.Skip("built-in server files")
+	}
+	e := killServerEnv(t)
+	restore := withRuntimeRoot(e)
+	dir, err := rundir.Ensure()
+	restore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(dir, e.socket)
+	if err := os.WriteFile(base+".log", []byte("previous crash\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pmx1(t, e, "new", "--name", "t1")
+	if fi, err := os.Stat(base + ".sock"); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("server socket: %v, %v", fi, err)
+	}
+	doctor, code := pmx(t, e, "doctor")
+	if code != 0 || doctor.ServerLogs == nil || doctor.ServerLogs.Current != base+".log" || doctor.ServerLogs.Previous != base+".log.1" {
+		t.Fatalf("server logs: %+v", doctor)
+	}
+	pmx1(t, e, "kill", "--all", "--server")
+	if b, err := os.ReadFile(base + ".log.1"); err != nil || string(b) != "previous crash\n" {
+		t.Fatalf("crash log after clean shutdown: %q, %v", b, err)
+	}
+}

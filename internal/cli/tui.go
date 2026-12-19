@@ -141,7 +141,17 @@ type tuiConfirm struct {
 	// wrapped, so a command's exact spacing survives.
 	no              func()
 	body            []string
+	layout          func(w, h int) []string
+	width, height   int
 	yesText, noText string
+}
+
+// Reflow a long approval only when the screen size changes.
+func (c *tuiConfirm) fit(w, h int) {
+	if c.layout != nil && (c.body == nil || c.width != w || c.height != h) {
+		c.body = c.layout(w, h)
+		c.width, c.height = w, h
+	}
 }
 
 type tuiApp struct {
@@ -372,7 +382,7 @@ func (a *tuiApp) attach(n treeNode) {
 		// from the TUI gets the nested client, and the hint on how to leave.
 		env = withoutEnv(env, "TMUX")
 	}
-	cmd.Env = env
+	cmd.Env = append(env, "PAIRMUX_ATTACH_PARENT=tui")
 	runErr := cmd.Run()
 
 	if restore, err := muxd.RawPoll(); err == nil {

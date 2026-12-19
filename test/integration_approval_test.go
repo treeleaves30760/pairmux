@@ -130,6 +130,12 @@ func TestApprovalApproveLoop(t *testing.T) {
 	if busy, code := pmx(t, e, "run", "t1", "echo other"); code != 1 || busy.Error == nil || busy.Error.Code != output.CodeBusy {
 		t.Fatalf("run while pending: code=%d env=%+v", code, busy)
 	}
+	for _, flags := range [][]string{{"--enter"}, {"--text", "", "--enter"}, {"--key", "Enter"}, {"--key", "KPEnter"}, {"--key", "C-m"}, {"--key", "C-j"}} {
+		busy, code := pmx(t, e, append([]string{"send", "t1"}, flags...)...)
+		if code != 1 || busy.Error == nil || busy.Error.Code != output.CodeBusy {
+			t.Fatalf("submit while pending %v: code=%d env=%+v", flags, code, busy)
+		}
+	}
 	listed, _ := pmx(t, e, "ls")
 	if len(listed.Terminals) != 1 || listed.Terminals[0].Approval == nil || listed.Terminals[0].Approval.Command != cmd {
 		t.Fatalf("ls does not show the pending approval: %+v", listed.Terminals)
@@ -379,5 +385,56 @@ func TestApprovalNotifySummonsForTheDecision(t *testing.T) {
 		!strings.Contains(payload.Message, " attach t1") ||
 		strings.Contains(string(b), "secret-cmd-text") || strings.Contains(string(b), "approve-me") {
 		t.Fatalf("push = %s", b)
+	}
+}
+
+// A held byte send must not reach the shell until a human approves it. The
+// shell expands the arithmetic only after it receives the original CR.
+func TestApprovalHexSend(t *testing.T) {
+	e := newEnv(t, bashShell)
+	withApprovalPolicy(t)
+	pmx1(t, e, "new", "--name", "t1")
+	const cmd = "echo approve-me-$((40+2))"
+	env, code := pmx(t, e, "send", "t1", "--hex", fmt.Sprintf("%x", cmd), "0d")
+	if code != 0 || env.Status != "pending-approval" || env.Approval == nil || env.Approval.Command != cmd || !env.Approval.Submits || !strings.Contains(env.Approval.Input, `\r`) {
+		t.Fatalf("held hex: %d %+v", code, env)
+	}
+	if peek, _ := pmx(t, e, "peek", "t1"); strings.Contains(peek.Output, "approve-me") {
+		t.Fatalf("held input reached the shell: %q", peek.Output)
+	}
+	if approved := pmxAtTerminal(t, e, "approve", "t1", "--id", env.Approval.ID); approved.Status != "approved" {
+		t.Fatalf("approve: %+v", approved)
+	}
+	if woke, _ := pmx(t, e, "wait", "t1", "--human", "--timeout", "3s"); woke.Status != "approved" {
+		t.Fatalf("lost the send decision: %+v", woke)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		peek, _ := pmx(t, e, "peek", "t1")
+		if strings.Contains(peek.Output, "approve-me-42") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("approved bytes were not submitted: %q", peek.Output)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestApprovalHexViews(t *testing.T) {
+	e := newEnv(t, bashShell)
+	if err := os.WriteFile(withApprovalPolicy(t), []byte("ask ^echo approve-me$\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pmx1(t, e, "new", "--name", "t1")
+	for _, prefix := range []string{"\x1b", "\x9bC", "\u009bC", "x\x17"} {
+		raw := prefix + "echo approve-me\r"
+		env, code := pmx(t, e, "send", "t1", "--hex", fmt.Sprintf("%x", raw))
+		if code != 0 || env.Status != "pending-approval" || env.Approval == nil {
+			t.Fatalf("input %q: %d %+v", raw, code, env)
+		}
+		if denied, code := pmxWithEnv(t, humanEnv(e), "deny", "t1", "--id", env.Approval.ID); code != 0 || denied.Status != "denied" {
+			t.Fatalf("deny: %d %+v", code, denied)
+		}
 	}
 }

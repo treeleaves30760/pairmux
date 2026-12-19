@@ -616,7 +616,7 @@ func (s *Screen) dispatchEsc(final byte) {
 		// here and replaced by a repaint of the reset state.
 		start := len(s.out)
 		s.fullReset()
-		s.out = s.appendRender(s.out)
+		s.out = s.appendRender(s.out, nil)
 		if s.splicing {
 			s.spliceFrom(start, append([]byte(nil), s.seq...))
 		}

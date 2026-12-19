@@ -39,6 +39,12 @@ type Ctx struct {
 	// reporting marks a note sent upward by report, whose reply is for the
 	// reporter rather than the owner.
 	reporting bool
+	// asking marks the wait that ask runs after delivering its message: a
+	// reply judged by the screen carries the screen.
+	asking bool
+	// result, on a copy of this context, collects a delivery or wait error for
+	// a multi-terminal reply. Only the outer reply is printed.
+	result *output.Envelope
 }
 
 // Main is the process entry point behind cmd/pairmux. It resolves global flags
@@ -97,7 +103,7 @@ func Main(args []string) int {
 // noTerminalCommand reports commands that work without a multiplexer.
 func noTerminalCommand(cmd string) bool {
 	switch cmd {
-	case "help", "--help", "-h", "version", "--version", "doctor", "skill", "setup", "update", "notify", "policy":
+	case "help", "--help", "-h", "version", "--version", "doctor", "skill", "setup", "update", "notify", "policy", "hook":
 		return true
 	}
 	return false
@@ -127,6 +133,12 @@ func (c *Ctx) dispatch(rest []string) int {
 		return c.cmdWait(args)
 	case "send":
 		return c.cmdSend(args)
+	case "tell":
+		return c.cmdTell(args, false)
+	case "ask":
+		return c.cmdTell(args, true)
+	case "hook":
+		return c.cmdHook(args)
 	case "log":
 		return c.cmdLog(args)
 	case "export":
@@ -179,29 +191,31 @@ func (c *Ctx) dispatch(rest []string) int {
 	}
 }
 
-// emit writes a success envelope and returns exit code 0.
+// emit returns the exit code for a pairmux reply. Collected results keep
+// leaf names until the whole reply is rewritten together.
 func (c *Ctx) emit(e output.Envelope) int {
-	e.OK = true
-	c.rewriteAliases(&e)
-	if c.reporting {
-		e.Status, e.Terminal, e.Next = "reported", "", nil
+	e.OK = e.Error == nil
+	if e.Error != nil && e.Error.Hint != "" && len(e.Next) == 0 {
+		e.Next = []string{e.Error.Hint}
 	}
-	output.Emit(c.Stdout, c.JSON, e)
+	if c.result != nil {
+		*c.result = e
+	} else {
+		c.rewriteAliases(&e)
+		if c.reporting && e.OK {
+			e.Status, e.Terminal, e.Next = "reported", "", nil
+		}
+		output.Emit(c.Stdout, c.JSON, e)
+	}
+	if !e.OK {
+		return 1
+	}
 	return 0
 }
 
 // fail writes an E_* error envelope and returns exit code 1.
 func (c *Ctx) fail(code, msg, hint string) int {
-	if len(c.aliases) == 0 {
-		return output.Fail(c.Stdout, c.JSON, code, msg, hint)
-	}
-	e := output.Envelope{Status: "error", Error: &output.ErrInfo{Code: code, Message: msg, Hint: hint}}
-	c.rewriteAliases(&e)
-	if e.Error.Hint != "" {
-		e.Next = []string{e.Error.Hint}
-	}
-	output.Emit(c.Stdout, c.JSON, e)
-	return 1
+	return c.emit(output.Envelope{Status: "error", Error: &output.ErrInfo{Code: code, Message: msg, Hint: hint}})
 }
 
 // usage reports a structural CLI misuse: a one-line usage string plus a hint,
@@ -319,8 +333,9 @@ agent commands:
   new   [--name N] [--cwd D] [--cmd "..." | -- PROG ARGS]  create a terminal   e.g. pairmux new --name build
   run   <name> "<cmd>" [--timeout 60s] [--head N] [--tail N]  run and wait      e.g. pairmux run build "make -j4"
   peek  <name> [--screen | --diff | --tail N]      recent output + status       e.g. pairmux peek build
-  wait  <name>[,<name>] [--idle MS] [--stable MS] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout D]  e.g. pairmux wait build --done
+  wait  <name>[,<name>] [--all] [--turn] [--idle MS] [--stable MS] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout D]  e.g. pairmux wait a,b --turn --all
   send  <name> [--text S] [--key K] [--enter]      send input to a program      e.g. pairmux send build --text y --enter
+  ask   <name>[,<name>] <text...> | --file F      message agents and gather answers (tell sends only)  e.g. pairmux ask a,b "review the diff"
   log   <name> [--cmd N|--grep RE|--range A:B|A:end] bounded tail or selection  e.g. pairmux log build --cmd 2
   ls    [--tree] [--plain]                         list terminals + status      e.g. pairmux ls --tree
                            (list is an alias; at a human's terminal a bare ls opens the tui)
@@ -332,7 +347,7 @@ agent commands:
 human commands:
   tui                      session manager: tree, preview, attach/new/kill/prune  e.g. pairmux ls
                            (also what a bare ls / list opens at an interactive terminal)
-  attach [name]            take over a terminal (Ctrl-b d)   e.g. pairmux attach build
+  attach [name]            take over a terminal (Ctrl-b ? for keys)   e.g. pairmux attach build
   watch  [--interval 2s]   live dashboard (Ctrl-C quits)     e.g. pairmux watch
   note   <name> <text...>  leave a message for the agent     e.g. pairmux note build "fixed the token"
   notify [add|test]        off-desk push for wait --notify   e.g. pairmux notify test
@@ -413,10 +428,11 @@ func splitFlag(a string) (name, val string, hasVal bool) {
 // flagSpec declares the flags a subcommand accepts. seen (when non-nil) records
 // which flags were present so a caller can distinguish "unset" from "set empty".
 type flagSpec struct {
-	bools map[string]*bool
-	vals  map[string]*string
-	lists map[string]*[]string
-	seen  map[string]bool
+	bools      map[string]*bool
+	vals       map[string]*string
+	lists      map[string]*[]string
+	seen       map[string]bool
+	beforeDash *int // if set, record how many positionals preceded an explicit "--"
 }
 
 // parsedSpec, when set (by tests), sees every flag spec a command parses
@@ -433,6 +449,9 @@ func parseFlags(args []string, spec flagSpec) (pos []string, err error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
+			if spec.beforeDash != nil {
+				*spec.beforeDash = len(pos)
+			}
 			pos = append(pos, args[i+1:]...)
 			break
 		}

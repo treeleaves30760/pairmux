@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import stat
@@ -13,8 +14,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = "treeleaves30760/pairmux"
@@ -37,6 +40,21 @@ SHAPES = {
     "macos-linux": UNIX_TARGETS,
     "macos-linux-windows": UNIX_TARGETS + ("windows-amd64", "windows-arm64"),
 }
+# uv resolves from the simple index. A runner can still be served a copy of it
+# from before the upload for some minutes after PyPI's JSON API lists the new
+# version, and uv then finds "no version" of a release that is public.
+SIMPLE_INDEX = "https://pypi.org/simple/pairmux/"
+SIMPLE_INDEX_WAIT = 600
+SIMPLE_INDEX_POLL = 15
+# Seeing every wheel here does not mean uv will. The index is served with
+# "cache-control: max-age=600" and "vary: Accept", so the CDN keeps a copy
+# per Accept header for up to ten minutes, and uv asks with a different
+# header than this script does. v1.14.0's acceptance read a current copy
+# here and one second later uv, on the same runner, was given one from
+# before the upload. Only once the newest wheel is older than a copy can
+# live is every copy one that lists it. The extra minute is for a copy made
+# just after the upload from an origin that had not caught up.
+SIMPLE_INDEX_SETTLE = 660
 
 
 def archive_name(version: str, target: str) -> str:
@@ -64,8 +82,51 @@ def fetch(url: str) -> bytes:
         token = os.environ.get("GH_TOKEN")
         if token:
             headers["Authorization"] = "Bearer " + token
+    elif url.startswith("https://pypi.org/simple/"):
+        headers["Accept"] = "application/vnd.pypi.simple.v1+json"
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as reply:
         return reply.read()
+
+
+def await_simple_index(wheel_names: set[str], sleep=None, clock=None, now=None) -> None:
+    """Returns once every copy of the simple index a runner can be served lists every wheel."""
+    sleep, clock = sleep or time.sleep, clock or time.monotonic
+    now = now or (lambda: datetime.now(timezone.utc))
+    deadline = clock() + SIMPLE_INDEX_WAIT
+    while True:
+        files = json.loads(fetch(SIMPLE_INDEX)).get("files", [])
+        missing = sorted(wheel_names - {entry.get("filename") for entry in files})
+        if not missing:
+            break
+        if clock() >= deadline:
+            raise ValueError(f"PyPI's simple index still does not list {', '.join(missing)} "
+                             f"after {SIMPLE_INDEX_WAIT} seconds")
+        sleep(SIMPLE_INDEX_POLL)
+    remaining = settle_seconds([entry.get("upload-time") for entry in files
+                                if entry.get("filename") in wheel_names], now())
+    if remaining > 0:
+        print(f"the newest wheel was uploaded less than {SIMPLE_INDEX_SETTLE} seconds ago: waiting "
+              f"{remaining} more for older copies of the index to expire", file=sys.stderr, flush=True)
+        sleep(remaining)
+
+
+def settle_seconds(upload_times: list, now: datetime) -> int:
+    """How much longer a copy of the index from before the newest upload can still be served."""
+    newest = None
+    for value in upload_times:
+        try:
+            uploaded = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if uploaded.tzinfo is None:
+            uploaded = uploaded.replace(tzinfo=timezone.utc)
+        if newest is None or uploaded > newest:
+            newest = uploaded
+    # An index that gives no upload time cannot be waited on: go on as before.
+    if newest is None:
+        return 0
+    # A runner's clock a little behind PyPI's must not turn this into a long wait.
+    return max(0, min(SIMPLE_INDEX_SETTLE, math.ceil(SIMPLE_INDEX_SETTLE - (now - newest).total_seconds())))
 
 
 def digest(data: bytes) -> str:
@@ -131,6 +192,7 @@ def verify(tag: str, out: Path, target: str | None = None, rpm: bool = False) ->
     for name, wheel in by_wheel.items():
         if wheel.get("packagetype") != "bdist_wheel" or wheel.get("yanked") is not False or not wheel.get("url", "").startswith("https://files.pythonhosted.org/") or not re.fullmatch(r"[a-f0-9]{64}", wheel.get("digests", {}).get("sha256", "")):
             raise ValueError("invalid, yanked, or unchecked PyPI wheel " + name)
+    await_simple_index(wheel_names)
 
     latest = json.loads(fetch(latest_url))
     latest_tag = latest.get("tag_name", "")

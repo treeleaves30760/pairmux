@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/treeleaves30760/pairmux/internal/agents"
 	"github.com/treeleaves30760/pairmux/internal/approval"
 	"github.com/treeleaves30760/pairmux/internal/backend"
 	"github.com/treeleaves30760/pairmux/internal/core"
@@ -33,13 +34,14 @@ import (
 // pipe-pane into the journal, and wait for the shell to become interactive.
 func (c *Ctx) cmdNew(args []string) int {
 	var name, cwd, cmdOverride, sizeS string
-	var fromStdin, bare, noLog, holdOutput bool
+	var fromStdin, bare, noLog, holdOutput, noAgentHooks, agentHooks bool
 	seen := map[string]bool{}
 	flagArgs, progArgv, hasArgv := splitProgramArgv(args)
 	pos, err := parseFlags(flagArgs, flagSpec{
-		bools: map[string]*bool{"env-stdin": &fromStdin, "bare": &bare, "no-log": &noLog, "hold-output": &holdOutput},
-		vals:  map[string]*string{"name": &name, "cwd": &cwd, "cmd": &cmdOverride, "size": &sizeS},
-		seen:  seen,
+		bools: map[string]*bool{"env-stdin": &fromStdin, "bare": &bare, "no-log": &noLog, "hold-output": &holdOutput,
+			"no-agent-hooks": &noAgentHooks, "agent-hooks": &agentHooks},
+		vals: map[string]*string{"name": &name, "cwd": &cwd, "cmd": &cmdOverride, "size": &sizeS},
+		seen: seen,
 	})
 	if err != nil {
 		return c.usage(newUsage, err.Error())
@@ -62,6 +64,14 @@ func (c *Ctx) cmdNew(args []string) int {
 		return c.fail(output.CodeBadArgs, "--bare and --no-log need a program terminal",
 			"pairmux new --name N [--bare] [--no-log] -- <program> [args...]")
 	}
+	if (noAgentHooks || agentHooks) && !program {
+		return c.fail(output.CodeBadArgs, "--agent-hooks and --no-agent-hooks need a program terminal",
+			"pairmux new --name N --no-agent-hooks --cmd \"claude\"")
+	}
+	if noAgentHooks && agentHooks {
+		return c.fail(output.CodeBadArgs, "--agent-hooks and --no-agent-hooks are mutually exclusive",
+			"pairmux new --name N --bare --agent-hooks -- claude")
+	}
 	if holdOutput && !program {
 		// An interactive shell's new reads its output: it waits for the
 		// shell's first prompt (and its shell-integration mark) in the
@@ -77,7 +87,9 @@ func (c *Ctx) cmdNew(args []string) int {
 	}
 	// The program's base environment: this command's own, or with
 	// --env-stdin exactly what arrives on stdin (secrets included — it is
-	// never logged, echoed or written down).
+	// never logged or echoed; the built-in backend sends it over the local
+	// socket, while tmux hands it off through a 0600 .pane-env file that
+	// __pane-exec unlinks on read).
 	var baseEnv []string
 	if fromStdin {
 		if baseEnv, err = readEnvStdin(); err != nil {
@@ -141,6 +153,20 @@ func (c *Ctx) cmdNew(args []string) int {
 	if hasPane && !pane.Dead {
 		return c.fail(output.CodeExists, fmt.Sprintf("terminal %q already exists", name), "pairmux ls")
 	}
+	// A program terminal's command cannot be held for approval — there is no
+	// terminal to hold it in yet — so a matching rule refuses it instead. An
+	// argv is matched as the shell command line that would run it. Checked
+	// before reclaiming a dead pane or archiving its directory, so a refused
+	// launch leaves existing history untouched.
+	if program {
+		gated := cmdOverride
+		if hasArgv {
+			gated = quotedArgv(progArgv)
+		}
+		if rc, refused := c.gateNewCmd(gated); refused {
+			return rc
+		}
+	}
 	if hasPane && pane.Dead {
 		_ = c.Mux.KillWindowOf(pane.PaneID) // reclaim the dead window before reusing the name
 	}
@@ -164,16 +190,23 @@ func (c *Ctx) cmdNew(args []string) int {
 		}
 	}
 
-	// A program terminal's command cannot be held for approval — there is no
-	// terminal to hold it in yet — so a matching rule refuses it instead. An
-	// argv is matched as the shell command line that would run it.
-	if program {
-		gated := cmdOverride
-		if hasArgv {
-			gated = quotedArgv(progArgv)
-		}
-		if rc, refused := c.gateNewCmd(gated); refused {
-			return rc
+	// A coding agent's CLI is given hooks for this one run, so pairmux hears
+	// about its turns from the CLI itself (see turns.go). The approval rule
+	// above was matched against the argv as written; only the CLI's own
+	// arguments change here.
+	var agent agentPlan
+	if hasArgv {
+		agent = c.planAgentHooks(progArgv, dir, cwd, baseEnv, nil, bare, noAgentHooks, agentHooks)
+		progArgv = agent.argv
+	} else if program && runtime.GOOS != "windows" {
+		// --cmd is a command line for /bin/sh. Its agent gets hooks only when
+		// the line is one plain command, which can be rewritten word for word;
+		// one that a shell would expand or chain runs exactly as written.
+		if prefix, argv, ok := agents.CommandArgv(cmdOverride); ok {
+			agent = c.planAgentHooks(argv, dir, cwd, baseEnv, agents.CommandEnv(cmdOverride), bare, noAgentHooks, agentHooks)
+			if agent.hooks == hooksActive {
+				cmdOverride = agents.Rejoin(prefix, agent.argv)
+			}
 		}
 	}
 
@@ -249,6 +282,10 @@ func (c *Ctx) cmdNew(args []string) int {
 	j, err := prepareTerminalJournal(dir)
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
+	}
+	if err := agent.writeFiles(); err != nil {
+		_ = os.RemoveAll(dir)
+		return c.fail(output.CodeInternal, "write the agent's hook configuration: "+err.Error(), "pairmux new --no-agent-hooks ...")
 	}
 
 	// A program terminal's command is held until the journal is capturing and
@@ -334,7 +371,8 @@ func (c *Ctx) cmdNew(args []string) int {
 	// is exactly the cost this avoids. A failure is not fatal — classification
 	// falls back to reading the wording of the prompt, as it always did.
 	paneTTY, _ := c.Mux.PaneTTY(paneID)
-	meta := core.Meta{Name: name, PaneID: paneID, Tty: paneTTY, Shell: metaShell, Mode: mode, Socket: c.Mux.SocketName(), CreatedAt: time.Now().UTC(), Cwd: metaCwd, NoLog: noLog}
+	meta := core.Meta{Name: name, PaneID: paneID, Tty: paneTTY, Shell: metaShell, Mode: mode, Socket: c.Mux.SocketName(), CreatedAt: time.Now().UTC(), Cwd: metaCwd, NoLog: noLog,
+		Agent: agent.tool, AgentHooks: agent.hooks, AgentStarts: agent.starts}
 	if err := j.WriteMeta(meta); err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
@@ -383,6 +421,9 @@ func (c *Ctx) cmdNew(args []string) int {
 		if holdOutput && current.Alive {
 			next = append(next, fmt.Sprintf("its output is held until a client attaches: pairmux attach %s --stream", name))
 		}
+		if agent.tool != "" && current.Alive {
+			next = append(next, agent.next(name)...)
+		}
 		if noLog {
 			next = append(next, noLogNext(name, current.Alive)...)
 		} else {
@@ -391,6 +432,7 @@ func (c *Ctx) cmdNew(args []string) int {
 		keepPane = true
 		e := output.Envelope{Status: string(status), Terminal: name, Mode: string(effMode), Next: next}
 		describeTerminal(&e, current)
+		e.Agent = agentInfo(meta, current.Alive, j)
 		return c.emit(e)
 	}
 	next = append(next, fmt.Sprintf("pairmux run %s \"echo hello\"", name))
@@ -564,20 +606,17 @@ func (c *Ctx) cmdRun(args []string) int {
 	}
 	defer release()
 
-	// Snapshot unseen notes BEFORE the settlement scan below writes anything:
-	// settlement appends an EvCmdEnd stamped now, which would otherwise eclipse
-	// a note that arrived while the previous command was still unsettled (e.g.
-	// the human answered a prompt in the pane, then left a note). Notes
-	// appended after this point are merged in at envelope time.
+	// Snapshot unseen notes before settlement appends an EvCmdEnd that
+	// would mark them seen. Merge in later notes when building the reply.
 	baseEvents, notes := notesBaseline(j)
 
 	bounded := shellhooks.SentinelHasBoundary(term.Meta.Shell)
 	if rc, failed := c.settleForDispatch(name, term, j); failed {
 		return rc
 	}
-	cmdID, sendOffset, sent, rc, failed := c.dispatchCommand(name, term, j, cmd)
-	if failed {
-		return rc
+	cmdID, sendOffset, sent, err := c.dispatchCommand(term, j, cmd)
+	if err != nil {
+		return c.dispatchError(name, err)
 	}
 
 	start := time.Now()
@@ -611,7 +650,7 @@ func (c *Ctx) cmdRun(args []string) int {
 	// Merge in notes appended while the command ran, BEFORE recording its end:
 	// they must surface in this envelope (and only this one).
 	envNotes := append(notes, notesArrivedSince(j, baseEvents)...)
-	_ = j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: cmdID, ExitCode: &ec, Offset: res.MarkStart})
+	endErr := j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: cmdID, ExitCode: &ec, Offset: res.MarkStart})
 	raw, _ := j.ReadRange(sendOffset, res.MarkStart)
 	text, omitted := shape.Render(raw, sent, head, tail)
 	env := output.Envelope{
@@ -620,6 +659,9 @@ func (c *Ctx) cmdRun(args []string) int {
 	}
 	if omitted > 0 {
 		env.Truncated = &output.TruncInfo{OmittedLines: omitted, GetFull: fullHint}
+	}
+	if endErr != nil {
+		env.Next = append(env.Next, journalWarning(name, "command completion", endErr))
 	}
 	env.Next = appendGuard(env.Next, j, name)
 	return c.emit(env)
@@ -631,13 +673,20 @@ func (c *Ctx) cmdRun(args []string) int {
 // the write lock.
 func (c *Ctx) settleForDispatch(name string, term *state.Terminal, j *journal.Journal) (rc int, failed bool) {
 	bounded := shellhooks.SentinelHasBoundary(term.Meta.Shell)
-	if pending, ok, perr := j.PendingCmd(); perr == nil && ok {
+	pending, ok, err := j.PendingCmd()
+	if err != nil {
+		return c.fail(output.CodeInternal, err.Error(), "inspect the terminal journal before starting another command"), true
+	}
+	if ok {
 		res := settledCompletion(j, pending.Offset, term.Mode, bounded)
 		if res.Outcome != detect.OutcomeDone {
 			return c.fail(output.CodeBusy, "a command is still running", fmt.Sprintf("pairmux peek %s", name)), true
 		}
 		ec := res.ExitCode
-		_ = j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: pending.CmdID, ExitCode: &ec, Offset: res.MarkStart})
+		if err := j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: pending.CmdID, ExitCode: &ec, Offset: res.MarkStart}); err != nil {
+			return c.fail(output.CodeInternal, "cannot record the previous completion, nothing sent: "+err.Error(),
+				"check free space and the terminal journal's permissions"), true
+		}
 	}
 	return 0, false
 }
@@ -669,10 +718,10 @@ func settledCompletion(j *journal.Journal, from int64, mode core.Mode, bounded b
 // agent's later wait --done and log --cmd N see an ordinary command. The
 // caller holds the write lock and has settled any earlier command. sent is the
 // exact text typed (sentinel decoration included), for shaping.
-func (c *Ctx) dispatchCommand(name string, term *state.Terminal, j *journal.Journal, cmd string) (cmdID int, sendOffset int64, sent string, rc int, failed bool) {
-	cmdID, err := j.NextCmdID()
+func (c *Ctx) dispatchCommand(term *state.Terminal, j *journal.Journal, cmd string) (cmdID int, sendOffset int64, sent string, err error) {
+	cmdID, err = j.NextCmdID()
 	if err != nil {
-		return 0, 0, "", c.fail(output.CodeInternal, err.Error(), ""), true
+		return 0, 0, "", &runSendError{Stage: runSendRecord, Err: err}
 	}
 	sendOffset = j.Size()
 
@@ -684,23 +733,26 @@ func (c *Ctx) dispatchCommand(name string, term *state.Terminal, j *journal.Jour
 	if term.Mode == core.ModeSentinel {
 		sent = shellhooks.SentinelPrefix(term.Meta.Shell) + cmd + shellhooks.SentinelSuffix(term.Meta.Shell)
 	}
-	if err := recordAndSendCommand(j, core.Event{
+	err = recordAndSendCommand(j, core.Event{
 		Type: core.EvCmdStart, CmdID: cmdID, Offset: sendOffset, Text: cmd,
 	}, func() error {
 		return c.Mux.SendLiteral(term.PaneID, sent)
 	}, func() error {
 		return c.Mux.SendKeys(term.PaneID, "Enter")
-	}); err != nil {
-		var sendErr *runSendError
-		if !errors.As(err, &sendErr) || sendErr.Stage == runSendRecord || sendErr.AbortErr != nil {
-			return 0, 0, "", c.fail(output.CodeInternal, err.Error(), "inspect the terminal journal before retrying"), true
-		}
-		if sendErr.Stage == runSendEnter {
-			return 0, 0, "", c.fail(output.CodeTmux, sendErr.Err.Error(), runSendEnterHint(name)), true
-		}
-		return 0, 0, "", c.muxErr(sendErr.Err), true
+	})
+	return cmdID, sendOffset, sent, err
+}
+
+// Emit only after approve has had a chance to restore its pending request.
+func (c *Ctx) dispatchError(name string, err error) int {
+	var sendErr *runSendError
+	if !errors.As(err, &sendErr) || sendErr.Stage == runSendRecord || sendErr.AbortErr != nil {
+		return c.fail(output.CodeInternal, err.Error(), "inspect the terminal journal before retrying")
 	}
-	return cmdID, sendOffset, sent, 0, false
+	if sendErr.Stage == runSendEnter {
+		return c.fail(output.CodeTmux, sendErr.Err.Error(), runSendEnterHint(name))
+	}
+	return c.muxErr(sendErr.Err)
 }
 
 type runSendStage string
@@ -863,7 +915,7 @@ func (c *Ctx) cmdPeek(args []string) int {
 
 	var body, altNext string
 	var trunc *output.TruncInfo
-	if diff && term.Alive {
+	if diff && !noLog && term.Alive {
 		out, err := c.Mux.CapturePane(term.PaneID, 0)
 		if err != nil {
 			return c.muxErr(err)
@@ -898,7 +950,7 @@ func (c *Ctx) cmdPeek(args []string) int {
 	if status == core.StatusAwaitingInput {
 		next = awaitingNext(name, prompt)
 	}
-	if diff && term.Alive && status == core.StatusRunning {
+	if diff && !noLog && term.Alive && status == core.StatusRunning {
 		next = peekDiffNext(name, asS)
 	} else if noLog && !(screenFlag && term.Alive) {
 		next = noLogNext(name, term.Alive)
@@ -910,6 +962,9 @@ func (c *Ctx) cmdPeek(args []string) int {
 		Status: string(status), Terminal: name, Mode: string(term.Mode),
 		Output: body, Truncated: trunc, Notes: readUnseenNotes(j),
 		Next: appendGuard(next, j, name),
+		// What ls says of the terminal's agent, for a caller that watches
+		// one terminal and has no use for the list.
+		Agent: agentInfo(term.Meta, term.Alive, j),
 	}
 	describeTerminal(&e, term)
 	return c.emit(e)
@@ -1017,8 +1072,11 @@ func (c *Ctx) cmdSend(args []string) int {
 		return c.fail(output.CodeBadArgs, "send needs at least one of --text/--key/--enter/--hex",
 			fmt.Sprintf("pairmux send %s --text hello --enter", name))
 	}
+	keypadEnter := false
 	for _, k := range keys {
-		if !validKey(k) {
+		if k == "KPEnter" {
+			keypadEnter = true // check the pending freeze before rejecting this spelling
+		} else if !validKey(k) {
 			return c.fail(output.CodeBadArgs, fmt.Sprintf("invalid key %q", k), keyHint(k))
 		}
 	}
@@ -1029,6 +1087,16 @@ func (c *Ctx) cmdSend(args []string) int {
 			return c.noTerminal(name)
 		}
 		return c.muxErr(err)
+	}
+	// Submit-only calls have no command to match. Check the resolved
+	// directory (including legacy layouts) before allowing any such key.
+	if submitKeys(keys, enter) {
+		if rc, busy := c.checkPendingApproval(name, term.Dir); busy {
+			return rc
+		}
+	}
+	if keypadEnter {
+		return c.fail(output.CodeBadArgs, `invalid key "KPEnter"`, keyHint("KPEnter"))
 	}
 	if !term.Alive {
 		return c.fail(output.CodeDead, fmt.Sprintf("terminal %q is dead", name), "pairmux new")
@@ -1044,10 +1112,10 @@ func (c *Ctx) cmdSend(args []string) int {
 	if refused {
 		return rc
 	}
-	// Only --text is matched: keys name keystrokes, not commands (see
-	// approval_gate.go for what the policy does not see).
-	if seen["text"] && text != "" {
-		if rc, stop := c.gate(name, term, heldInput{kind: approval.KindSend, text: text, keys: keys, enter: enter}); stop {
+	// validKey accepts only named keystrokes. Hex, unlike those keys, can
+	// type arbitrary command lines in one call.
+	if text != "" || hexSeen {
+		if rc, stop := c.gate(name, term, heldInput{kind: approval.KindSend, text: text, raw: payload, keys: keys, enter: enter}); stop {
 			return rc
 		}
 	}
@@ -1094,9 +1162,10 @@ func (c *Ctx) cmdSend(args []string) int {
 	if hexSeen {
 		parts = "hex" // the only part: --hex is exclusive
 	}
-	_ = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts})
-
 	next := []string{fmt.Sprintf("pairmux peek %s", name)}
+	if err := j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts}); err != nil {
+		next = append(next, journalWarning(name, "input marker", err))
+	}
 	if running {
 		next = append([]string{"a command is running; sent input goes to it"}, next...)
 	}
@@ -1228,9 +1297,6 @@ func (c *Ctx) cmdKill(args []string) int {
 	removePaneEnv(term.Dir)
 	_ = screen.RemoveBaselines(term.Dir) // they hold screen content of a pane that is gone
 	dropApproval(term.Dir)
-	if j, err := journal.Open(term.Dir); err == nil {
-		_ = j.AppendEvent(core.Event{Type: core.EvNote, Text: "killed"})
-	}
 	next := []string{
 		"journal retained at " + term.Dir,
 		fmt.Sprintf("pairmux prune %s reclaims its disk when the history is no longer needed", name),
@@ -1239,16 +1305,19 @@ func (c *Ctx) cmdKill(args []string) int {
 	if line := layersNext(layers); line != "" {
 		next = append([]string{line}, next...)
 	}
+	if err := appendNote(term.Dir, "killed"); err != nil {
+		next = append(next, journalWarning(name, "kill note", err))
+	}
 	return c.emit(output.Envelope{Status: "killed", Terminal: name, Next: next})
 }
 
 // killAll kills every managed window on the socket and lists the names killed.
 func (c *Ctx) killAll() int {
-	names, layers, rc, failed := c.killAllTerminals()
+	names, layers, warnings, rc, failed := c.killAllTerminals()
 	if failed {
 		return rc
 	}
-	return c.emit(output.Envelope{Status: "killed", Output: strings.Join(names, "\n"), Next: c.killAllNext(layers)})
+	return c.emit(output.Envelope{Status: "killed", Output: strings.Join(names, "\n"), Next: append(c.killAllNext(layers), warnings...)})
 }
 
 // killAllNext is kill --all's next steps.
@@ -1268,11 +1337,11 @@ func (c *Ctx) killAllNext(layers []string) []string {
 // socket (and tears down the nested layers they drive), and returns the names
 // killed, sorted, and the nested layers torn down. failed reports a
 // multiplexer error already emitted, with its exit code rc.
-func (c *Ctx) killAllTerminals() (names, layers []string, rc int, failed bool) {
+func (c *Ctx) killAllTerminals() (names, layers, warnings []string, rc int, failed bool) {
 	panes, err := c.Mux.ListManaged()
 	if err != nil {
 		if !state.IsNoServer(err) {
-			return nil, nil, c.muxErr(err), true
+			return nil, nil, nil, c.muxErr(err), true
 		}
 		panes = nil
 	}
@@ -1288,14 +1357,20 @@ func (c *Ctx) killAllTerminals() (names, layers []string, rc int, failed bool) {
 			}
 			_ = screen.RemoveBaselines(dir)
 			dropApproval(dir)
-			if j, err := journal.Open(dir); err == nil {
-				_ = j.AppendEvent(core.Event{Type: core.EvNote, Text: "killed"})
+			if err := appendNote(dir, "killed"); err != nil {
+				warnings = append(warnings, journalWarning(p.Name, "kill note", err))
 			}
 		}
 		names = append(names, p.Name)
 	}
 	sort.Strings(names)
-	return names, layers, 0, false
+	return names, layers, warnings, 0, false
+}
+
+// journalWarning is for an action that has already taken effect. Reporting
+// failure here could prompt the caller to repeat it.
+func journalWarning(name, record string, err error) string {
+	return fmt.Sprintf("warning: could not record %s for %s: %v. Check the journal, do not repeat the action", record, name, err)
 }
 
 // sentParts names which halves of a send were delivered, for the EvSent event.
@@ -1324,6 +1399,7 @@ const journalSizeGuard = 256 << 20
 // outgrown the guard threshold. The rotation it suggests archives the old
 // journal as "<name>.prev"; prune is what actually returns the disk.
 func appendGuard(next []string, j *journal.Journal, name string) []string {
+	next = agentHints(next, j, name)
 	size := j.Size()
 	if size <= journalSizeGuard {
 		return next

@@ -51,6 +51,11 @@ func TestReleaseLogLetsTheLogBeRemoved(t *testing.T) {
 func releaseLogChild(path string) {
 	log.SetOutput(os.Stderr)
 	log.Print("before release")
+	// The inherited handles lack FILE_SHARE_DELETE. A predecessor cannot
+	// detach the next server's log the way unlink can on Unix.
+	if err := os.Remove(path); err == nil {
+		os.Exit(2)
+	}
 	releaseLog()
 	if err := os.Remove(path); err != nil {
 		os.Exit(3) // stdout and stderr are gone: the exit code is the report

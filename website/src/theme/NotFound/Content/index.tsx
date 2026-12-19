@@ -6,6 +6,7 @@
 // fetched directly, whose canonical would otherwise invite indexing.
 import React, {type ReactNode} from 'react';
 import Head from '@docusaurus/Head';
+import {translate} from '@docusaurus/Translate';
 import {PageMetadata} from '@docusaurus/theme-common';
 import Content from '@theme-original/NotFound/Content';
 import type ContentType from '@theme/NotFound/Content';
@@ -16,7 +17,7 @@ type Props = WrapperProps<typeof ContentType>;
 export default function ContentWrapper(props: Props): ReactNode {
   return (
     <>
-      <PageMetadata title="Page Not Found" />
+      <PageMetadata title={translate({id: 'theme.NotFound.title', message: 'Page Not Found'})} />
       <Head>
         <meta name="robots" content="noindex" />
       </Head>

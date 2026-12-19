@@ -82,7 +82,7 @@ workload.
 - Released pairmux executables are static Go binaries. There is no service to install: tmux keeps
   its normal server, and the built-in server is started on demand and exits on its own when idle.
   `mcp serve` is an explicit foreground process. Installing the PyPI wheel requires Python 3.9+;
-  building from a checkout requires Go 1.25+ (and `make` on macOS/Linux).
+  building from a checkout requires Go 1.26+ (and `make` on macOS/Linux).
 
 ## Install
 
@@ -241,7 +241,7 @@ export PATH="$HOME/.local/bin:$PATH"
 pairmux version
 ```
 
-On Windows, where `make` is usually absent, build with Go 1.25+ and put the directory containing
+On Windows, where `make` is usually absent, build with Go 1.26+ and put the directory containing
 `pairmux.exe` on PATH:
 
 ```powershell
@@ -325,7 +325,7 @@ uv tool install --offline --reinstall .   # rebuild later, after pulling changes
 
 `pip install git+https://github.com/treeleaves30760/pairmux` does the same straight from GitHub.
 
-The backend builds the binary with **Go 1.25+** if `go` is on PATH. Without Go, it packages a
+The backend builds the binary with **Go 1.26+** if `go` is on PATH. Without Go, it packages a
 prebuilt binary named by `PAIRMUX_PREBUILT_BINARY`, such as the `pairmux.exe` from a GitHub Release
 zip. The binary must match the host OS and architecture: its Mach-O/ELF/PE header is checked (it is
 never executed), and a wrong OS or architecture, a relative path, or a missing file is refused. In
