@@ -43,6 +43,9 @@ irm https://pairmux.treeleaves30760.com/install.ps1 | iex           # Windows
 取得 Python；後兩個安裝腳本則會替你安裝 uv。裝好後用 `pairmux doctor` 檢查環境。之後以 uv 為基礎的
 安裝方式（第一種和最後兩種）都能用 `pairmux update` 更新；其他安裝方式請用原本安裝它的工具更新。
 
+如果透過 uv 安裝後找不到 `pairmux`，先用 `uv tool dir --bin` 確認執行檔目錄。
+若該目錄不在 PATH，執行 `uv tool update-shell`，開一個新終端再跑 `pairmux doctor`。
+
 pairmux 支援 macOS 12+、Linux 與 Windows 10 1809+（x86-64 和 ARM64）。tmux 不是必要的：有安裝
 tmux 3.2+ 時 pairmux 會使用 tmux，否則使用內建的 terminal server（Windows 上一律如此）。
 [所有安裝方式](https://pairmux-docs.treeleaves30760.com/#install)：pipx/pip、release 壓縮檔、RPM、

@@ -45,6 +45,10 @@ Python for itself if needed; the two scripts install uv for you. Then check your
 `pairmux doctor`. Later, `pairmux update` updates any of the uv-based installs (the first and the
 last two); other installs update through the tool that installed them.
 
+If `pairmux` is not found after a uv install, run `uv tool dir --bin` to locate the executable.
+Run `uv tool update-shell` if that directory is missing from PATH, then open a new terminal
+and run `pairmux doctor` again.
+
 pairmux runs on macOS 12+, Linux and Windows 10 1809+ (x86-64 and ARM64). tmux is optional: pairmux
 uses tmux 3.2+ when it is installed and its own built-in terminal server otherwise (always on
 Windows). [All install options](https://pairmux-docs.treeleaves30760.com/#install): pipx/pip, release
