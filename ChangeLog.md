@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   These rows never make the status `issues`. A further row gives the approval policy's path and
   number of rules, never a rule's text. A policy that cannot be read or parsed is an issue there,
   with the consequence spelled out, instead of being found by the first command it refuses.
+- **`pairmux --json doctor` lists its checks one by one.** The JSON answer carried the report as
+  one block of text in `output`, written for a person; a script checking forty machines, or a
+  tool that shows pairmux's health inside its own report, had to parse that text and broke when
+  its wording changed. The answer now also has `checks`: one object per row of the report, in
+  the same order, with `name`, `ok`, `detail` and, when there is one, `fix`. `ok: false` is a
+  failed check; a `fix` beside `ok: true` is a suggestion. The names are part of the interface
+  from here on and a test pins them. What a person reads from `pairmux doctor` is unchanged.
 
 ## [1.14.0] - 2026-12-18
 

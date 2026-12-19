@@ -220,6 +220,14 @@ type ServerLogs struct {
 	Previous string `json:"previous,omitempty"`
 }
 
+// Check is one of doctor's probes.
+type Check struct {
+	Name   string `json:"name"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+	Fix    string `json:"fix,omitempty"`
+}
+
 // Envelope is the pairmux.v1 response. Schema and OK are always present; every
 // other field is omitted when empty. Next is always populated for non-final
 // states and for errors so an agent always has a concrete next step.
@@ -255,6 +263,8 @@ type Envelope struct {
 	// server: "stopped" (it is gone) or "not_running" (there was none).
 	Server     string      `json:"server,omitempty"`
 	ServerLogs *ServerLogs `json:"server_logs,omitempty"`
+	// Checks lists doctor's probes one by one, for a program to read.
+	Checks []Check `json:"checks,omitempty"`
 	// Agent is the coding agent the terminal was started on, if any (new,
 	// tell, ask).
 	Agent *AgentInfo `json:"agent,omitempty"`
