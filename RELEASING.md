@@ -364,6 +364,88 @@ and `install.ps1`), so the website was not rebuilt. No tag or artifact was
 rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
 the release 2026-12-02, the day it was published.
 
+**v1.15.1 published and accepted (2026-12-19).** One fix, for WSL1, found by
+the acceptance run for v1.15.0 below. uv 0.14.0, released two days earlier,
+cannot install a wheel into an empty cache on WSL1: it hard-links a file out of
+the directory it has just unpacked and then renames that directory, and WSL1
+refuses the first rename of a directory with a file linked out of it.
+`install.sh` and `pairmux update` pass `--no-cache`, so every attempt started
+empty and failed. On WSL1 they now use an empty cache of their own, removed
+afterwards, and try once more (PR #98, merge `594470a`). On a `windows-2025`
+runner with Ubuntu 24.04 imported as WSL1 (kernel `4.4.0-26100-Microsoft`), uv
+0.14.0 on an empty cache failed 13 times out of 13, whatever the link mode,
+cache location or concurrency, and a second attempt on the same cache succeeded
+5 times out of 5; with the fix, a fresh install, an install over it and
+`pairmux update` from 1.14.0 each succeeded and left no temporary directory
+([third diagnostic run 50498908992](https://github.com/treeleaves30760/pairmux/actions/runs/50498908992); the branch that ran it is deleted). uv was not told: no issue
+was opened upstream. The annotated tag is on merged-main commit `c6f3ebb`
+(PR #99), whose [CI 50502418464](https://github.com/treeleaves30760/pairmux/actions/runs/50502418464), [Docs 50502418397](https://github.com/treeleaves30760/pairmux/actions/runs/50502418397) and
+[Tap credential 50503415990](https://github.com/treeleaves30760/pairmux/actions/runs/50503415990) runs passed before tagging. Locally, with
+Go 1.26.12, all twenty steps of the validation passed on the
+release-preparation commit `243c60b`. `skills/pairmux/` is unchanged and still
+byte-identical to `pairmux-skills` v0.13.0, so no skills release went with it.
+[Release run 50503451989](https://github.com/treeleaves30760/pairmux/actions/runs/50503451989) passed `validate`, `windows-smoke` and `publish` on its
+first attempt: nine GitHub assets, six PyPI wheels and the Homebrew cask (tap
+commit `8526495`). The release was published at 2026-12-19T15:23:16Z. `gh
+attestation verify FILE --repo treeleaves30760/pairmux --signer-workflow
+treeleaves30760/pairmux/.github/workflows/release.yml --source-ref
+refs/tags/v1.15.1 --source-digest c6f3ebbfc0cef406e717b163d23e0125238a9c29`
+passed for each of the nine downloaded release assets and each of the six
+wheels downloaded from PyPI, and the four cask hashes match the verified
+archives. `install.sh` changed, so the website was rebuilt after PR #98 by
+re-running `pairmux-website`'s latest `ci` run, and the served `install.sh`
+and `install.ps1` were compared with `main` and found identical.
+[Published-release acceptance 50504759882](https://github.com/treeleaves30760/pairmux/actions/runs/50504759882) was dispatched three minutes after
+publication and all seven jobs passed on the first attempt, `wsl` among them.
+That job installs from the website and does not run `pairmux update`; the
+updater's fix was exercised on WSL1 only in the diagnostic run above, on a
+build of the fix branch. The manual clean-machine smoke tests of checklist
+step 7 were not run beyond what that workflow covers. No tag or artifact was
+rebuilt or overwritten after PyPI publication.
+
+**v1.15.0 published (2026-12-19); accepted once the installer was fixed.**
+`pairmux doctor` says what each installed agent CLI will report and whether
+the approval policy is in force (PR #91, merge `8d968e7`), and `pairmux --json
+doctor` lists its checks one by one (PR #95, merge `d97c308`). Three checks
+that failed for reasons of their own were repaired on the way: the acceptance
+workflow's wait for PyPI (PR #92), a sizing test that did not allow a repeated
+carriage return (PR #94) and a `vi` test that assumed the editor's mode
+(PR #96). The annotated tag is on merged-main commit `d672f15` (PR #97), whose
+[CI 50493071534](https://github.com/treeleaves30760/pairmux/actions/runs/50493071534), [Docs 50493071648](https://github.com/treeleaves30760/pairmux/actions/runs/50493071648) and
+[Tap credential 50493111656](https://github.com/treeleaves30760/pairmux/actions/runs/50493111656) runs passed before tagging. Locally, with
+Go 1.26.12, all twenty steps of the validation passed on the
+release-preparation commit `2683dfa`, one of them on a second run: the script
+was first started under `nohup`, which makes every child ignore SIGHUP, and
+three unit tests that send a real hang-up to a child failed
+(`TestKilledWaitsForTheGroupsSIGKILL`, `TestStatusTellsSignalFromCode`,
+`TestHangUpGroupsReal`); `go test -race ./...` run again without `nohup`
+passed. Only the tests are sensitive to it: a built-in server started under
+`nohup` still gives its terminals the default SIGHUP. Do not run the
+validation under `nohup`. `skills/pairmux/` is byte-identical to
+`pairmux-skills` main at `e6507e3`, published as v0.13.0.
+[Release run 50493895934](https://github.com/treeleaves30760/pairmux/actions/runs/50493895934) passed `validate`, `windows-smoke` and `publish` on its
+first attempt: nine GitHub assets, six PyPI wheels and the Homebrew cask (tap
+commit `567cfe5`). The release was published at 2026-12-19T13:47:11Z. `gh
+attestation verify FILE --repo treeleaves30760/pairmux --signer-workflow
+treeleaves30760/pairmux/.github/workflows/release.yml --source-ref
+refs/tags/v1.15.0 --source-digest d672f15d97812d8f65cfef47dec3a7e8d519a974`
+passed for each of the nine downloaded release assets and each of the six
+wheels downloaded from PyPI, and the four cask hashes match the verified
+archives.
+[Published-release acceptance 50495175125](https://github.com/treeleaves30760/pairmux/actions/runs/50495175125) was dispatched three minutes after
+publication. Six of its seven jobs passed on the first attempt, both
+`public-uv` jobs among them: the first release since PR #92, whose wait held.
+`wsl` failed, and failed again when rerun, with uv's `failed to rename file
+... Permission denied`. The cause was not in v1.15.0: the installer bootstraps
+the current uv, which had become 0.14.0, and the same wheel installed at once
+with uv 0.13.17. After PR #98 was merged and the website rebuilt,
+[a second acceptance run for v1.15.0 50500967741](https://github.com/treeleaves30760/pairmux/actions/runs/50500967741) passed all seven jobs. The 1.15.0
+binary itself still cannot update on WSL1 with uv 0.14 (`pairmux update`
+answers `E_UPDATE` and leaves the installation as it was); v1.15.1 above
+carries that half of the fix. The manual clean-machine smoke tests of
+checklist step 7 were not run beyond what that workflow covers. No tag or
+artifact was rebuilt or overwritten after PyPI publication.
+
 **v1.14.0 published and accepted (2026-12-18).** One call returns an agent's
 real final message: `--until RE` on `ask` and `wait --turn` passes over a turn
 that ends while a command the agent started is still running (PR #89, merge
