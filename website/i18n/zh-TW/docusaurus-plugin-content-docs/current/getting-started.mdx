@@ -283,6 +283,12 @@ irm https://pairmux.treeleaves30760.com/install.ps1 | iex
 可以用 `PAIRMUX_WSL_DISTRO` 選擇預設以外的發行版（沒有指定 WSL 安裝目標時會拒絕這個設定）。
 pairmux 會裝在該發行版裡，請用 `wsl -- pairmux version` 執行。
 
+**WSL1 與 uv 0.14。** 在 WSL1 上，uv 0.14 第一次把 wheel 存進空的快取時會失敗
+（`failed to rename file ... Permission denied`）。從 v1.15.1 起，安裝腳本和 `pairmux update`
+會在 WSL1 上處理這個狀況：改用自己建立的空快取目錄取代 `--no-cache`，用完就刪除，
+第一次失敗時再試一次。v1.15.0 和更早的版本在 WSL1 搭配這版 uv 時無法自行更新：
+更新會失敗，已安裝的版本保持不變。重新執行安裝腳本即可。WSL2 不受影響。
+
 </TabItem>
 </Tabs>
 

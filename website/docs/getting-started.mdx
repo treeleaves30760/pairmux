@@ -308,6 +308,13 @@ The WSL target finds WSL, checks it has a distribution, downloads the Bash insta
 and runs it inside that distribution; `PAIRMUX_WSL_DISTRO` selects a distribution other than the
 default (it is refused without the WSL target). pairmux then lives inside the distribution: run it as `wsl -- pairmux version`.
 
+**WSL1 and uv 0.14.** On WSL1, uv 0.14 fails the first time it stores a wheel in an empty cache
+(`failed to rename file ... Permission denied`). From v1.15.1 the installer and `pairmux update`
+handle this there: they use an empty cache directory of their own in place of `--no-cache`, remove
+it afterwards, and try once more if the first attempt fails. An installation at v1.15.0 or older
+cannot update itself on WSL1 with that uv: the update fails and leaves the installed version in
+place. Run the installer again to get past it. WSL2 is not affected.
+
 </TabItem>
 </Tabs>
 

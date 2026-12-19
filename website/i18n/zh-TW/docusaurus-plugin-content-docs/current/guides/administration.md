@@ -58,7 +58,9 @@ brew install --cask treeleaves30760/pairmux/pairmux
 安裝腳本和更新程式會用 `--no-config` 執行 uv，因此會忽略 `uv.toml`。
 呼叫 uv 前也會移除繼承來的 `UV_*`、`CARGO_DIST_*`、`INSTALLER_*` 和 `CARGO_HOME` 設定，
 包括 `UV_NATIVE_TLS` 和 `UV_INDEX_URL`。這些工具會指定 `--default-index https://pypi.org/simple`
-和 `--no-sources --no-build --no-cache`。下載公開的 wheel 還可能需要連到 `files.pythonhosted.org`。
+和 `--no-sources --no-build --no-cache`。在 WSL1 上，`install.sh` 和 `pairmux update` 會把
+`--no-cache` 換成 `--cache-dir` 加上自己建立的空暫存目錄，用完就刪除，安裝失敗時再試一次；
+uv 0.14 在 WSL1 上需要這樣做。下載公開的 wheel 還可能需要連到 `files.pythonhosted.org`。
 
 官網腳本來自 `pairmux.treeleaves30760.com`，必要時能從 `astral.sh` 下載並安裝 uv。
 `install.sh` 下載 uv 安裝程式，或 WSL 啟動器下載 `install.sh` 時，會用 `curl -q` 或

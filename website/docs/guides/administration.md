@@ -62,6 +62,9 @@ The scripts and updater run uv with `--no-config`, so it ignores `uv.toml`. They
 inherited `UV_*`, `CARGO_DIST_*`, `INSTALLER_*` and `CARGO_HOME` settings before invoking uv.
 That includes `UV_NATIVE_TLS` and `UV_INDEX_URL`. They use
 `--default-index https://pypi.org/simple` and `--no-sources --no-build --no-cache`.
+On WSL1, `install.sh` and `pairmux update` replace `--no-cache` with `--cache-dir` and an empty
+temporary directory of their own, removed afterwards, and try the install once more if it fails;
+uv 0.14 needs that there.
 Public wheel downloads can also need `files.pythonhosted.org`.
 
 The website scripts come from `pairmux.treeleaves30760.com` and can bootstrap uv from

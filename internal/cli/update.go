@@ -31,15 +31,17 @@ const (
 	updateUVHint        = "Install uv from https://docs.astral.sh/uv/getting-started/installation/ and retry pairmux update."
 )
 
-// Only process discovery, execution and the Windows move-aside renames are
-// injected. Filesystem ownership checks always run, including in tests. A
-// test-only runner can redirect the fixed install argv to an offline wheelhouse
-// without a production override. A zero fs uses the real filesystem.
+// Only process discovery, execution, the Windows move-aside renames and the
+// WSL1 test are injected. Filesystem ownership checks always run, including in
+// tests. A test-only runner can redirect the fixed install argv to an offline
+// wheelhouse without a production override. A zero fs uses the real
+// filesystem, and a nil wsl1 asks the running kernel.
 type updateOps struct {
 	executable func() (string, error)
 	lookPath   func(string) (string, error)
 	run        func(string, []string, []string) (updateRunResult, error)
 	fs         updateFS
+	wsl1       func() bool
 }
 
 type updateRunResult struct {
@@ -138,13 +140,44 @@ func (c *Ctx) cmdUpdateWith(args []string, current string, ops updateOps) int {
 		}
 	}
 
+	// WSL1 refuses to rename a directory once a file inside it has been
+	// hard-linked to somewhere else, and that is how uv 0.14 stores a wheel it
+	// has just unpacked, so an install into an empty cache fails there ("failed
+	// to rename file ... Permission denied"). The file that attempt leaves in
+	// the cache makes the next one succeed, but only with the same cache, and
+	// --no-cache gives each attempt a new one. An empty cache of our own,
+	// removed afterwards, keeps what --no-cache promises (nothing reused from
+	// the user's cache, nothing left behind) and lets one retry work. Measured
+	// on WSL1 with uv 0.14.0; uv 0.13.17 installs at once.
+	cache := []string{"--no-cache"}
+	attempts := 1
+	wsl1 := ops.wsl1
+	if wsl1 == nil {
+		wsl1 = updateIsWSL1
+	}
+	if wsl1() {
+		dir, err := os.MkdirTemp("", "pairmux-update-uv-cache-")
+		if err != nil {
+			return c.fail(output.CodeUpdate, "cannot create a temporary uv cache: "+err.Error()+aside.restore(), updateRepairHint)
+		}
+		defer os.RemoveAll(dir)
+		cache = []string{"--cache-dir", dir}
+		attempts = 2
+	}
+
 	// A fresh install requirement resets the old receipt's pins, constraints,
 	// indexes, sources and extras. tool upgrade would retain them. Never force:
 	// uv must retain its own no-clobber checks in addition to this preflight.
 	args = []string{"tool", "install", "--no-config", "--default-index", updateIndex,
-		"--no-sources", "--no-build", "--python", ">=3.9", "--upgrade", "--reinstall",
-		"--no-cache", "--prerelease", "disallow", "pairmux>=" + old.core()}
-	result, err := ops.run(uv, args, env)
+		"--no-sources", "--no-build", "--python", ">=3.9", "--upgrade", "--reinstall"}
+	args = append(args, cache...)
+	args = append(args, "--prerelease", "disallow", "pairmux>="+old.core())
+	var result updateRunResult
+	for attempt := 1; ; attempt++ {
+		if result, err = ops.run(uv, args, env); err == nil || attempt == attempts {
+			break
+		}
+	}
 	if err != nil {
 		return c.fail(output.CodeUpdate, updateCommandFailure("uv tool install", result, err)+aside.restore(), updateRepairHint)
 	}
@@ -191,6 +224,22 @@ func (c *Ctx) cmdUpdateWith(args []string, current string, ops updateOps) int {
 	}
 	return c.emit(output.Envelope{Status: status, Output: fmt.Sprintf("pairmux %s -> %s\nsource: %s\ninstalled: %s",
 		current, newVersion, updateIndex, updated.entrypoint)})
+}
+
+// updateIsWSL1 reports whether this process runs under WSL1.
+func updateIsWSL1() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	release, err := os.ReadFile("/proc/sys/kernel/osrelease")
+	return err == nil && updateKernelIsWSL1(string(release))
+}
+
+// WSL1 reports a release such as 4.4.0-26100-Microsoft; WSL2 runs a real Linux
+// kernel whose release ends in microsoft-standard-WSL2.
+func updateKernelIsWSL1(release string) bool {
+	release = strings.ToLower(release)
+	return strings.Contains(release, "microsoft") && !strings.Contains(release, "wsl2")
 }
 
 type updateVersion struct {

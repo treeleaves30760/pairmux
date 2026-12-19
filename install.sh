@@ -200,9 +200,52 @@ check_entrypoints() {
 	fi
 }
 
+# WSL1 refuses to rename a directory once a file inside it has been hard-linked
+# to somewhere else, and that is how uv 0.14.0 stores a wheel it has just
+# unpacked: the install fails with "failed to rename file ... Permission
+# denied". The failed attempt leaves the file in the cache, so the next one
+# links it the other way round and succeeds, but only if both use the same
+# cache, and --no-cache gives each attempt a new one. Measured on WSL1 (kernel
+# 4.4.0-26100-Microsoft): uv 0.13.17 installs at once, uv 0.14.0 fails on an
+# empty cache every time and succeeds on the second attempt every time.
+is_wsl1() {
+	local release
+	release=$(uname -r 2>/dev/null) || return 1
+	case "$release" in
+	*WSL2* | *wsl2*) return 1 ;;
+	*[Mm]icrosoft*) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+# The cache argument is "--no-cache" or "--cache-dir <directory>".
+uv_tool_install() {
+	clean_uv "$UV_BIN" tool install --no-config --default-index "$PYPI_INDEX" \
+		--no-sources --no-build --python '>=3.9' --upgrade --reinstall "$@" "$REQUIREMENT"
+}
+
+# An empty cache of the installer's own, removed with the rest of its temporary
+# directory, keeps what --no-cache promises: nothing is reused from the user's
+# cache and nothing is left behind.
+install_on_wsl1() {
+	if [ -z "$TMPDIR_PM" ]; then
+		TMPDIR_PM=$(mktemp -d "${TMPDIR:-/tmp}/pairmux-uv.XXXXXX") || err "could not create a temporary directory"
+	fi
+	local cache="$TMPDIR_PM/uv-cache"
+	mkdir "$cache" || err "could not create a temporary uv cache"
+	note "WSL1: using a private, empty uv cache for this install and removing it afterwards."
+	print_command "--cache-dir $(printf '%q' "$cache")"
+	if uv_tool_install --cache-dir "$cache"; then
+		return
+	fi
+	note "retrying once with the same cache: on WSL1, uv 0.14 fails the first time it stores a wheel."
+	uv_tool_install --cache-dir "$cache" || \
+		err "PyPI installation failed twice; check uv's errors above (upgrade uv if its flags are unsupported)"
+}
+
 print_command() {
 	printf '  uv tool install --no-config --default-index %s --no-sources --no-build\n' "$PYPI_INDEX"
-	printf '    --python ">=3.9" --upgrade --reinstall --no-cache %q\n' "$REQUIREMENT"
+	printf '    --python ">=3.9" --upgrade --reinstall %s %q\n' "${1:---no-cache}" "$REQUIREMENT"
 }
 
 print_dry_run() {
@@ -212,7 +255,12 @@ print_dry_run() {
 	printf '  requirement:  %s\n' "$REQUIREMENT"
 	printf '  tool bin:     %s\n' "$INSTALL_DIR"
 	printf '  uv bootstrap: %s (only if uv is missing)\n\n' "$UV_INSTALLER"
-	print_command
+	if is_wsl1; then
+		print_command "--cache-dir <a new temporary directory, removed afterwards>"
+		printf '  (WSL1: a private cache instead of --no-cache, and one retry; see the comment in this script)\n'
+	else
+		print_command
+	fi
 }
 
 tmux_hint() {
@@ -308,10 +356,13 @@ main() {
 	ensure_uv
 	check_entrypoints
 	info "installing the PyPI platform wheel with uv (no source builds, no sudo)"
-	print_command
-	clean_uv "$UV_BIN" tool install --no-config --default-index "$PYPI_INDEX" \
-		--no-sources --no-build --python '>=3.9' --upgrade --reinstall --no-cache \
-		"$REQUIREMENT" || err "PyPI installation failed; check uv's error above (upgrade uv if its flags are unsupported)"
+	if is_wsl1; then
+		install_on_wsl1
+	else
+		print_command
+		uv_tool_install --no-cache || \
+			err "PyPI installation failed; check uv's error above (upgrade uv if its flags are unsupported)"
+	fi
 	local installed_ver
 	installed_ver=$("$INSTALL_DIR/pairmux" version) || err "the uv-installed executable failed to run"
 	if [ -n "$VERSION_NUM" ] && [ "$installed_ver" != "$VERSION_NUM" ]; then
