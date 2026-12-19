@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-19
+
+One fix, for WSL1. uv 0.14.0 came out two days before pairmux 1.15.0 and cannot install a wheel
+into an empty cache there, so the website installer and `pairmux update` both failed on WSL1 with
+it. The acceptance run for 1.15.0 caught this. Nothing changes anywhere else.
+
 ### Fixed
 
 - **Installing and updating on WSL1 with uv 0.14.** uv 0.14.0, released on 2026-12-17, fails on
@@ -1880,7 +1886,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.15.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.15.1...HEAD
+[1.15.1]: https://github.com/treeleaves30760/pairmux/compare/v1.15.0...v1.15.1
 [1.15.0]: https://github.com/treeleaves30760/pairmux/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/treeleaves30760/pairmux/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/treeleaves30760/pairmux/compare/v1.13.0...v1.13.1
