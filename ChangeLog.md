@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-19
+
+`pairmux doctor` answers two questions it left open: what each agent CLI on this machine will
+report to pairmux, and whether the approval policy loads. With `--json` it now lists its checks
+one by one, so a script, or another tool, can read a machine's health without parsing a report
+written for a person.
+
 ### Added
 
 - **`pairmux doctor` says what each agent CLI will report, and whether the approval policy
@@ -1860,7 +1867,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.14.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/treeleaves30760/pairmux/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/treeleaves30760/pairmux/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/treeleaves30760/pairmux/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/treeleaves30760/pairmux/compare/v1.12.0...v1.13.0

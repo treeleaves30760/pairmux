@@ -390,3 +390,9 @@ selection is `PAIRMUX_SHELL` > `SHELL` > OS fallback; on Windows `SHELL` must na
 pwsh → Windows PowerShell → COMSPEC/`cmd.exe`. Secret detection there reads the console input mode, and falls back to wording for tools that
 read key by key and for terminals created before an upgrade.
 `doctor` can return `ok:true,status:"issues"`; read the report and fixes, not just the success flag.
+From v1.15.0 the report has a row for each agent CLI on `PATH` (`agent claude`, `agent codex`,
+`agent agy`): `reports its turns to pairmux`, `reports completed turns only`, or `does not report
+turns` with the reason, which is when `ask` comes back `stable` with a screen instead of a final
+message. It also has an `approval policy` row; a policy that does not load is an issue there. With
+`--json`, every row is an object in `checks` (`name`, `ok`, `detail`, optional `fix`): match on
+`name`, and `ok:false` marks the failed ones. On an older CLI `checks` is absent: read `output`.
