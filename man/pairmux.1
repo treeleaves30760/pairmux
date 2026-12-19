@@ -996,6 +996,19 @@ includes
 and
 .I previous
 when present.
+In JSON mode,
+.I checks
+lists each probe in report order with stable
+.IR name ,
+.IR ok ,
+.IR detail ,
+and optional
+.I fix
+fields;
+.I ok: false
+marks a failed check, and a
+.I fix
+on a passing check is a suggestion.
 .TP
 .BR skill " install [\fB\-\-target\fR \fITARGET\fR|all] [\fB\-\-dry\-run\fR]"
 Install the embedded Agent Skill for Claude Code, Codex, Gemini CLI, Cursor,

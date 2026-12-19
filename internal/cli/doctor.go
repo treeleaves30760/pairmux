@@ -83,7 +83,16 @@ func (c *Ctx) cmdDoctor(args []string) int {
 			next = []string{topFix}
 		}
 	}
-	return c.emit(output.Envelope{Status: status, Output: body, Next: next, ServerLogs: logs})
+	outChecks := make([]output.Check, len(checks))
+	for i, ck := range checks {
+		outChecks[i] = output.Check{
+			Name:   ck.name,
+			OK:     ck.ok,
+			Detail: ck.detail,
+			Fix:    ck.fix,
+		}
+	}
+	return c.emit(output.Envelope{Status: status, Output: body, Next: next, ServerLogs: logs, Checks: outChecks})
 }
 
 // serverLogs also checks when auto-selection switched to tmux after a

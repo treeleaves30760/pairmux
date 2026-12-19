@@ -16,6 +16,7 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/agents"
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/detect"
+	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/policy"
 	"github.com/treeleaves30760/pairmux/internal/rundir"
 	"github.com/treeleaves30760/pairmux/internal/shellhooks"
@@ -359,4 +360,182 @@ func TestDoctorCheckPolicy(t *testing.T) {
 			t.Fatalf("renderDoctor: issues=%v topFix=%q, want true and %q", issues, topFix, ck.fix)
 		}
 	})
+}
+
+func TestDoctorJSONChecksAndHumanUnchanged(t *testing.T) {
+	root := os.TempDir()
+	if runtime.GOOS != "windows" {
+		root = "/tmp"
+	}
+	tmp, err := os.MkdirTemp(root, "pmx-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmp)
+	t.Setenv("PAIRMUX_TMPDIR", tmp)
+	t.Setenv("PAIRMUX_NOTIFY", "off")
+	t.Setenv("PAIRMUX_NOTIFY_CMD", "")
+	t.Setenv(detect.SecretPromptEnv, `token:$`)
+	stubDoctorAgents(t, "darwin",
+		map[string]string{agents.Claude: "/usr/local/bin/claude"},
+		map[string]string{"/usr/local/bin/claude": "2.1.80 (Claude Code)"})
+
+	badPolicy := filepath.Join(t.TempDir(), "bad.policy")
+	if err := os.WriteFile(badPolicy, []byte("not_an_action foo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(policy.Env, badPolicy)
+
+	dir, err := rundir.Ensure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var jbuf bytes.Buffer
+	c := builtinCtx(t, &jbuf)
+	c.Choice.Kind = "invalid" // skip the unrelated live shell probe
+	base, err := rundir.FileBase(c.Mux.SocketName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, base+".log")
+	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath+".1", []byte("crash"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if rc := c.cmdDoctor(nil); rc != 0 {
+		t.Fatalf("json doctor rc=%d out=%s", rc, jbuf.String())
+	}
+	var env output.Envelope
+	if err := json.Unmarshal(jbuf.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, jbuf.String())
+	}
+	if env.Status != "issues" || len(env.Checks) == 0 {
+		t.Fatalf("status=%q len(checks)=%d", env.Status, len(env.Checks))
+	}
+
+	// Re-render from env.Checks and assert byte-for-byte parity with env.Output.
+	rebuilt := make([]doctorCheck, len(env.Checks))
+	var policyCheck *output.Check
+	for i, ck := range env.Checks {
+		rebuilt[i] = doctorCheck{name: ck.Name, ok: ck.OK, detail: ck.Detail, fix: ck.Fix}
+		if ck.Name == "approval policy" {
+			c := ck
+			policyCheck = &c
+		}
+	}
+	wantBody, wantIssues, wantTopFix := renderDoctor(rebuilt)
+	if env.Output != wantBody || !wantIssues {
+		t.Fatalf("env.Output differs from renderDoctor(env.Checks):\ngot:\n%s\nwant:\n%s", env.Output, wantBody)
+	}
+	if len(env.Next) == 0 || env.Next[0] != wantTopFix {
+		t.Fatalf("next=%q, want [%q]", env.Next, wantTopFix)
+	}
+	if policyCheck == nil || policyCheck.OK || !strings.Contains(policyCheck.Fix, badPolicy) {
+		t.Fatalf("policyCheck = %+v", policyCheck)
+	}
+
+	// Run without --json: human output must be identical to renderDoctor's
+	// output wrapped by output.Emit, with no "checks" field rendered.
+	var hbuf bytes.Buffer
+	ch := *c
+	ch.JSON = false
+	ch.Stdout = &hbuf
+	if rc := ch.cmdDoctor(nil); rc != 0 {
+		t.Fatalf("human doctor rc=%d out=%s", rc, hbuf.String())
+	}
+	var wantHuman bytes.Buffer
+	output.Emit(&wantHuman, false, output.Envelope{
+		OK:     true,
+		Status: env.Status,
+		Output: env.Output,
+		Next:   env.Next,
+	})
+	if hbuf.String() != wantHuman.String() {
+		t.Fatalf("human doctor output changed:\ngot:\n%s\nwant:\n%s", hbuf.String(), wantHuman.String())
+	}
+	if strings.Contains(hbuf.String(), "checks:") || strings.Contains(hbuf.String(), "checks=") {
+		t.Fatalf("human output unexpectedly mentions checks:\n%s", hbuf.String())
+	}
+}
+
+// TestDoctorCheckNamesPinned pins every check name doctor can produce.
+// Renaming any check name is a breaking change for callers reading --json checks.
+func TestDoctorCheckNamesPinned(t *testing.T) {
+	want := map[string]bool{
+		"backend":             true,
+		"state dir":           true,
+		"live probe":          true,
+		"agents":              true,
+		"agent claude":        true,
+		"agent codex":         true,
+		"agent agy":           true,
+		"approval policy":     true,
+		"notifier":            true,
+		"off-desk notify":     true,
+		"secret prompts":      true,
+		"built-in server log": true,
+		"previous server log": true,
+	}
+
+	root := os.TempDir()
+	if runtime.GOOS != "windows" {
+		root = "/tmp"
+	}
+	tmp, err := os.MkdirTemp(root, "pmx-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmp)
+	t.Setenv("PAIRMUX_TMPDIR", tmp)
+	t.Setenv("PAIRMUX_NOTIFY", "off")
+	t.Setenv("PAIRMUX_NOTIFY_CMD", "")
+	t.Setenv(policy.Env, "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv(detect.SecretPromptEnv, `secret:$`)
+
+	dir, err := rundir.Ensure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	collect := func(paths map[string]string) {
+		stubDoctorAgents(t, "darwin", paths, map[string]string{
+			"/bin/claude": "2.1.80 (Claude Code)",
+			"/bin/codex":  "codex-cli " + agents.CodexHooksMinVersion,
+			"/bin/agy":    "1.6.0",
+		})
+		var buf bytes.Buffer
+		c := builtinCtx(t, &buf)
+		c.Choice.Kind = "invalid" // skip live shell probe
+		base, err := rundir.FileBase(c.Mux.SocketName())
+		if err != nil {
+			t.Fatal(err)
+		}
+		logPath := filepath.Join(dir, base+".log")
+		_ = os.WriteFile(logPath, nil, 0o600)
+		_ = os.WriteFile(logPath+".1", []byte("crash"), 0o600)
+		if rc := c.cmdDoctor(nil); rc != 0 {
+			t.Fatal(buf.String())
+		}
+		var env output.Envelope
+		if err := json.Unmarshal(buf.Bytes(), &env); err != nil {
+			t.Fatal(err)
+		}
+		for _, ck := range env.Checks {
+			got[ck.Name] = true
+		}
+	}
+	collect(nil)
+	collect(map[string]string{
+		agents.Claude: "/bin/claude",
+		agents.Codex:  "/bin/codex",
+		agents.Agy:    "/bin/agy",
+	})
+
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("doctor check names changed:\n got: %v\nwant: %v", got, want)
+	}
 }

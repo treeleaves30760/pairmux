@@ -78,6 +78,7 @@ Check its `status` and look for `error` to identify a failure on that terminal.
 | `approval` | object | v1.8.0+: a command an [approval policy](guides/approval-policy.md) rule matched: `id`, `kind` (`run`, `send`, or `new`), `command` (text or a readable rendering of hex input), `action`, `rule`, `reason`, `source` (file:line), `requested_at`, `requester`, and on `approve` the `cmd_id` it was started as. For held sends, `input` previews the complete replay. `keys` lists named keys, `enter` flags a final `--enter` and `submits` flags any CR, LF or submit key. Empty lists and false flags are omitted. On `run`, `send`, `tell` or `ask` with status `pending-approval`, on `ls` and `wait --turn --all` rows with a request waiting, on `E_BUSY` for a readable pending request, on `approve`/`deny`, on `policy check`, and on an `E_POLICY` error. |
 | `notified` | array | v1.8.0+: how `wait --notify` (or `notify test`) summoned the human: one `{target, status, detail?}` per delivery; see [wait](#wait). |
 | `server_logs` | object | `doctor` lists the paths of existing built-in server logs in `current` and `previous`. Missing paths are omitted. |
+| `checks` | array | v1.15.0+. `doctor` lists each of its checks, in report order, as an object with `name`, `ok`, `detail` and an optional `fix`. `ok: false` is a failed check; a `fix` beside `ok: true` is a suggestion. See [`doctor`](#doctor). |
 | `server` | string | v1.9.0+: what `kill --all --server` did to the endpoint's multiplexer server: `stopped` (it is gone) or `not_running` (there was none). See [kill](#kill). |
 | `next` | array of string | Ordered contextual hints. Obey prose safety entries, replace placeholders, then run the first applicable command. |
 | `error` | object | Present when `ok` is `false`; see [Errors](#errors). |
@@ -1571,6 +1572,20 @@ Invalid arguments and invalid socket configuration still return a normal error e
 
 ```text
 pairmux doctor
+```
+
+From v1.15.0, with `--json` the answer also lists every check under `checks`, in the order of the
+report:
+`name`, `ok`, `detail` and, when there is one, `fix`. `ok: false` is a failed check. A `fix`
+beside `ok: true` is a suggestion and does not make the status `issues`. Match on `name`, which
+stays the same between releases: `backend`, `state dir`, `live probe`, `agent claude`,
+`agent codex` and `agent agy` (or a single `agents` row when none is on `PATH`),
+`approval policy`, `notifier`, `off-desk notify` and, when they apply, `secret prompts`,
+`built-in server log` and `previous server log`. `detail` is written for a person and its
+wording can change. To print the failed checks:
+
+```bash
+pairmux --json doctor | jq -r '.checks[] | select(.ok | not) | "\(.name): \(.detail)"'
 ```
 
 When present, `doctor` prints the paths of the built-in server's current log and the previous
