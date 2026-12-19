@@ -350,6 +350,16 @@ func TestPeekDiffViNoFalseScroll(t *testing.T) {
 	if env, _ := pmx(t, e, "wait", "v", "--stable", "800", "--timeout", "15s"); env.Status != "stable" {
 		t.Fatalf("vi never settled: %+v", env)
 	}
+	// Escape first: one run on a loaded Linux runner showed the typed text on
+	// the screen with its leading "i", so vi was no longer in normal mode when
+	// the text arrived. Nothing here had typed into it; the likeliest cause is
+	// one of vi's own start-up terminal queries being read as keys, which was
+	// not confirmed. Escape puts vi back in normal mode either way, and the
+	// diff this test is about is taken after it.
+	pmx(t, e, "send", "v", "--key", "Escape")
+	if env, _ := pmx(t, e, "wait", "v", "--stable", "800", "--timeout", "15s"); env.Status != "stable" {
+		t.Fatalf("vi never settled after Escape: %+v", env)
+	}
 	pmx(t, e, "peek", "v", "--diff")
 	pmx(t, e, "send", "v", "--text", "ihello from the reviewer")
 	if env, _ := pmx(t, e, "wait", "v", "--stable", "800", "--timeout", "15s"); env.Status != "stable" {
