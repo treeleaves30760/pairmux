@@ -89,6 +89,9 @@ func (f *updateFixture) makeListing(v string) string {
 func (f *updateFixture) ops(t *testing.T) updateOps {
 	t.Helper()
 	return updateOps{
+		// Whatever kernel runs the tests, a fixture is not on WSL1 unless a
+		// test says so.
+		wsl1:       func() bool { return false },
 		executable: func() (string, error) { return f.binary, nil },
 		lookPath: func(name string) (string, error) {
 			if name != "uv" {
@@ -169,6 +172,110 @@ func TestUpdateSuccessVersions(t *testing.T) {
 				t.Fatalf("install argv=%q, want %q", f.calls[1].args, wantInstall)
 			}
 		})
+	}
+}
+
+// uv 0.14 on WSL1 fails the first time it stores a wheel in an empty cache
+// and succeeds on the next attempt with the same cache.
+func TestUpdateOnWSL1UsesAPrivateCacheAndRetriesOnce(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		failures      int
+		wantInstalls  int
+		wantSucceeded bool
+	}{
+		{"an install that works is not repeated", 0, 1, true},
+		{"one failure is retried with the same cache", 1, 2, true},
+		{"two failures are reported, with no third attempt", 2, 2, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newUpdateFixture(t)
+			ops := f.ops(t)
+			ops.wsl1 = func() bool { return true }
+			run := ops.run
+			var installs [][]string
+			var cacheDir string
+			ops.run = func(path string, args, env []string) (updateRunResult, error) {
+				if path != f.uv || len(args) < 2 || args[1] != "install" {
+					return run(path, args, env)
+				}
+				installs = append(installs, append([]string(nil), args...))
+				at := -1
+				for i, arg := range args {
+					if arg == "--cache-dir" {
+						at = i
+					}
+					if arg == "--no-cache" {
+						t.Fatalf("WSL1 install still passes --no-cache: %q", args)
+					}
+				}
+				if at < 0 || at+1 >= len(args) {
+					t.Fatalf("WSL1 install has no --cache-dir: %q", args)
+				}
+				cacheDir = args[at+1]
+				info, err := os.Stat(cacheDir)
+				if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+					t.Fatalf("cache %q is not a private directory: %v %v", cacheDir, info, err)
+				}
+				if filepath.Dir(cacheDir) != filepath.Clean(os.TempDir()) {
+					t.Fatalf("cache %q is not directly inside the temporary directory", cacheDir)
+				}
+				marker := filepath.Join(cacheDir, "stored-by-first-attempt")
+				if len(installs) > 1 {
+					if _, err := os.Stat(marker); err != nil {
+						t.Fatalf("the retry did not get the first attempt's cache: %v", err)
+					}
+				}
+				if len(installs) <= tt.failures {
+					writeUpdateTestFile(t, marker, []byte("x"), 0o600)
+					f.calls = append(f.calls, updateTestCall{path, args, env})
+					return updateRunResult{stderr: []byte("failed to rename file: Permission denied (os error 13)\n")}, errors.New("exit status 2")
+				}
+				return run(path, args, env)
+			}
+			var buf bytes.Buffer
+			c := &Ctx{JSON: true, Stdout: &buf}
+			rc := c.cmdUpdateWith(nil, "0.5.3", ops)
+			if tt.wantSucceeded {
+				if rc != 0 {
+					t.Fatalf("rc=%d: %s", rc, buf.String())
+				}
+				if e := decode(t, &buf); !e.OK || e.Status != "updated" {
+					t.Fatalf("envelope=%+v", e)
+				}
+			} else {
+				e := assertUpdateError(t, rc, &buf)
+				if !strings.Contains(e.Error.Message, "Permission denied") || !strings.Contains(e.Error.Message, "exit status 2") {
+					t.Fatalf("failure diagnostic missing: %+v", e.Error)
+				}
+			}
+			if len(installs) != tt.wantInstalls {
+				t.Fatalf("install attempts=%d, want %d", len(installs), tt.wantInstalls)
+			}
+			for _, args := range installs[1:] {
+				if !reflect.DeepEqual(args, installs[0]) {
+					t.Fatalf("the retry changed the command: %q then %q", installs[0], args)
+				}
+			}
+			if _, err := os.Stat(cacheDir); !os.IsNotExist(err) {
+				t.Fatalf("cache %q was left behind: %v", cacheDir, err)
+			}
+		})
+	}
+}
+
+func TestUpdateKernelIsWSL1(t *testing.T) {
+	for release, want := range map[string]bool{
+		"4.4.0-26100-Microsoft\n":              true,
+		"4.4.0-19041-Microsoft":                true,
+		"5.15.167.4-microsoft-standard-WSL2\n": false,
+		"6.6.87.2-microsoft-standard-WSL2+":    false,
+		"6.8.0-45-generic\n":                   false,
+		"":                                     false,
+	} {
+		if got := updateKernelIsWSL1(release); got != want {
+			t.Errorf("updateKernelIsWSL1(%q)=%v, want %v", release, got, want)
+		}
 	}
 }
 

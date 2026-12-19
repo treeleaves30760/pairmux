@@ -54,6 +54,13 @@ while [ "$#" -gt 0 ]; do
     --upgrade) upgrade=1 ;;
     --reinstall) reinstall=1 ;;
     --no-cache) cache=1 ;;
+    --cache-dir)
+        # The WSL1 path: a directory the installer made inside its own
+        # temporary directory, never the user's cache.
+        shift; cache_dir=$1
+        [ -d "$cache_dir" ] || exit 74
+        case "$cache_dir" in "$TMPDIR"/pairmux-uv.*/uv-cache) ;; *) exit 75 ;; esac
+        cache=1 ;;
     pairmux | pairmux==*) requirement=$1 ;;
     *) printf 'unexpected argument: %s\n' "$1" >&2; exit 64 ;;
     esac
@@ -62,6 +69,15 @@ done
 [ "${config:-}${index:-}${sources:-}${binary:-}${python:-}${upgrade:-}${reinstall:-}${cache:-}" = 11111111 ] || exit 65
 [ -n "$requirement" ] || exit 66
 [ "${PM_TEST_UV_FAIL:-0}" = 0 ] || exit 67
+# uv 0.14 on WSL1: the first attempt on an empty cache fails and leaves a file
+# behind; an attempt that finds it succeeds.
+if [ "${PM_TEST_UV_FAIL_EMPTY_CACHE:-0}" != 0 ]; then
+    [ -n "${cache_dir:-}" ] || exit 67
+    if [ ! -e "$cache_dir/stored-by-first-attempt" ]; then
+        : >"$cache_dir/stored-by-first-attempt"
+        exit 67
+    fi
+fi
 mkdir -p "$UV_TOOL_BIN_DIR" "$TOOL_ROOT/pairmux/bin"
 if [ -f "$TOOL_ROOT/pairmux/uv-receipt.toml" ]; then
     rm -f "$(<"$TOOL_ROOT/pairmux/uv-receipt.toml")"
@@ -85,6 +101,7 @@ cat >"$FAKE_BIN/uname" <<'EOF'
 case "$1" in
 -s) printf '%s\n' "${PM_TEST_OS:-Linux}" ;;
 -m) printf '%s\n' "${PM_TEST_ARCH:-x86_64}" ;;
+-r) printf '%s\n' "${PM_TEST_KERNEL:-6.8.0-45-generic}" ;;
 *) exit 2 ;;
 esac
 EOF
@@ -125,6 +142,7 @@ new_case() {
     export PM_TEST_LOG="$CASE_DIR/calls" PM_TEST_FIXTURES="$FIXTURES"
     : >"$PM_TEST_LOG"
     unset PM_TEST_UV_FAIL PM_TEST_DOWNLOAD_FAIL PM_TEST_BOOTSTRAP_FAIL PM_TEST_VERSION PM_TEST_OS PM_TEST_ARCH PM_TEST_TMUX
+    unset PM_TEST_KERNEL PM_TEST_UV_FAIL_EMPTY_CACHE
 }
 
 run_installer() {
@@ -239,6 +257,50 @@ export PM_TEST_UV_FAIL=1
 if run_installer; then fail 'ignored uv failure'; fi
 [ ! -e "$PAIRMUX_INSTALL_DIR/pairmux" ] || fail 'uv failure installed executable'
 grep -q 'PyPI installation failed' "$CASE_DIR/errors"
+[ "$(grep -c 'tool install' "$PM_TEST_LOG")" = 1 ] || fail 'retried a failed install outside WSL1'
+
+# WSL1 and uv 0.14: a private cache instead of --no-cache, and one retry.
+new_case wsl1
+export PM_TEST_KERNEL=4.4.0-26100-Microsoft
+run_installer --version v1.2.3
+[ "$("$PAIRMUX_INSTALL_DIR/pairmux" version)" = 1.2.3 ] || fail 'WSL1 installed version'
+[ "$(grep -c 'tool install' "$PM_TEST_LOG")" = 1 ] || fail 'WSL1 retried an install that worked'
+grep -q -- '--cache-dir .*/uv-cache pairmux==1.2.3$' "$PM_TEST_LOG" || fail 'WSL1 did not use a private cache'
+if grep -q -- '--no-cache' "$PM_TEST_LOG"; then fail 'WSL1 still passed --no-cache'; fi
+grep -q 'WSL1: using a private, empty uv cache' "$CASE_DIR/errors" || fail 'WSL1 path not announced'
+grep -q -- '--reinstall --cache-dir ' "$CASE_DIR/output" || fail 'WSL1 command not printed as run'
+[ -z "$(find "$TMPDIR" -mindepth 1 -print -quit)" ] || fail 'WSL1 cache left behind'
+
+new_case wsl1-retry
+export PM_TEST_KERNEL=4.4.0-26100-Microsoft PM_TEST_UV_FAIL_EMPTY_CACHE=1
+run_installer --version v1.2.3
+[ "$("$PAIRMUX_INSTALL_DIR/pairmux" version)" = 1.2.3 ] || fail 'WSL1 retry installed version'
+[ "$(grep -c 'tool install' "$PM_TEST_LOG")" = 2 ] || fail 'WSL1 did not retry exactly once'
+[ "$(grep 'tool install' "$PM_TEST_LOG" | sort -u | wc -l | tr -d ' ')" = 1 ] || fail 'WSL1 retry changed the command or the cache'
+grep -q 'retrying once with the same cache' "$CASE_DIR/errors" || fail 'WSL1 retry not announced'
+[ -z "$(find "$TMPDIR" -mindepth 1 -print -quit)" ] || fail 'WSL1 retry cache left behind'
+
+new_case wsl1-fails-twice
+export PM_TEST_KERNEL=4.4.0-26100-Microsoft PM_TEST_UV_FAIL=1
+if run_installer --version v1.2.3; then fail 'WSL1 ignored two uv failures'; fi
+[ "$(grep -c 'tool install' "$PM_TEST_LOG")" = 2 ] || fail 'WSL1 retried more or less than once'
+[ ! -e "$PAIRMUX_INSTALL_DIR/pairmux" ] || fail 'WSL1 double failure installed executable'
+grep -q 'PyPI installation failed twice' "$CASE_DIR/errors" || fail 'WSL1 double failure not reported'
+[ -z "$(find "$TMPDIR" -mindepth 1 -print -quit)" ] || fail 'WSL1 failure cache left behind'
+
+new_case wsl1-dry-run
+export PM_TEST_KERNEL=4.4.0-26100-Microsoft
+run_installer --version v1.2.3 --dry-run
+if [ -s "$PM_TEST_LOG" ] || [ -e "$PAIRMUX_INSTALL_DIR" ]; then fail 'WSL1 dry-run side effects'; fi
+grep -q -- '--cache-dir <a new temporary directory, removed afterwards>' "$CASE_DIR/output" || fail 'WSL1 dry-run command'
+[ -z "$(find "$TMPDIR" -mindepth 1 -print -quit)" ] || fail 'WSL1 dry-run made a directory'
+
+# WSL2 is a real Linux kernel: nothing changes there.
+new_case wsl2
+export PM_TEST_KERNEL=5.15.167.4-microsoft-standard-WSL2
+run_installer --version v1.2.3
+grep -q -- '--no-cache pairmux==1.2.3$' "$PM_TEST_LOG" || fail 'WSL2 lost --no-cache'
+if grep -q -- '--cache-dir' "$PM_TEST_LOG"; then fail 'WSL2 took the WSL1 path'; fi
 
 new_case mismatch
 export PM_TEST_VERSION=9.9.9

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Installing and updating on WSL1 with uv 0.14.** uv 0.14.0, released on 2026-12-17, fails on
+  WSL1 the first time it stores a wheel in an empty cache: WSL1 refuses to rename a directory once
+  a file inside it has been hard-linked to somewhere else, and the install stops with
+  `failed to rename file ... Permission denied`. `install.sh` and `pairmux update` pass
+  `--no-cache`, so every attempt started from an empty cache and every attempt failed. On WSL1
+  they now use an empty cache directory of their own, removed afterwards, and try once more when
+  the first attempt fails; the second attempt finds the file the first one left and succeeds.
+  Nothing changes on other systems, WSL2 included. A failed update left the installed version in
+  place, and still does. An installation at 1.15.0 or older cannot update itself on WSL1 with
+  uv 0.14: run the installer again.
+
 ## [1.15.0] - 2026-12-19
 
 `pairmux doctor` answers two questions it left open: what each agent CLI on this machine will
