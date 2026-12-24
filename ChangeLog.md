@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-25
+
+For whoever sits at the keyboard of a coding agent's terminal, human or agent: `Ctrl-b` keeps
+working when Claude Code changes the keyboard, and `send --key` has Shift+Tab. The `Ctrl-b` fix
+is in the built-in multiplexer, which keeps running the version that started it until about 30
+seconds after its last terminal is closed.
+
 ### Added
 
 - **`send --key` takes `BTab`, `C-\`, `C-]`, `C-^`, `C-_` and `C-Space`**, on both backends and in
@@ -1905,7 +1912,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.15.1...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.16.0...HEAD
+[1.16.0]: https://github.com/treeleaves30760/pairmux/compare/v1.15.1...v1.16.0
 [1.15.1]: https://github.com/treeleaves30760/pairmux/compare/v1.15.0...v1.15.1
 [1.15.0]: https://github.com/treeleaves30760/pairmux/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/treeleaves30760/pairmux/compare/v1.13.1...v1.14.0
