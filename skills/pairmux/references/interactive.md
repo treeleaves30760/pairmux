@@ -83,10 +83,12 @@ expansion by pairmux; the receiving shell/REPL still interprets the text you sub
 - `--text S` sends **literal** text (via `send-keys -l` on tmux), so `$HOME`, `;`, and quotes are
   not interpreted.
 - `--key K` sends a named key. Repeatable. Valid keys: `Enter Escape Tab Space Up Down Left Right
-  Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, and (v1.11.0+)
-  `WheelUp WheelDown`: one mouse-wheel notch at the centre of the screen, encoded the way the program
-  asked for mouse reports. Refused with nothing sent (`E_BAD_ARGS`) when the program has not enabled
-  mouse reporting; the hint says to use `--key PPage`/`NPage` instead.
+  Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, (v1.16.0+) `BTab`
+  (Shift+Tab) and `C-\ C-] C-^ C-_ C-Space`, and (v1.11.0+) `WheelUp WheelDown`: one mouse-wheel
+  notch at the centre of the screen, encoded the way the program asked for mouse reports. Refused
+  with nothing sent (`E_BAD_ARGS`) when the program has not enabled mouse reporting; the hint says
+  to use `--key PPage`/`NPage` instead. In Claude Code `BTab` changes the permission mode: how much
+  an agent may do without asking is the user's decision, so send it only when they asked for it.
 - `--enter` appends a final Enter.
 
 ```bash

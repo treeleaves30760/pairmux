@@ -312,6 +312,12 @@ func (s *Screen) csiOtherPrivate(priv, final byte, p *params) bool {
 		// them keeps the human's terminal sending legacy key encodings, which
 		// is what the program falls back to without a query answer.
 		return false
+	case 'm', 'n':
+		// XTMODKEYS set and disable ('>' only): xterm's own way to the same
+		// end, removed for the same reason. With modifyOtherKeys on, the human's Ctrl-b is
+		// "CSI 27;5;98~", which no attach client takes for its prefix, and the
+		// shell they detach to gets "CSI 27;5;99~" for Ctrl-c.
+		return priv != '>'
 	}
 	return true
 }

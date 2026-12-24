@@ -21,12 +21,13 @@ const PrefixKey = 0x02
 const enterSeq = "\x1b[?1049h\x1b[H\x1b[2J"
 
 // leaveSeq undoes every mode a program in the pane may have switched on in
-// the human's terminal — cursor and keypad modes, bracketed paste, mouse and
-// focus reporting, scroll region, attributes, charset — then returns to the
-// normal screen.
+// the human's terminal — cursor and keypad modes, bracketed paste, mouse,
+// focus, colour-scheme and size reporting, scroll region, attributes, charset —
+// then returns to the normal screen. The keyboard protocols are not here
+// because none reaches the human's terminal (see internal/vt).
 const leaveSeq = "\x1b[0m\x1b[r\x1b[?25h\x1b[?1l\x1b>\x1b[?2004l" +
 	"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l" +
-	"\x1b[?1004l\x1b[?7h\x1b[4l\x1b[0 q\x1b(B\x1b[?1049l"
+	"\x1b[?1004l\x1b[?2031l\x1b[?2048l\x1b[?7h\x1b[4l\x1b[0 q\x1b(B\x1b[?1049l"
 
 // AttachResult says how an attach ended.
 type AttachResult struct {

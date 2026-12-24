@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`send --key` takes `BTab`, `C-\`, `C-]`, `C-^`, `C-_` and `C-Space`**, on both backends and in
+  the MCP server's `keys`. `BTab` is Shift+Tab, which cycles the permission mode in Claude Code;
+  `C-\` is the first half of the keys that detach from a shared all-code session. Until now each
+  needed the exact bytes through `--hex`. They also work on terminals that were already open
+  before the update.
+
+### Fixed
+
+- **`Ctrl-b` keeps working when a program changes the keyboard while you are attached**, on the
+  built-in backend. A program that switched xterm's modifyOtherKeys on, as Claude Code does when it
+  starts in a terminal it knows, switched it on in your terminal too. `Ctrl-b` then arrived as a
+  control sequence that the attach client did not take for its prefix, so there was no way to
+  detach, and the shell you came back to was sent another one for `Ctrl-c`. It is now kept from
+  your terminal, as the kitty keyboard protocol already was. tmux handles this by itself.
+- **Detaching switches off colour-scheme and window-size reports** that a program had switched on
+  in your terminal, on the built-in backend.
+
 ## [1.15.1] - 2026-12-19
 
 One fix, for WSL1. uv 0.14.0 came out two days before pairmux 1.15.0 and cannot install a wheel

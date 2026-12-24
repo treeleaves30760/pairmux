@@ -2,6 +2,17 @@ package muxd
 
 import "fmt"
 
+// errUnknownKey starts a server's answer to a key name it does not know.
+const errUnknownKey = "unknown key"
+
+// laterKeys are the names that were added after protoVersion 1, with the bytes
+// they always stand for: a server from before then answers them with
+// errUnknownKey, and the client sends the bytes instead.
+var laterKeys = map[string]string{
+	"BTab":    "\x1b[Z", // Shift+Tab
+	"C-Space": "\x00",
+}
+
 // keyBytes translates one of pairmux's send key names (the tmux key names the
 // CLI's allowlist admits) into the bytes a terminal would send for it. Cursor
 // and Home/End keys follow the program's DECCKM state the way a real terminal
@@ -13,6 +24,9 @@ func keyBytes(name string, appCursor bool) ([]byte, error) {
 			return []byte{0x1b, 'O', final}
 		}
 		return []byte{0x1b, '[', final}
+	}
+	if b, ok := laterKeys[name]; ok {
+		return []byte(b), nil
 	}
 	switch name {
 	case "Enter":
@@ -100,5 +114,5 @@ func keyBytes(name string, appCursor bool) ([]byte, error) {
 			}
 		}
 	}
-	return nil, fmt.Errorf("unknown key %q", name)
+	return nil, fmt.Errorf(errUnknownKey+" %q", name)
 }

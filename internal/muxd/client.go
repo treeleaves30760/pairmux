@@ -369,7 +369,46 @@ func (c *Client) SendLiteral(paneID, text string) error {
 // SendKeys sends named keys (the tmux names pairmux's allowlist admits).
 func (c *Client) SendKeys(paneID string, keys ...string) error {
 	_, err := c.call(request{Op: "send-keys", Pane: paneID, Keys: keys})
+	if err != nil && strings.Contains(err.Error(), errUnknownKey) {
+		if sent, laterErr := c.sendLaterKeys(paneID, keys); sent {
+			return laterErr
+		}
+	}
 	return err
+}
+
+// sendLaterKeys sends keys to a server that refused them because it is older
+// than one of their names, as it is until every terminal on its socket is
+// closed. It typed none of them, so they are sent again: the newer ones as
+// their bytes, the others by name, since what an arrow key sends depends on
+// the program. It reports false when nothing could be sent this way.
+func (c *Client) sendLaterKeys(paneID string, keys []string) (sent bool, err error) {
+	var named []string
+	flush := func() error {
+		if len(named) == 0 {
+			return nil
+		}
+		_, err := c.call(request{Op: "send-keys", Pane: paneID, Keys: named})
+		if err == nil {
+			sent, named = true, nil
+		}
+		return err
+	}
+	for _, key := range keys {
+		b, later := laterKeys[key]
+		if !later {
+			named = append(named, key)
+			continue
+		}
+		if err := flush(); err != nil {
+			return sent, err
+		}
+		if err := c.SendBytes(paneID, []byte(b)); err != nil {
+			return sent, err
+		}
+		sent = true
+	}
+	return true, flush()
 }
 
 // CapturePane returns the visible screen, plus historyLines of scrollback when

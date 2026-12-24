@@ -130,7 +130,7 @@ func tools() []tool {
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
 						"minItems":    1,
-						"description": "Named tmux keys, sent in order. WheelUp/WheelDown send one mouse-wheel notch, for a program that enabled mouse reports (scrolls a coding agent's terminal UI back).",
+						"description": "Named tmux keys, sent in order: Enter, Escape, Up, C-c, BTab (Shift+Tab) and so on; an unknown name is refused with the full list. WheelUp/WheelDown send one mouse-wheel notch, for a program that enabled mouse reports (scrolls a coding agent's terminal UI back).",
 					},
 					"enter": booleanProperty("Append an Enter key."),
 					"hex": map[string]any{

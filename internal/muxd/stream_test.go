@@ -293,11 +293,13 @@ func stalledPane(t *testing.T, n int) (c *Client, id, jpath string, s *Stream, w
 	next(t, c, id)
 	var last int64 = -1
 	stable := 0
-	// Stalled: it read past what the backlog holds, then stopped (not merely
-	// a pane that has not started yet).
+	// Stalled: it read most of what the backlog holds, then stopped (not
+	// merely a pane that has not started yet). The pane stops at the read that
+	// would pass the backlog, so how far short of it that is depends on the
+	// size of the reads, and how far past it on the socket's own buffer.
 	waitFor(t, "the pane to stall", func() bool {
 		size := journalSize(jpath)
-		if size == last && size > int64(streamBacklog) {
+		if size == last && size > int64(streamBacklog)/2 {
 			stable++
 		} else {
 			stable = 0
@@ -599,6 +601,14 @@ func secretLeaks(b []byte, token string) string {
 // it answers every request with errUnknownOp.
 func oldServer(t *testing.T) *Client {
 	t.Helper()
+	return fakeServer(t, func(req request) response {
+		return response{Proto: 1, Error: fmt.Sprintf("%s %q", errUnknownOp, req.Op)}
+	})
+}
+
+// fakeServer answers every request on a socket of its own with answer.
+func fakeServer(t *testing.T, answer func(request) response) *Client {
+	t.Helper()
 	t.Setenv("PAIRMUX_TMPDIR", shortRoot(t))
 	if _, err := rundir.Ensure(); err != nil {
 		t.Fatal(err)
@@ -621,7 +631,7 @@ func oldServer(t *testing.T) *Client {
 			}
 			var req request
 			if readMsg(conn, &req) == nil {
-				_ = writeMsg(conn, response{Proto: 1, Error: fmt.Sprintf("%s %q", errUnknownOp, req.Op)})
+				_ = writeMsg(conn, answer(req))
 			}
 			conn.Close()
 		}

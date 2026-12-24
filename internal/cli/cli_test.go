@@ -120,13 +120,15 @@ func TestParseFlagsSeen(t *testing.T) {
 
 func TestValidKey(t *testing.T) {
 	good := []string{"Enter", "Escape", "Tab", "Space", "Up", "Down", "Left", "Right",
-		"Home", "End", "PPage", "NPage", "BSpace", "DC", "F1", "F9", "F12", "C-a", "C-z", "M-a", "M-x"}
+		"Home", "End", "PPage", "NPage", "BSpace", "DC", "F1", "F9", "F12", "C-a", "C-z", "M-a", "M-x",
+		"BTab", `C-\`, "C-]", "C-^", "C-_", "C-Space"}
 	for _, k := range good {
 		if !validKey(k) {
 			t.Errorf("validKey(%q) = false, want true", k)
 		}
 	}
-	bad := []string{"", "enter", "F0", "F13", "C-A", "C-1", "M-1", "Ctrl-c", "ping", "C-"}
+	bad := []string{"", "enter", "F0", "F13", "C-A", "C-1", "M-1", "Ctrl-c", "ping", "C-",
+		"C-[", "C-[A", `C-\\`, "S-Tab", "M-BTab"}
 	for _, k := range bad {
 		if validKey(k) {
 			t.Errorf("validKey(%q) = true, want false", k)

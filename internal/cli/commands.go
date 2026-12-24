@@ -1503,7 +1503,7 @@ func isDir(path string) bool {
 
 var (
 	fKeyRe  = regexp.MustCompile(`^F([1-9]|1[0-2])$`)
-	ctrlRe  = regexp.MustCompile(`^C-[a-z]$`)
+	ctrlRe  = regexp.MustCompile(`^C-[a-z\\\]^_]$`)
 	metaKey = regexp.MustCompile(`^M-[a-z]$`)
 )
 
@@ -1512,7 +1512,7 @@ var (
 func validKey(k string) bool {
 	switch k {
 	case "Enter", "Escape", "Tab", "Space", "Up", "Down", "Left", "Right",
-		"Home", "End", "PPage", "NPage", "BSpace", "DC", keyWheelUp, keyWheelDown:
+		"Home", "End", "PPage", "NPage", "BSpace", "BTab", "DC", "C-Space", keyWheelUp, keyWheelDown:
 		return true
 	}
 	return fKeyRe.MatchString(k) || ctrlRe.MatchString(k) || metaKey.MatchString(k)
@@ -1522,7 +1522,7 @@ func validKey(k string) bool {
 // mistake is passing a plain character (--key q) where --text belongs; lead
 // with that fix before listing the valid key names.
 func keyHint(k string) string {
-	const valid = "valid keys: Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC F1-F12 C-a..C-z M-a..M-z WheelUp WheelDown"
+	const valid = `valid keys: Enter Escape Tab BTab (Shift+Tab) Space Up Down Left Right Home End PPage NPage BSpace DC F1-F12 C-a..C-z C-\ C-] C-^ C-_ C-Space M-a..M-z WheelUp WheelDown`
 	if r := []rune(k); len(r) == 1 && unicode.IsPrint(r[0]) && r[0] != ' ' {
 		return fmt.Sprintf("use --text %s to type the character %s (then --enter if needed); %s", k, k, valid)
 	}
