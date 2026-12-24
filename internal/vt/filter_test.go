@@ -27,6 +27,7 @@ func TestFilterQueries(t *testing.T) {
 		{"DA3", "", "\x1b[=c\x1b[=0c", "", ""},
 		{"XTVERSION", "", "\x1b[>q\x1b[>0q", "", "\x1bP>|pairmux\x1b\\\x1bP>|pairmux\x1b\\"},
 		{"DECSCUSR passes", "", "\x1b[2 q", "\x1b[2 q", ""},
+		{"other private m and n pass", "", "\x1b[=1m\x1b[<1n", "\x1b[=1m\x1b[<1n", ""},
 		{"DECRQM set", "\x1b[?2004h", "\x1b[?2004$p", "", "\x1b[?2004;1$y"},
 		{"DECRQM reset", "", "\x1b[?1$p\x1b[?25$p", "", "\x1b[?1;2$y\x1b[?25;1$y"},
 		{"DECRQM unknown", "", "\x1b[?2026$p", "", "\x1b[?2026;0$y"},
