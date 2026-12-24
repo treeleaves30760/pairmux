@@ -601,6 +601,14 @@ func secretLeaks(b []byte, token string) string {
 // it answers every request with errUnknownOp.
 func oldServer(t *testing.T) *Client {
 	t.Helper()
+	return fakeServer(t, func(req request) response {
+		return response{Proto: 1, Error: fmt.Sprintf("%s %q", errUnknownOp, req.Op)}
+	})
+}
+
+// fakeServer answers every request on a socket of its own with answer.
+func fakeServer(t *testing.T, answer func(request) response) *Client {
+	t.Helper()
 	t.Setenv("PAIRMUX_TMPDIR", shortRoot(t))
 	if _, err := rundir.Ensure(); err != nil {
 		t.Fatal(err)
@@ -623,7 +631,7 @@ func oldServer(t *testing.T) *Client {
 			}
 			var req request
 			if readMsg(conn, &req) == nil {
-				_ = writeMsg(conn, response{Proto: 1, Error: fmt.Sprintf("%s %q", errUnknownOp, req.Op)})
+				_ = writeMsg(conn, answer(req))
 			}
 			conn.Close()
 		}

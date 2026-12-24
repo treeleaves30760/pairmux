@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`send --key` takes `BTab`, `C-\`, `C-]`, `C-^`, `C-_` and `C-Space`**, on both backends and in
   the MCP server's `keys`. `BTab` is Shift+Tab, which cycles the permission mode in Claude Code;
   `C-\` is the first half of the keys that detach from a shared all-code session. Until now each
-  needed the exact bytes through `--hex`.
+  needed the exact bytes through `--hex`. They also work on terminals that were already open
+  before the update.
 
 ### Fixed
 
