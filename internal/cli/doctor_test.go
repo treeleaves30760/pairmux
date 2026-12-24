@@ -20,6 +20,7 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/policy"
 	"github.com/treeleaves30760/pairmux/internal/rundir"
 	"github.com/treeleaves30760/pairmux/internal/shellhooks"
+	"github.com/treeleaves30760/pairmux/internal/version"
 )
 
 func TestDoctorProbeCommand(t *testing.T) {
@@ -537,5 +538,17 @@ func TestDoctorCheckNamesPinned(t *testing.T) {
 
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("doctor check names changed:\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestServerRunningNamesAnotherVersion(t *testing.T) {
+	if got := serverRunning(version.Version); got != "; server running (pairmux "+version.Version+")" {
+		t.Errorf("the same version: %q", got)
+	}
+	got := serverRunning("1.2.3")
+	for _, want := range []string{"server running (pairmux 1.2.3)", "not this " + version.Version, "after its last terminal is closed"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q does not say %q", got, want)
+		}
 	}
 }
