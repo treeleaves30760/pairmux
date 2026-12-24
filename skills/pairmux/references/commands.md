@@ -434,8 +434,8 @@ so when one is attached and looking at that window the reply's `next` says you a
 input line.
 - `--text S` — literal text (`send-keys -l` on tmux; no shell expansion, no key interpretation).
 - `--key K` — a named key, repeatable. Valid: `Enter Escape Tab Space Up Down Left Right Home End
-  PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, and (v1.11.0+) `WheelUp WheelDown`
-  — one mouse-wheel notch at the screen's centre in the program's own mouse encoding; `E_BAD_ARGS`
+  PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, (v1.16.0+) `BTab` (Shift+Tab)
+  `C-\ C-] C-^ C-_ C-Space`, and (v1.11.0+) `WheelUp WheelDown` — one mouse-wheel notch at the screen's centre in the program's own mouse encoding; `E_BAD_ARGS`
   with nothing sent if the program has not enabled mouse reporting (use `PPage`/`NPage`). A plain
   letter like `--key q` is **rejected** — use `--text q` to type the character.
 - `--enter` — append a final Enter.

@@ -98,7 +98,9 @@ pairmux 會擷取窗格輸出，沒有另外保管機密資訊的空間。詢問
   所以需要時記得加引號。例如 `--text '$HOME'` 會原樣送出 `$HOME` 這五個字元。
 - `--key K` 送出指定名稱的按鍵，可重複使用。有效的按鍵有
   `Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC`、
-  `F1` 到 `F12`、`C-a` 到 `C-z`、`M-a` 到 `M-z`，以及 v1.11.0 起支援的
+  `F1` 到 `F12`、`C-a` 到 `C-z`、`M-a` 到 `M-z`，v1.16.0 起支援的
+  `BTab`（Shift+Tab，在 Claude Code 裡用來切換權限模式）、`C-\`、`C-]`、`C-^`、`C-_`、
+  `C-Space`，以及 v1.11.0 起支援的
   `WheelUp`／`WheelDown`。後兩者會送出一格滑鼠滾輪事件，適用於已啟用滑鼠事件回報的程式
   （請看[讀取 coding agent 的完整回合](#reading-a-coding-agents-whole-turn)）。
 - `--enter` 在最後補一個 Enter。

@@ -25,6 +25,12 @@ func TestKeyBytes(t *testing.T) {
 		{"Escape", false, "\x1b"},
 		{"Space", false, " "},
 		{"Tab", false, "\t"},
+		{"BTab", false, "\x1b[Z"},
+		{"C-Space", false, "\x00"},
+		{`C-\`, false, "\x1c"},
+		{"C-]", false, "\x1d"},
+		{"C-^", false, "\x1e"},
+		{"C-_", false, "\x1f"},
 	}
 	for _, c := range cases {
 		got, err := keyBytes(c.name, c.app)

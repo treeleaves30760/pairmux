@@ -889,7 +889,7 @@ pairmux send <name> --hex HEX...
 - `--text S` — text delivered literally (via `send-keys -l` on the tmux backend); pairmux does no
   further shell expansion or key interpretation. The shell launching pairmux still expands its own arguments, so
   quote them when necessary (for example, `--text '$HOME'` sends the six literal characters).
-- `--key K` — a named key; repeatable. Allowed: `Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, and v1.11.0+ `WheelUp` `WheelDown`.
+- `--key K` — a named key; repeatable. Allowed: `Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, v1.11.0+ `WheelUp` `WheelDown`, and v1.16.0+ `BTab` (Shift+Tab) `C-\` `C-]` `C-^` `C-_` `C-Space`.
 - `--key WheelUp` / `--key WheelDown` — v1.11.0+: one mouse-wheel notch at the centre of the screen,
   for a program that enabled mouse reporting — how an agent's terminal UI on the alternate screen is
   scrolled back. The event is encoded as the program asked: SGR (`ESC[<64;X;YM`, 65 for down) with

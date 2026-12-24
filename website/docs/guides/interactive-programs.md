@@ -100,7 +100,7 @@ verify that the prompt hides input before entering a real credential.
 - `--text S` sends literal text (through tmux's `send-keys -l` on the tmux backend); pairmux performs
   no further shell or key-name interpretation. The shell that launches pairmux still expands its own arguments, so use
   shell quoting when needed: `--text '$HOME'` sends the five literal characters `$HOME`.
-- `--key K` sends a named key. Repeatable. Valid keys: `Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, and (v1.11.0+) `WheelUp`/`WheelDown`: one mouse-wheel notch, for a program that enabled mouse reporting (see [Reading a coding agent's whole turn](#reading-a-coding-agents-whole-turn)).
+- `--key K` sends a named key. Repeatable. Valid keys: `Enter Escape Tab Space Up Down Left Right Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, (v1.16.0+) `BTab` (Shift+Tab, which cycles the permission mode in Claude Code), `C-\`, `C-]`, `C-^`, `C-_` and `C-Space`, and (v1.11.0+) `WheelUp`/`WheelDown`: one mouse-wheel notch, for a program that enabled mouse reporting (see [Reading a coding agent's whole turn](#reading-a-coding-agents-whole-turn)).
 - `--enter` appends a final Enter.
 
 ```bash

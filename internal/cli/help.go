@@ -139,7 +139,7 @@ var commandHelp = map[string]*cmdHelp{
 		about: "Deliver text, then keys, then Enter, or send exact bytes. At least one flag is required.\nPolicy checks nonempty text and printable lines in --hex. A pending approval blocks both,\n--enter and key lists containing Enter, KPEnter, C-m or C-j. Other keys still work.",
 		flags: []helpFlag{
 			hf("text", "S", "literal text (no key names interpreted)"),
-			hf("key", "K", "a named key, repeatable: Enter Escape Tab Space Up Down Left Right Home End\nPPage NPage BSpace DC F1-F12 C-a..C-z M-a..M-z; WheelUp WheelDown: one mouse\nwheel notch, for a program that enabled mouse reports (scrolls agents' TUIs back)"),
+			hf("key", "K", "a named key, repeatable: Enter Escape Tab BTab (Shift+Tab) Space Up Down Left\nRight Home End PPage NPage BSpace DC F1-F12 C-a..C-z C-\\ C-] C-^ C-_ C-Space\nM-a..M-z; WheelUp WheelDown: one mouse wheel notch, for a program that enabled\nmouse reports (scrolls agents' TUIs back)"),
 			hf("enter", "", "press Enter last"),
 			hf("hex", "HEX...", "exact bytes instead: every argument up to the next flag is an even-length\nhex string (e.g. --hex 02 3a ff), sent concatenated with no key names, no newline\ntranslation and no UTF-8 check; not combined with the flags above"),
 		}},

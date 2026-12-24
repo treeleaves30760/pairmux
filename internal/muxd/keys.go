@@ -21,8 +21,12 @@ func keyBytes(name string, appCursor bool) ([]byte, error) {
 		return []byte{0x1b}, nil
 	case "Tab":
 		return []byte{'\t'}, nil
+	case "BTab": // Shift+Tab
+		return []byte("\x1b[Z"), nil
 	case "Space":
 		return []byte{' '}, nil
+	case "C-Space":
+		return []byte{0}, nil
 	case "BSpace":
 		return []byte{0x7f}, nil
 	case "Up":

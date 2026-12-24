@@ -83,8 +83,9 @@ expansion by pairmux; the receiving shell/REPL still interprets the text you sub
 - `--text S` sends **literal** text (via `send-keys -l` on tmux), so `$HOME`, `;`, and quotes are
   not interpreted.
 - `--key K` sends a named key. Repeatable. Valid keys: `Enter Escape Tab Space Up Down Left Right
-  Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, and (v1.11.0+)
-  `WheelUp WheelDown`: one mouse-wheel notch at the centre of the screen, encoded the way the program
+  Home End PPage NPage BSpace DC`, `F1`–`F12`, `C-a`..`C-z`, `M-a`..`M-z`, (v1.16.0+)
+  `BTab` (Shift+Tab: cycles the permission mode in Claude Code), `C-\ C-] C-^ C-_ C-Space`, and
+  (v1.11.0+) `WheelUp WheelDown`: one mouse-wheel notch at the centre of the screen, encoded the way the program
   asked for mouse reports. Refused with nothing sent (`E_BAD_ARGS`) when the program has not enabled
   mouse reporting; the hint says to use `--key PPage`/`NPage` instead.
 - `--enter` appends a final Enter.
