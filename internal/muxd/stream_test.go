@@ -293,11 +293,13 @@ func stalledPane(t *testing.T, n int) (c *Client, id, jpath string, s *Stream, w
 	next(t, c, id)
 	var last int64 = -1
 	stable := 0
-	// Stalled: it read past what the backlog holds, then stopped (not merely
-	// a pane that has not started yet).
+	// Stalled: it read most of what the backlog holds, then stopped (not
+	// merely a pane that has not started yet). The pane stops at the read that
+	// would pass the backlog, so how far short of it that is depends on the
+	// size of the reads, and how far past it on the socket's own buffer.
 	waitFor(t, "the pane to stall", func() bool {
 		size := journalSize(jpath)
-		if size == last && size > int64(streamBacklog) {
+		if size == last && size > int64(streamBacklog)/2 {
 			stable++
 		} else {
 			stable = 0
