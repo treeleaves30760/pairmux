@@ -97,8 +97,8 @@ type splice struct {
 // is forward with one difference: alternate screen switches (DECSET/DECRST
 // ?47, ?1047, ?1049) and RIS (ESC c) are passed through as the program wrote
 // them — still applied to the screen — instead of being replaced by a
-// Render. Queries, DECCOLM, Win32 input mode and the kitty keyboard protocol
-// are removed (and answered) exactly as in forward; a DECSET/DECRST that
+// Render. Queries, DECCOLM, Win32 input mode and the keyboard protocols (see
+// doc.go) are removed (and answered) exactly as in forward; a DECSET/DECRST that
 // mixes an alternate screen mode with ?3 or ?9001 is re-emitted without
 // those two.
 //

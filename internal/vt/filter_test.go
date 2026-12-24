@@ -20,7 +20,7 @@ func TestFilterQueries(t *testing.T) {
 		{"CPR origin mode", "\x1b[5;10r\x1b[?6h", "\x1b[2;3H\x1b[6n", "\x1b[2;3H", "\x1b[2;3R"},
 		{"DECXCPR", "", "\x1b[4;2H\x1b[?6n", "\x1b[4;2H", "\x1b[?4;2R"},
 		{"other DSR removed", "", "\x1b[15n\x1b[?996n\x1b[?15n", "", ""},
-		{"XTMODKEYS reset passes", "", "\x1b[>4n", "\x1b[>4n", ""},
+		{"XTMODKEYS", "", "\x1b[>4;2mx\x1b[>4;1my\x1b[>4m\x1b[>1;3m\x1b[>4n", "xy", ""},
 		{"DA1", "", "\x1b[c\x1b[0c", "", "\x1b[?1;2c\x1b[?1;2c"},
 		{"DECID", "", "\x1bZ", "", "\x1b[?1;2c"},
 		{"DA2", "", "\x1b[>c\x1b[>0c", "", "\x1b[>0;10;1c\x1b[>0;10;1c"},
@@ -168,7 +168,7 @@ func TestPassthroughIdentity(t *testing.T) {
 		"\x1b[2M", "\x1b[4@", "\x1b[2P", "\x1b[1;20r", "\x1b[r", "\x1bM", "\x1b7", "\x1b8", "\x1b(0", "\x1b(B",
 		"\x0e", "\x0f", "\x1b[?1h", "\x1b[?25l", "\x1b[?2004h", "\x1b[?1000;1006h", "\x1b]0;t\x07",
 		"\x1b]133;A\x1b\\", "\x1b]8;;u\x07", "\x1bPq#0~\x1b\\", "\x1b[?2026h", "\x1b[s", "\x1b[u",
-		"\x1b[2 q", "\x1b[>4;1m", "\x1b[22;0t", "\xff", "\xe4\xb8", "\x7f", "\x1b[1;2;3;4;5;6;7m",
+		"\x1b[2 q", "\x1b[22;0t", "\xff", "\xe4\xb8", "\x7f", "\x1b[1;2;3;4;5;6;7m",
 		"\x1b=", "\x1b>", "\x1b#8", "\x1bD", "\x1bE", "\x1bH", "\x1b[g", "\x1b[3g", "\x1b[?7l", "\x1b[?7h",
 		"\x1b[4h", "\x1b[4l", "\x1b[S", "\x1b[T", "\x1b[3b", "\x1b[X", "\x1b[Z", "\x1b[I", "\x1b[?5W",
 	}

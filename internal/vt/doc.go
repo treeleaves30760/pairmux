@@ -135,8 +135,9 @@
 //
 // Mode changes that would break the attached terminal are removed: the kitty
 // keyboard protocol (CSI ? u query, CSI > … u push, CSI < … u pop,
-// CSI = … u set), so the human's keys keep arriving in the legacy encodings
-// programs fall back to; Win32 input mode (CSI ? 9001 h/l), which ConPTY
+// CSI = … u set) and XTMODKEYS (CSI > … m and CSI > … n, modifyOtherKeys among
+// them), so the human's keys keep arriving in the legacy encodings programs
+// fall back to and an attach client looks for its prefix in; Win32 input mode (CSI ? 9001 h/l), which ConPTY
 // requests; and DECCOLM (CSI ? 3 h/l), which would resize and clear the real
 // terminal (the emulator ignores it too). A plain CSI u (restore cursor) is
 // not affected.
