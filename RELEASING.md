@@ -364,6 +364,32 @@ and `install.ps1`), so the website was not rebuilt. No tag or artifact was
 rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
 the release 2026-12-02, the day it was published.
 
+**v1.16.0 published and accepted (2026-12-25).** For whoever sits at the
+keyboard of a coding agent's terminal: `Ctrl-b` keeps working when a program
+switches the keyboard to modifyOtherKeys while someone is attached, and `send
+--key` takes `BTab` and five control keys, also on a built-in multiplexer
+started by an older version (PR #101, merge `00f8550`). The companion skill was
+released first as `pairmux-skills` v0.14.0; the two copies of `skills/pairmux/`
+are identical. The annotated tag is on merged-main commit `8c42186` (PR #103),
+whose [CI 51689609094](https://github.com/treeleaves30760/pairmux/actions/runs/51689609094) and [Docs 51689609021](https://github.com/treeleaves30760/pairmux/actions/runs/51689609021)
+runs passed before tagging, the six `govulncheck` jobs among them. The `Tap
+credential` workflow was not dispatched beforehand this time; the cask was
+published without trouble. Locally, with Go 1.26.12, every step of the
+validation passed on `168b752`; the release-preparation commit `e7d9fc4`
+differs from it only in the wording of the changelog's introduction.
+[Release run 51691450852](https://github.com/treeleaves30760/pairmux/actions/runs/51691450852) passed `validate`, `windows-smoke`
+and `publish` on its first attempt: nine GitHub assets, six PyPI wheels and the
+Homebrew cask (tap commit `a55ae59`). The release was published at
+2026-12-25T00:17:44Z. `gh attestation verify` with the workflow, tag and
+commit named, as for v1.15.1 below, passed for each of the nine downloaded
+release assets and each of the six wheels downloaded from PyPI, and the four
+cask hashes match the verified archives. The installers did not change; the
+served `install.sh` and `install.ps1` were compared with `main` and found
+identical. [Published-release acceptance 51693005360](https://github.com/treeleaves30760/pairmux/actions/runs/51693005360) passed
+all seven jobs on the first attempt. The manual clean-machine smoke tests of
+checklist step 7 were not run beyond what that workflow covers. No tag or
+artifact was rebuilt or overwritten after PyPI publication.
+
 **v1.15.1 published and accepted (2026-12-19).** One fix, for WSL1, found by
 the acceptance run for v1.15.0 below. uv 0.14.0, released two days earlier,
 cannot install a wheel into an empty cache on WSL1: it hard-links a file out of
