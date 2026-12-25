@@ -25,6 +25,7 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/push"
 	"github.com/treeleaves30760/pairmux/internal/rundir"
 	"github.com/treeleaves30760/pairmux/internal/shellhooks"
+	"github.com/treeleaves30760/pairmux/internal/version"
 )
 
 // doctorCheck is one environment probe result. fix carries an actionable hint;
@@ -152,7 +153,7 @@ func (c *Ctx) checkBackend() (doctorCheck, bool) {
 	ck.detail = fmt.Sprintf("built-in multiplexer (%s); socket %s", c.Choice.Reason, sock)
 	if c.Mux.HasSession() {
 		if v, err := c.Mux.Version(); err == nil {
-			ck.detail += "; server running (pairmux " + v + ")"
+			ck.detail += serverRunning(v)
 		}
 	}
 	if runtime.GOOS != "windows" {
@@ -161,6 +162,16 @@ func (c *Ctx) checkBackend() (doctorCheck, bool) {
 		}
 	}
 	return ck, true
+}
+
+// serverRunning describes a built-in server that runs version v. One started
+// before an update goes on without the update's fixes, which nothing else says.
+func serverRunning(v string) string {
+	s := "; server running (pairmux " + v + ")"
+	if v != version.Version {
+		s += ", not this " + version.Version + ": it is replaced about 30 seconds after its last terminal is closed"
+	}
+	return s
 }
 
 // checkTmux verifies tmux is on PATH and at least version 3.2.

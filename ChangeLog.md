@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`pairmux doctor` says when the running built-in multiplexer is another version** than the
+  `pairmux` that asks, as it is after an update until its last terminal is closed.
+
 ## [1.16.0] - 2026-12-25
 
 For whoever sits at the keyboard of a coding agent's terminal, human or agent: `Ctrl-b` keeps
