@@ -817,6 +817,15 @@ func (c *Ctx) answerOwnCmd(t *waitTarget, id int) (rc int, answered bool) {
 	logHint := fmt.Sprintf("pairmux log %s --cmd %d", t.name, id)
 	if rec.End == nil {
 		if pending {
+			// The watch was armed a moment before this snapshot. When it is
+			// not on this command, the command started in between (an id
+			// asked for before its run had replied): waiting on would report
+			// whatever the watch is on under this id.
+			if t.completionCmd != id {
+				again := fmt.Sprintf("pairmux wait %s --done --cmd %d", t.name, id)
+				return c.fail(output.CodeBadArgs,
+					fmt.Sprintf("command %d started while this wait was being set up; run it again", id), again), true
+			}
 			return 0, false
 		}
 		return c.fail(output.CodeBadArgs,
