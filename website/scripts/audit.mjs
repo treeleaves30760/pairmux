@@ -19,7 +19,29 @@ import {pathToFileURL} from 'node:url';
 
 // Accepted advisories. Add an entry ONLY when npm reports no fix available:
 // anything else has a version to pin in package.json's "overrides".
-const ACCEPTED = [];
+const ACCEPTED = [
+  {
+    package: 'html-minifier-terser',
+    advisories: [
+      'GHSA-rhj3-8v7v-9x9v',
+      'GHSA-8hjf-fpv2-qp3w',
+      'GHSA-64vc-xmc6-68xc',
+      'GHSA-w94h-pxwq-2r67',
+      'GHSA-8qm5-hj8f-2jcg',
+      'GHSA-fqqw-8w82-9whr',
+      'GHSA-xj2w-hgmw-33h3',
+      'GHSA-xwg2-h89f-j6f4',
+    ],
+    reason:
+      'No patched release exists: all eight advisories (published 2026-12-30) cover html-minifier-terser ' +
+      '<= 8.0.0 with no first patched version, and 8.0.0 is the latest published. It is build-time-only docs ' +
+      'tooling, pulled in by @docusaurus/core (its bundler and html-webpack-plugin) to minify the pages the ' +
+      'build itself renders; it is not in ' +
+      'the pairmux binary and does not run in a visitor\'s browser. The advisories are about minifying ' +
+      "markup or templates an attacker wrote (XSS, template injection, slow input); the only input here is " +
+      "this repo's own documentation.",
+  },
+];
 
 const MIN_SEVERITY = 'moderate';
 const RANK = {info: 0, low: 1, moderate: 2, high: 3, critical: 4};
