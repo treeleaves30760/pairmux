@@ -60,7 +60,8 @@ Check its `status` and look for `error` to identify a failure on that terminal.
 | `status` | string | Result state (see [Statuses](#statuses)). |
 | `terminal` | string | The terminal the command acted on. |
 | `mode` | string | Stored completion-detection mode: `hooks` or `sentinel`. `hooks-no-C` is a `doctor` diagnostic tier, not an envelope mode. |
-| `exit_code` | int | The command's exit code (`run`, on `done`). |
+| `exit_code` | int | The command's exit code (`run` and `wait --done`, on `done`; v1.18.0+ `log --cmd`, once the command has ended). |
+| `cmd_id` | int | v1.18.0+: the command's number on that terminal, on `run` (`done`, `running`, `awaiting-input`), `wait --done` and `log --cmd`; on `E_BUSY` it is the command that holds the terminal. See [After a timeout](#after-a-timeout-whose-output-is-it). |
 | `duration_ms` | int | Command duration on `done`, or turn duration when the agent CLI reported its start (v1.12.0+). |
 | `until` | string | v1.14.0+: `"matched"` or `"unmatched"` on a `turn-end` reply or gather row when `--until` was given; omitted otherwise. |
 | `agent` | object | v1.12.0+. On recognised programs, `new`, `tell` and `ls` rows identify the `tool`, `hooks` and optional `state`. See [Agent hooks](#agent-hooks). |
@@ -119,7 +120,7 @@ Terminal statuses are returned directly by `peek`, appear in each `ls` row, and 
 | `dead` | The pane is gone; the journal is retained. |
 | `unknown` | The pane is live but pairmux cannot yet derive a confident state, for example during fresh sentinel activity or when the journal cannot be read. Usually transient; observe again before writing. |
 
-Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; a program terminal's `new` (`--cmd`, or v1.9.0+ an argv after `--`) immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, `awaiting-input`, or (v1.8.0+) `pending-approval` (an approval policy held the command back and nothing was typed; `send --text`, `send --hex`, `tell` and `ask` can return it too); `peek` returns the derived terminal status; `send`, `note`, `kill` and (v1.8.0+) `export` return `sent`, `noted`, `killed` and `exported`. The outer `log`/`ls`/`version` status is `ok`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; v1.8.0+ `setup` returns `dry-run`, `planned`, `applied`, `partial`, `unchanged` or `cancelled`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, v1.8.0+ `stable`, `note` (`--note` woke on a note), `human-done` (`--human` woke on a note), `running` (`--human`: the prompt was answered and the terminal is moving again), `done` (`--done`, or `--human` when the command finished), `dead`, or `timeout`. v1.8.0+, when the note it woke on is a decision on a held-back command: `denied` (a human refused it), `withdrawn` (an agent dropped the request before a human decided), or, for an approval, `done` — an approved `run` is followed to completion and returns its exit code with the decision in `notes` — while `approved` is returned only for an approved `send` (or a `run` whose start the wait could not find in the journal). `prune` returns `pruned`, `ok` (with `--dry-run`, or nothing to prune) or `issues`; `report` returns `reported`; v1.8.0+ `notify` returns `ok`, `notify add` `added`, and `notify test` `sent` or `issues`. `approve` returns `approved`, `deny` returns `denied` (or `withdrawn` when run from an agent context), and `policy check` returns `ask`, `deny`, `allow`, `no-match`, or `no-policy`.
+Per-command action statuses are separate from terminal state. An interactive-shell `new` returns `created`; a program terminal's `new` (`--cmd`, or v1.9.0+ an argv after `--`) immediately returns the program terminal's derived `running` or `dead` state. `run` returns `done`, `running`, `awaiting-input`, or (v1.8.0+) `pending-approval` (an approval policy held the command back and nothing was typed; `send --text`, `send --hex`, `tell` and `ask` can return it too); `peek` returns the derived terminal status; `send`, `note`, `kill` and (v1.8.0+) `export` return `sent`, `noted`, `killed` and `exported`. The outer `ls`/`version` status is `ok`, and so is `log` except `log --cmd`, which (v1.18.0+) returns `done` or `running`; `doctor` returns `ok` or `issues`; `skill install` returns `installed` or `dry-run`; v1.8.0+ `setup` returns `dry-run`, `planned`, `applied`, `partial`, `unchanged` or `cancelled`; and `update` (v0.6.0+) returns `updated` or `refreshed`. `events --wait` returns `changed`, `timeout`, or `interrupted` (a signal or `--exit-with-parent` stopped it before anything changed). `wait` outcomes are `idle`, `awaiting-input`, `pattern-found`, v1.8.0+ `stable`, `note` (`--note` woke on a note), `human-done` (`--human` woke on a note), `running` (`--human`: the prompt was answered and the terminal is moving again), `done` (`--done`, or `--human` when the command finished), `dead`, or `timeout`. v1.8.0+, when the note it woke on is a decision on a held-back command: `denied` (a human refused it), `withdrawn` (an agent dropped the request before a human decided), or, for an approval, `done` — an approved `run` is followed to completion and returns its exit code with the decision in `notes` — while `approved` is returned only for an approved `send` (or a `run` whose start the wait could not find in the journal). `prune` returns `pruned`, `ok` (with `--dry-run`, or nothing to prune) or `issues`; `report` returns `reported`; v1.8.0+ `notify` returns `ok`, `notify add` `added`, and `notify test` `sent` or `issues`. `approve` returns `approved`, `deny` returns `denied` (or `withdrawn` when run from an agent context), and `policy check` returns `ask`, `deny`, `allow`, `no-match`, or `no-policy`.
 
 v1.12.0+. [`tell`](#tell) reports `delivered`, `sent` or `pasted`. [`ask`](#ask) and
 [`wait --turn`](#wait) add `turn-end`, `turn-failed` and `blocked`. `ask` can stop at `pasted`,
@@ -155,7 +156,7 @@ pairmux --json peek nonexistent
 |--------------|------|
 | `E_NO_TERMINAL` | The named terminal does not exist (the message lists the ones that do). |
 | `E_EXISTS` | `new` was asked for a name already in use, or (v1.8.0+) `export` for a file that exists without `--force`. |
-| `E_BUSY` | Another writer holds the lock, a prior command is running, or a decision is pending. In v1.9.0+, `kill --all --server` can also find windows pairmux does not manage on the tmux server. In v1.12.0+, `ask` and `tell` can also find an agent mid-turn or at a prompt. |
+| `E_BUSY` | Another writer holds the lock, a prior command is running (v1.18.0+: the message and `cmd_id` name it, and `next` has `wait <name> --done --cmd <id>`), or a decision is pending. In v1.9.0+, `kill --all --server` can also find windows pairmux does not manage on the tmux server. In v1.12.0+, `ask` and `tell` can also find an agent mid-turn or at a prompt. |
 | `E_DEAD` | The terminal's pane is gone. |
 | `E_BAD_ARGS` | A usage or flag error (invalid name/socket/key, bad regex, wrong terminal kind, invalid `PAIRMUX_BACKEND`). |
 | `E_TMUX` | The terminal backend — tmux or the built-in server — failed. The name is historical; built-in failures carry built-in-specific hints (for example, set `PAIRMUX_TMPDIR`). |
@@ -447,8 +448,28 @@ pairmux --json run build "make -j4" --timeout 5s
 ```
 
 ```json
-{"schema":"pairmux.v1","ok":true,"status":"running","terminal":"build","mode":"hooks","next":["pairmux peek build","pairmux log build --cmd 1"]}
+{"schema":"pairmux.v1","ok":true,"status":"running","terminal":"build","mode":"hooks","cmd_id":1,"next":["pairmux peek build","pairmux log build --cmd 1"]}
 ```
+
+#### After a timeout: whose output is it?
+
+v1.18.0+. Every `run` reply for a command that was typed carries `cmd_id`. A held command
+(`pending-approval`) has none, because nothing was typed.
+
+The terminal stays busy until the timed-out command's own completion mark arrives. Another `run`
+fails with `E_BUSY` and names the command:
+
+```json
+{"schema":"pairmux.v1","ok":false,"status":"error","cmd_id":1,"next":["pairmux wait build --done --cmd 1","pairmux peek build"],"error":{"code":"E_BUSY","message":"command 1 is still running: make -j4","hint":"pairmux wait build --done --cmd 1"}}
+```
+
+- Nothing is matched by output text. If the next command prints the same words, the ids still tell
+  the two apart: keep the `cmd_id` from the `run` reply.
+- `pairmux wait build --done --cmd 1` returns that command's exit code and output, even if it
+  finished long ago and other commands have run since.
+- `wait --pattern`, `--idle` and `--stable` are not tied to a command. Do not use them to decide
+  whose output you are reading.
+- `send` types into whatever is running and is not tracked as a command.
 
 Truncated output (a 300-line command with the default head/tail):
 
@@ -471,7 +492,7 @@ pairmux --json run deploy "printf 'Do you want to continue? [Y/n] '; read answer
 ```
 
 :::note
-Only one command runs per terminal at a time. Sending a command while a prior one is still running returns `E_BUSY` (`"a command is still running"`). `run` refuses a command containing a newline — use `send` for interactive input.
+Only one command runs per terminal at a time. Sending a command while a prior one is still running returns `E_BUSY` (v1.18.0+: `"command 7 is still running: <text>"`, with `cmd_id` 7; before, `"a command is still running"`). `run` refuses a command containing a newline — use `send` for interactive input.
 :::
 
 ### peek
@@ -667,7 +688,7 @@ hooks keep the event without the message, prompt text or file.
 Block until the terminal satisfies a condition. It takes no lock and (v1.8.0+) records only the end of a command whose completion it reports, so a human and an agent can both wait on the same terminal. Name several terminals in one layer with spaces or commas. By default the first to satisfy a condition ends the wait and the reply names it.
 
 ```text
-pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done] [--human] [--notify] [--timeout 300s]
+pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done [--cmd ID]] [--human] [--notify] [--timeout 300s]
 ```
 
 - `--all` — v1.13.0+. Gather at least two distinct terminals under one deadline.
@@ -757,7 +778,14 @@ pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--sta
 - `--note` — resolve with `status: note` on a new or unseen note. Use this for a worker's
   unsolicited `report` or a human's `note`. A prompt alone leaves the wait running. To collect
   an agent's answer to a task, use `--turn`.
-- `--done` — resolve with `status: done` and the `exit_code` when the running command finishes, or
+- `--cmd ID` — v1.18.0+, with `--done`: wait for command `ID`, the `cmd_id` of a `run` reply. If `ID` is
+  the pending command this is plain `--done`. If `ID` has already ended, the reply comes at once with
+  its recorded `exit_code`, `duration_ms` and output, and it does not consume or disturb a different
+  pending command; asking again returns the same result. An id the terminal never had is `E_BAD_ARGS`.
+  `--cmd` without `--done`, or combined with anything but `--timeout`, or with several names, is a
+  usage error (exit 2).
+- `--done` — resolve with `status: done` and the `exit_code` (and, v1.18.0+, `cmd_id` when the command had
+  started before the wait) when the running command finishes, or
   when the next one does if the terminal is idle. v1.8.0+: a command that `run` reported as `running`
   or `awaiting-input` and that has finished since, with no `run` or `wait` having reported it done,
   resolves the wait at once (with no `duration_ms`, which is unknown by then, and with any unseen
@@ -948,7 +976,9 @@ pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]
 - (default) — a bounded recent view: read at most the final 4 MiB of raw journal, then return the
   last 500 shaped lines. A skipped byte prefix is reported with `omitted_bytes` and an executable
   `pairmux log NAME --range 1:end` recovery.
-- `--cmd N` — the complete, unbounded output region of recorded command number `N`.
+- `--cmd N` — the complete, unbounded output region of recorded command number `N`. v1.18.0+: the
+  reply also has `cmd_id`, `status` (`done` once the command's completion mark is in the journal,
+  `running` before it) and, when done, `exit_code`. Earlier versions answer `status: ok`.
 - `--grep RE` — every matching line from the complete shaped journal, prefixed with its 1-based line number.
 - `--range A:B` / `--range A:end` — a complete 1-based inclusive shaped-line range; `end` means the final line.
 
@@ -959,7 +989,7 @@ pairmux --json log build --cmd 1
 ```
 
 ```json
-{"schema":"pairmux.v1","ok":true,"status":"ok","terminal":"build","mode":"hooks","output":"\nhello world"}
+{"schema":"pairmux.v1","ok":true,"status":"done","terminal":"build","mode":"hooks","cmd_id":1,"exit_code":0,"output":"\nhello world"}
 ```
 
 ```bash

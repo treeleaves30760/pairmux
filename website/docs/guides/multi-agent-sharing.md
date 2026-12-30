@@ -63,8 +63,9 @@ A related `E_BUSY` appears if you try to `run` a second command while a prior on
 
 ```text
 error  E_BUSY
-a command is still running
+command 1 is still running: sleep 60
 next:
+  pairmux wait dev --done --cmd 1
   pairmux peek dev
 ```
 

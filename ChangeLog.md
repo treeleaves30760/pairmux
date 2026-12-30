@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A command now has an id you can see and ask by.** `run` replies carry `cmd_id` (done, running
+  and awaiting-input), and `wait --done` replies carry the `cmd_id` of the command they report.
+  `E_BUSY` from `run` and `approve` names the command that holds the terminal ("command 7 is still
+  running: ...") and its `next` says `pairmux wait NAME --done --cmd 7`.
+- **`wait NAME --done --cmd ID` waits for that command.** One that already ended returns its
+  recorded exit code and output at once, and does not consume or disturb a different pending
+  command. An id the terminal never had is `E_BAD_ARGS`; `--cmd` without `--done` is a usage error.
+- **`log NAME --cmd ID` also reports `cmd_id`, `status` and `exit_code`.** `status` is `done` or
+  `running` (it was `ok`), and `exit_code` is present once the command has ended.
+- The plain-text status line shows `cmd=N` when a reply has a `cmd_id`.
+
 ## [1.17.0] - 2026-12-27
 
 A small release, for the time right after an update: one addition to `pairmux doctor`.

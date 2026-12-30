@@ -98,6 +98,12 @@ then a safe `peek` or bounded `--idle`/`--stable`/future-pattern/note waits, nev
    observation is available; follow it with a safe check, not repeated blind polling.
 2. **One command per terminal at a time.** A second `run` gets `E_BUSY`; create another terminal for
    parallel work. `send` addresses the current program, not a new shell command.
+   **After a timeout: whose output is it?** (v1.18.0+) Keep the `cmd_id` of the `run` reply. The
+   terminal stays busy (`E_BUSY`, which names that id) until that command's own completion mark
+   arrives; nothing is matched by output text. `wait <name> --done --cmd <id>` returns that command's
+   exit code and output, even if it finished long ago and other commands ran since. `--pattern`,
+   `--idle` and `--stable` are not tied to a command: never use them to decide who owns output. `send`
+   types into whatever is running and is not tracked as a command.
 3. **Answer a prompt once.** Inspect uncertain prompts first; send a safe answer once, then wait/read.
    Raw-mode inferred `awaiting-input` is not proof a turn is done or that input is safe.
 4. **Never type or guess a secret.** Passwords, passphrases, PINs, OTP/MFA codes, API keys, tokens,
@@ -200,7 +206,7 @@ pairmux peek repl
 |---------|---------|
 | `new [--name N] [--cwd D] [--size COLSxROWS] [--cmd "..."]` | shell, or known program entrypoint (tall `--size` for agent UIs) |
 | `run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]` | shell command; block until done/input/timeout |
-| `wait <name>[,<name>...] [--all] [--done] [--turn [--until RE]] [--idle MS] [--stable MS] [--pattern RE] [--note] [--human] [--notify] [--timeout 300s]` | first wins by default, `--all` gathers turns or completions |
+| `wait <name>[,<name>...] [--all] [--done [--cmd ID]] [--turn [--until RE]] [--idle MS] [--stable MS] [--pattern RE] [--note] [--human] [--notify] [--timeout 300s]` | first wins by default, `--all` gathers turns or completions |
 | `peek <name> [--screen \| --diff \| --tail N]` | recent output/current screen/changed rows + derived state |
 | `send <name> [--text S] [--key K ...] [--enter]` | literal text / named keys to the current program |
 | `ask a,b "<msg>" [--until RE] [--timeout 300s]` · `tell a,b "<msg>" [--steer]` (`--file F` for long text) | message one or more agents. `ask` waits for answers, `tell` returns delivery outcomes |

@@ -66,6 +66,10 @@ pairmux --json kill demo                                       # stop it; its hi
 每個回應都是一個 `pairmux.v1` JSON envelope，帶有狀態（`done`、`running`、`awaiting-input`…）和
 一份 `next` 清單，說明下一步該做什麼。拿掉 `--json` 就會得到易讀的文字輸出。
 
+`run` 逾時後，指令仍在執行，terminal 也維持忙碌。回應裡有 `cmd_id`，請保留它。再次 `run` 會得到
+`E_BUSY`，訊息會指出是哪一個指令；之後用 `pairmux wait demo --done --cmd <id>` 就能取回該指令的
+結束碼和輸出，即使中間已經跑過其他指令也一樣。pairmux 不會依輸出文字判斷輸出屬於哪個指令。
+
 ## 把提示交給人類
 
 agent 遇到一個不該由它回答的密碼提示。pairmux 會辨識出來，絕不建議 agent 直接輸入，agent 改為把
