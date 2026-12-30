@@ -381,9 +381,6 @@ func human(e Envelope) string {
 			b.WriteString("  mode=")
 			b.WriteString(e.Mode)
 		}
-		if e.CmdID != 0 {
-			fmt.Fprintf(&b, "  cmd=%d", e.CmdID)
-		}
 		if e.Server != "" {
 			b.WriteString("  server=")
 			b.WriteString(e.Server)
@@ -410,6 +407,10 @@ func human(e Envelope) string {
 		if e.Until != "" {
 			b.WriteString("  until=")
 			b.WriteString(e.Until)
+		}
+		// Last, so the positions of the fields before it do not move.
+		if e.CmdID != 0 {
+			fmt.Fprintf(&b, "  cmd=%d", e.CmdID)
 		}
 		b.WriteByte('\n')
 	}

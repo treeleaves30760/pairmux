@@ -11,14 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A command now has an id you can see and ask by.** `run` replies carry `cmd_id` (done, running
   and awaiting-input), and `wait --done` replies carry the `cmd_id` of the command they report.
-  `E_BUSY` from `run` and `approve` names the command that holds the terminal ("command 7 is still
-  running: ...") and its `next` says `pairmux wait NAME --done --cmd 7`.
+  `E_BUSY` from `run` and `approve` names the command that holds the terminal ("a command is still
+  running (cmd 7)", without the command text) and its `next` says `pairmux wait NAME --done --cmd 7`.
+  Ids are per terminal and start again at 1 when a terminal is killed and created again under the
+  same name.
 - **`wait NAME --done --cmd ID` waits for that command.** One that already ended returns its
   recorded exit code and output at once, and does not consume or disturb a different pending
   command. An id the terminal never had is `E_BAD_ARGS`; `--cmd` without `--done` is a usage error.
 - **`log NAME --cmd ID` also reports `cmd_id` and `exit_code`.** `exit_code` is present once the
-  command has ended and absent while it runs. `status` stays `ok`.
-- The plain-text status line shows `cmd=N` when a reply has a `cmd_id`.
+  command's end is recorded (when `run`, `wait --done` or the next `run` reports it). `status` stays `ok`.
+- The plain-text status line shows `cmd=N` at its end when a reply has a `cmd_id`.
+- `wait --done --cmd ID` answers from the journal only when the record is whole: a command whose end
+  was lost, or whose `cmd_end` has no exit code or a usable offset, is `E_BAD_ARGS`.
 
 ## [1.17.0] - 2026-12-27
 

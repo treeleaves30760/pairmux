@@ -194,6 +194,21 @@ func (c *Ctx) cmdWait(args []string) int {
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
 	}
+	wantCmd := 0
+	if seen["cmd"] {
+		id, err := strconv.Atoi(cmdS)
+		if err != nil || id < 1 {
+			return c.usage(usageLine, "bad --cmd id (the cmd_id of a run reply): "+cmdS)
+		}
+		if !doneFlag {
+			return c.usage(usageLine, "--cmd needs --done: pairmux wait "+names[0]+" --done --cmd "+cmdS)
+		}
+		if len(names) != 1 || all || human || notifyHuman || noteFlag || turnFlag || seen["until"] ||
+			seen["idle"] || seen["pattern"] || seen["stable"] || seen["ignore"] || seen["ignore-rows"] {
+			return c.usage(usageLine, "--cmd takes one terminal and only --done and --timeout")
+		}
+		wantCmd = id
+	}
 	var untilRE *regexp.Regexp
 	if seen["until"] {
 		if !turnFlag {
@@ -211,21 +226,6 @@ func (c *Ctx) cmdWait(args []string) int {
 		seen["idle"] || seen["pattern"] || seen["stable"] || seen["ignore"] || seen["ignore-rows"]) {
 		return c.fail(output.CodeBadArgs, "--all needs at least two distinct terminals and only --turn or --done",
 			"pairmux wait a,b --turn --all   # or --done for shells, with optional --timeout D")
-	}
-	wantCmd := 0
-	if seen["cmd"] {
-		id, err := strconv.Atoi(cmdS)
-		if err != nil || id < 1 {
-			return c.usage(usageLine, "bad --cmd id (the cmd_id of a run reply): "+cmdS)
-		}
-		if !doneFlag {
-			return c.usage(usageLine, "--cmd needs --done: pairmux wait "+names[0]+" --done --cmd "+cmdS)
-		}
-		if len(names) != 1 || all || human || notifyHuman || noteFlag || turnFlag ||
-			seen["idle"] || seen["pattern"] || seen["stable"] || seen["ignore"] || seen["ignore-rows"] {
-			return c.usage(usageLine, "--cmd takes one terminal and only --done and --timeout")
-		}
-		wantCmd = id
 	}
 	if rc, rejected := c.resolveTargets(names); rejected {
 		return rc
@@ -806,33 +806,34 @@ func (t *waitTarget) completed(reveal bool) output.Envelope {
 // A command with a recorded cmd_end is answered from the journal alone; nothing
 // is recorded, so a different pending command is neither consumed nor disturbed.
 func (c *Ctx) answerOwnCmd(t *waitTarget, id int) (rc int, answered bool) {
-	rec, found, err := t.j.Cmd(id)
+	events, err := t.j.Events() // one snapshot: every decision below reads it
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), ""), true
 	}
+	rec, found, pending := journal.CmdState(events, id)
 	if !found {
 		return c.fail(output.CodeBadArgs, fmt.Sprintf("no command %d for terminal %q", id, t.name), "pairmux log "+t.name), true
 	}
+	logHint := fmt.Sprintf("pairmux log %s --cmd %d", t.name, id)
 	if rec.End == nil {
-		if p, ok, err := t.j.PendingCmd(); err == nil && ok && p.CmdID == id {
+		if pending {
 			return 0, false
 		}
 		return c.fail(output.CodeBadArgs,
-			fmt.Sprintf("command %d has no recorded result: a later command was started after it", id),
-			fmt.Sprintf("pairmux log %s --cmd %d", t.name, id)), true
+			fmt.Sprintf("command %d has no recorded result: a later command was started after it", id), logHint), true
+	}
+	// Answer from the journal only when the record is whole. A missing exit
+	// code or end offset is never guessed: reading to the end of raw.log would
+	// hand over the next command's output.
+	if rec.End.ExitCode == nil || rec.End.Offset < rec.Start.Offset {
+		return c.fail(output.CodeBadArgs, fmt.Sprintf("command %d has no usable recorded result", id), logHint), true
 	}
 	echo := rec.Start.Text
 	if t.term.Mode == core.ModeSentinel {
 		echo = shellhooks.SentinelPrefix(t.term.Meta.Shell) + echo + shellhooks.SentinelSuffix(t.term.Meta.Shell)
 	}
-	ec := 0
-	if rec.End.ExitCode != nil {
-		ec = *rec.End.ExitCode
-	}
+	ec := *rec.End.ExitCode
 	end := rec.End.Offset
-	if end < rec.Start.Offset {
-		end = -1 // no usable end offset: read to the end of raw.log
-	}
 	env := completionEnvelope(t.j, detect.RunResult{Outcome: detect.OutcomeDone, ExitCode: ec, MarkStart: end},
 		rec.Start.Offset, echo, fmt.Sprintf("pairmux log %s --cmd %d", t.name, id), time.Time{}, t.peekHint, true)
 	env.CmdID = id

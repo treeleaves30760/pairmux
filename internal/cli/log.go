@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
-	"github.com/treeleaves30760/pairmux/internal/detect"
 	"github.com/treeleaves30760/pairmux/internal/journal"
 	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/shellhooks"
@@ -203,22 +202,16 @@ func (c *Ctx) logCmd(name string, j *journal.Journal, mode core.Mode, bounded bo
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
 	// status stays "ok", as it was before the reply named its command: a
-	// client that tests it keeps working. exit_code is there once the command
-	// has ended and absent while it runs. It is the recorded one, or the
-	// mark's when this is the pending command and no caller has been told yet.
-	// A command that is neither ended nor pending gets none: the first mark
-	// after its start need not be its own.
+	// client that tests it keeps working. exit_code is there only once the
+	// command's end is recorded, which happens when run, wait --done or the
+	// next run reports it. A mark that is in raw.log but that no caller has
+	// been told about is not reported here.
 	env := output.Envelope{
 		Status: "ok", Terminal: name, Mode: string(mode), CmdID: id,
 		Output: cleanNoTrunc(raw, startEv.Text),
 	}
 	if rec.End != nil {
 		env.ExitCode = rec.End.ExitCode
-	} else if pending, ok, _ := j.PendingCmd(); ok && pending.CmdID == id {
-		if res := settledCompletion(j, from, mode, bounded); res.Outcome == detect.OutcomeDone {
-			ec := res.ExitCode
-			env.ExitCode = &ec
-		}
 	}
 	return c.emit(env)
 }

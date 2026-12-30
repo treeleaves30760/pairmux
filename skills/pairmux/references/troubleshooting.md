@@ -12,10 +12,10 @@ text at a permission prompt as a refusal with feedback. Other causes of `E_BUSY`
 
 **A command is still running** — you tried a second `run` (or `run` while a prior command is going):
 ```json
-{"schema":"pairmux.v1","ok":false,"status":"error","cmd_id":1,"next":["pairmux wait build --done --cmd 1","pairmux peek build"],"error":{"code":"E_BUSY","message":"command 1 is still running: make -j4","hint":"pairmux wait build --done --cmd 1"}}
+{"schema":"pairmux.v1","ok":false,"status":"error","cmd_id":1,"next":["pairmux wait build --done --cmd 1","pairmux peek build"],"error":{"code":"E_BUSY","message":"a command is still running (cmd 1)","hint":"pairmux wait build --done --cmd 1"}}
 ```
 Fix: `wait <name> --done --cmd <id>` with the id in the message (v1.18.0+; older versions say "a command
-is still running" without an id: `peek`, then `wait --done`), or open a **separate** terminal with
+is still running" without the id: `peek`, then `wait --done`), or open a **separate** terminal with
 `pairmux new` for parallel work. One command runs per terminal at a time.
 
 **Another writer holds the lock** — a different agent/process is writing this terminal:
@@ -196,7 +196,7 @@ too. Which output is which?
   `E_BUSY` message).
 - `pairmux wait <name> --done --cmd <id>` returns that command's `exit_code` and output, even if it
   finished long ago and other commands ran since. `pairmux log <name> --cmd <id>` returns its whole
-  output with `status` and `exit_code`.
+  output with `cmd_id` and, once its end is recorded, `exit_code`. Ids are per terminal and start again at 1 when a terminal is killed and created again under the same name, so an id is only meaningful for the terminal instance that gave it.
 - `wait --pattern`, `--idle` and `--stable` are not tied to a command. Do not use them to decide
   whose output you are reading.
 - `send` types into whatever is running and is not tracked as a command; it has no `cmd_id`.

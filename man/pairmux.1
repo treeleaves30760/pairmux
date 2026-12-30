@@ -623,14 +623,12 @@ and
 .B \-\-range
 selectors read the complete requested history.
 .B \-\-cmd
-also reports the command's status
-.RI ( done
-or
-.IR running ),
-its
+also reports the command's
 .I cmd_id
-and, once it ended, its
+and, once its end is recorded (when run, wait \-\-done or the next run reports it), its
 .IR exit_code .
+The status stays
+.IR ok .
 A range is 1\-based and
 inclusive; use
 .I A:end

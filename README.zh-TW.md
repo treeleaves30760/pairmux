@@ -68,7 +68,7 @@ pairmux --json kill demo                                       # stop it; its hi
 
 `run` 逾時後，指令仍在執行，terminal 也維持忙碌。回應裡有 `cmd_id`，請保留它。再次 `run` 會得到
 `E_BUSY`，訊息會指出是哪一個指令；之後用 `pairmux wait demo --done --cmd <id>` 就能取回該指令的
-結束碼和輸出，即使中間已經跑過其他指令也一樣。pairmux 不會依輸出文字判斷輸出屬於哪個指令。
+結束碼和輸出，即使中間已經跑過其他指令也一樣。pairmux 不會依輸出文字判斷輸出屬於哪個指令。id 屬於單一 terminal；terminal 被 kill 後以同名重建，id 會從 1 重新開始，所以 id 只對發出它的那個 terminal 有意義。
 
 ## 把提示交給人類
 

@@ -323,6 +323,33 @@ func FindCmd(events []core.Event, id int) (rec CmdRecord, ok bool) {
 	return rec, true
 }
 
+// LastStartID returns the id of the last cmd_start in events (0, false when
+// there is none).
+func LastStartID(events []core.Event) (int, bool) {
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Type == core.EvCmdStart {
+			return events[i].CmdID, true
+		}
+	}
+	return 0, false
+}
+
+// CmdState reads command id from one snapshot of the event log, so a caller
+// decides everything from the same events. pending is true when the command
+// has no cmd_end and is the last cmd_start in the snapshot; a command with no
+// end that a later command followed is not pending, its end was lost.
+func CmdState(events []core.Event, id int) (rec CmdRecord, found, pending bool) {
+	rec, found = FindCmd(events, id)
+	if !found {
+		return CmdRecord{}, false, false
+	}
+	if rec.End == nil {
+		last, _ := LastStartID(events)
+		pending = last == id
+	}
+	return rec, true, pending
+}
+
 // Cmd looks up command id in the event log.
 func (j *Journal) Cmd(id int) (CmdRecord, bool, error) {
 	events, err := j.Events()

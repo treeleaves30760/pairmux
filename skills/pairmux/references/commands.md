@@ -212,12 +212,12 @@ Timed out (still running — an outcome, not an error):
 ```
 v1.18.0+: every `run` reply for a command that was typed (`done`, `running`, `awaiting-input`) has
 `cmd_id`, the command's number on that terminal. A held command (`pending-approval`) has none, since
-nothing was typed; `approve` reports the number it was started as.
+nothing was typed; `approve` reports the number it was started as. Ids are per terminal and start again at 1 when a terminal is killed and created again under the same name, so an id is only meaningful for the terminal instance that gave it.
 
 **After a timeout: whose output is it?** The terminal stays busy until the timed-out command's own
 completion mark arrives. A second `run` then fails with `E_BUSY` and names that command:
 ```json
-{"schema":"pairmux.v1","ok":false,"status":"error","cmd_id":1,"next":["pairmux wait build --done --cmd 1","pairmux peek build"],"error":{"code":"E_BUSY","message":"command 1 is still running: make -j4","hint":"pairmux wait build --done --cmd 1"}}
+{"schema":"pairmux.v1","ok":false,"status":"error","cmd_id":1,"next":["pairmux wait build --done --cmd 1","pairmux peek build"],"error":{"code":"E_BUSY","message":"a command is still running (cmd 1)","hint":"pairmux wait build --done --cmd 1"}}
 ```
 - Nothing is matched by output text. If the next command prints the same words as the first, the ids
   still tell them apart: keep the `cmd_id` from the `run` reply.
@@ -486,9 +486,9 @@ pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]
 The four modes are mutually exclusive. Resolves truncation and scrolled-off output without re-running.
 - default: reads at most the final 4 MiB of raw journal, then returns its last 500 shaped lines.
   A skipped prefix is reported with `omitted_bytes` and an executable `get_full` command.
-- `--cmd N` — the complete output of recorded command number `N`. v1.18.0+: the reply has `cmd_id`,
-  `status` (`done` once the command's completion mark is in the journal, `running` before) and, when
-  done, its `exit_code`. Earlier versions answer `status:"ok"` with no exit code.
+- `--cmd N` — the complete output of recorded command number `N`. v1.18.0+: the reply has `cmd_id`
+  and, once the command's end is recorded (when `run`, `wait --done` or the next `run` reports it),
+  its `exit_code`. A mark in the journal that no caller has been told about gives none. `status` stays `ok`.
 - `--grep RE` — every RE2-matching line in the complete journal, prefixed with its line number.
 - `--range A:B` / `--range A:end` — a complete 1-based inclusive shaped-line range; `end` selects
   through the final line.

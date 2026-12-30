@@ -600,7 +600,18 @@ func (c *Ctx) cmdRun(args []string) int {
 	release, err := j.AcquireWriteLock()
 	if err != nil {
 		if errors.Is(err, journal.ErrLocked) {
-			return c.fail(output.CodeBusy, "another writer holds the lock: "+err.Error(), fmt.Sprintf("pairmux peek %s", name))
+			msg := "another writer holds the lock: " + err.Error()
+			// A command the journal already shows as pending is named, as in
+			// the refusal settleForDispatch gives.
+			if pending, ok, perr := j.PendingCmd(); perr == nil && ok {
+				waitHint := fmt.Sprintf("pairmux wait %s --done --cmd %d", name, pending.CmdID)
+				return c.emit(output.Envelope{
+					Status: "error", CmdID: pending.CmdID,
+					Error: &output.ErrInfo{Code: output.CodeBusy, Message: msg, Hint: waitHint},
+					Next:  []string{waitHint, fmt.Sprintf("pairmux peek %s", name)},
+				})
+			}
+			return c.fail(output.CodeBusy, msg, fmt.Sprintf("pairmux peek %s", name))
 		}
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
@@ -700,22 +711,13 @@ func (c *Ctx) busyError(name string, pending *core.Event) int {
 		Status: "error",
 		CmdID:  pending.CmdID,
 		Error: &output.ErrInfo{
-			Code:    output.CodeBusy,
-			Message: fmt.Sprintf("command %d is still running: %s", pending.CmdID, previewCommand(pending.Text)),
+			Code: output.CodeBusy,
+			// The command text stays out: error text travels further than the journal.
+			Message: fmt.Sprintf("a command is still running (cmd %d)", pending.CmdID),
 			Hint:    waitHint,
 		},
 		Next: []string{waitHint, fmt.Sprintf("pairmux peek %s", name)},
 	})
-}
-
-// previewCommand shortens a command line for an error message.
-func previewCommand(text string) string {
-	const max = 80
-	r := []rune(strings.TrimSpace(text))
-	if len(r) > max {
-		return string(r[:max]) + "..."
-	}
-	return string(r)
 }
 
 // settledCompletion reports the completion of a command whose output began at

@@ -103,7 +103,7 @@ then a safe `peek` or bounded `--idle`/`--stable`/future-pattern/note waits, nev
    arrives; nothing is matched by output text. `wait <name> --done --cmd <id>` returns that command's
    exit code and output, even if it finished long ago and other commands ran since. `--pattern`,
    `--idle` and `--stable` are not tied to a command: never use them to decide who owns output. `send`
-   types into whatever is running and is not tracked as a command.
+   types into whatever is running and is not tracked as a command. Ids are per terminal and restart at 1 if it is killed and recreated.
 3. **Answer a prompt once.** Inspect uncertain prompts first; send a safe answer once, then wait/read.
    Raw-mode inferred `awaiting-input` is not proof a turn is done or that input is safe.
 4. **Never type or guess a secret.** Passwords, passphrases, PINs, OTP/MFA codes, API keys, tokens,

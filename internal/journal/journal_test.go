@@ -526,3 +526,45 @@ func TestJournalCmd(t *testing.T) {
 		t.Fatalf("Cmd(7) ok=%v err=%v, want not found", ok, err)
 	}
 }
+
+func TestCmdState(t *testing.T) {
+	start := func(id int) core.Event { return core.Event{Type: core.EvCmdStart, CmdID: id, Offset: int64(id * 10)} }
+	end := func(id int) core.Event {
+		return core.Event{Type: core.EvCmdEnd, CmdID: id, Offset: int64(id*10 + 5), ExitCode: intp(0)}
+	}
+	tests := []struct {
+		name        string
+		events      []core.Event
+		id          int
+		found, pend bool
+		ended       bool
+	}{
+		{"last start without end is pending", []core.Event{start(1), end(1), start(2)}, 2, true, true, false},
+		{"ended is not pending", []core.Event{start(1), end(1)}, 1, true, false, true},
+		{"lost end: a later start follows", []core.Event{start(1), start(2), end(2)}, 1, true, false, false},
+		{"lost end, later command still running", []core.Event{start(1), start(2)}, 1, true, false, false},
+		{"unknown", []core.Event{start(1)}, 4, false, false, false},
+		{"empty", nil, 1, false, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec, found, pending := CmdState(tt.events, tt.id)
+			if found != tt.found || pending != tt.pend || (rec.End != nil) != tt.ended {
+				t.Fatalf("CmdState = found %v pending %v ended %v, want %v %v %v", found, pending, rec.End != nil, tt.found, tt.pend, tt.ended)
+			}
+		})
+	}
+}
+
+func TestLastStartID(t *testing.T) {
+	if _, ok := LastStartID(nil); ok {
+		t.Fatal("empty log has a last start")
+	}
+	evs := []core.Event{
+		{Type: core.EvCmdStart, CmdID: 1}, {Type: core.EvCmdStart, CmdID: 2},
+		{Type: core.EvCmdEnd, CmdID: 2}, {Type: core.EvNote},
+	}
+	if id, ok := LastStartID(evs); !ok || id != 2 {
+		t.Fatalf("LastStartID = %d, %v, want 2", id, ok)
+	}
+}

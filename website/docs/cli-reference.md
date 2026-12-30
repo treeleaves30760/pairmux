@@ -60,7 +60,7 @@ Check its `status` and look for `error` to identify a failure on that terminal.
 | `status` | string | Result state (see [Statuses](#statuses)). |
 | `terminal` | string | The terminal the command acted on. |
 | `mode` | string | Stored completion-detection mode: `hooks` or `sentinel`. `hooks-no-C` is a `doctor` diagnostic tier, not an envelope mode. |
-| `exit_code` | int | The command's exit code (`run` and `wait --done`, on `done`; v1.18.0+ `log --cmd`, once the command has ended). |
+| `exit_code` | int | The command's exit code (`run` and `wait --done`, on `done`; v1.18.0+ `log --cmd`, once the command's end is recorded). |
 | `cmd_id` | int | v1.18.0+: the command's number on that terminal, on `run` (`done`, `running`, `awaiting-input`), `wait --done` and `log --cmd`; on `E_BUSY` it is the command that holds the terminal. See [After a timeout](#after-a-timeout-whose-output-is-it). |
 | `duration_ms` | int | Command duration on `done`, or turn duration when the agent CLI reported its start (v1.12.0+). |
 | `until` | string | v1.14.0+: `"matched"` or `"unmatched"` on a `turn-end` reply or gather row when `--until` was given; omitted otherwise. |
@@ -453,14 +453,14 @@ pairmux --json run build "make -j4" --timeout 5s
 
 #### After a timeout: whose output is it?
 
-v1.18.0+. Every `run` reply for a command that was typed carries `cmd_id`. A held command
+v1.18.0+. Every `run` reply for a command that was typed carries `cmd_id`. Ids are per terminal and start again at 1 when a terminal is killed and created again under the same name, so an id is only meaningful for the terminal instance that gave it. A held command
 (`pending-approval`) has none, because nothing was typed.
 
 The terminal stays busy until the timed-out command's own completion mark arrives. Another `run`
 fails with `E_BUSY` and names the command:
 
 ```json
-{"schema":"pairmux.v1","ok":false,"status":"error","cmd_id":1,"next":["pairmux wait build --done --cmd 1","pairmux peek build"],"error":{"code":"E_BUSY","message":"command 1 is still running: make -j4","hint":"pairmux wait build --done --cmd 1"}}
+{"schema":"pairmux.v1","ok":false,"status":"error","cmd_id":1,"next":["pairmux wait build --done --cmd 1","pairmux peek build"],"error":{"code":"E_BUSY","message":"a command is still running (cmd 1)","hint":"pairmux wait build --done --cmd 1"}}
 ```
 
 - Nothing is matched by output text. If the next command prints the same words, the ids still tell
@@ -492,7 +492,7 @@ pairmux --json run deploy "printf 'Do you want to continue? [Y/n] '; read answer
 ```
 
 :::note
-Only one command runs per terminal at a time. Sending a command while a prior one is still running returns `E_BUSY` (v1.18.0+: `"command 7 is still running: <text>"`, with `cmd_id` 7; before, `"a command is still running"`). `run` refuses a command containing a newline — use `send` for interactive input.
+Only one command runs per terminal at a time. Sending a command while a prior one is still running returns `E_BUSY` (v1.18.0+: `"a command is still running (cmd 7)"`, with `cmd_id` 7; the command text is not in the message). `run` refuses a command containing a newline — use `send` for interactive input.
 :::
 
 ### peek
@@ -977,8 +977,9 @@ pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]
   last 500 shaped lines. A skipped byte prefix is reported with `omitted_bytes` and an executable
   `pairmux log NAME --range 1:end` recovery.
 - `--cmd N` — the complete, unbounded output region of recorded command number `N`. v1.18.0+: the
-  reply also has `cmd_id`, `status` (`done` once the command's completion mark is in the journal,
-  `running` before it) and, when done, `exit_code`. Earlier versions answer `status: ok`.
+  reply also has `cmd_id`, and `exit_code` once the command's end is recorded, which happens when
+  `run`, `wait --done` or the next `run` reports it. A completion mark that is in the journal but that
+  no caller has been told about yet gives no `exit_code`. `status` stays `ok`.
 - `--grep RE` — every matching line from the complete shaped journal, prefixed with its 1-based line number.
 - `--range A:B` / `--range A:end` — a complete 1-based inclusive shaped-line range; `end` means the final line.
 
@@ -989,7 +990,7 @@ pairmux --json log build --cmd 1
 ```
 
 ```json
-{"schema":"pairmux.v1","ok":true,"status":"done","terminal":"build","mode":"hooks","cmd_id":1,"exit_code":0,"output":"\nhello world"}
+{"schema":"pairmux.v1","ok":true,"status":"ok","terminal":"build","mode":"hooks","cmd_id":1,"exit_code":0,"output":"\nhello world"}
 ```
 
 ```bash
