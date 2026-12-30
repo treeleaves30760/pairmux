@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-31
+
+For anyone who lets `run` time out and reads the result later: every command has an id you can
+see and ask by, so a reply is never matched to a command by its output text. A terminal already
+stayed busy until a command's own completion mark arrived; what was missing was a way to say
+which command you mean. Everything is additive and the schema stays `pairmux.v1`.
+
 ### Added
 
 - **A command now has an id you can see and ask by.** `run` replies carry `cmd_id` (done, running
@@ -23,6 +30,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The plain-text status line shows `cmd=N` at its end when a reply has a `cmd_id`.
 - `wait --done --cmd ID` answers from the journal only when the record is whole: a command whose end
   was lost, or whose `cmd_end` has no exit code or a usable offset, is `E_BAD_ARGS`.
+- Help, the man page, both READMEs, the CLI reference and the embedded skill (pairmux-skills
+  0.15.0) have a section "After a timeout: whose output is it?".
+
+### Changed
+
+- The text of `E_BUSY` from `run` is "a command is still running (cmd N)". It was "a command is
+  still running"; a script that matched those words keeps working. The reply's `hint` and first
+  `next` entry are now `pairmux wait NAME --done --cmd N`; `pairmux peek NAME`, the old hint, is
+  the second `next` entry.
+
+### Known limits
+
+- The completion marks carry no command id yet. A command that prints a mark of its own, or runs a
+  nested shell that does, can still end early in pairmux's eyes. Putting the id into the marks is
+  the next step.
 
 ## [1.17.0] - 2026-12-27
 
@@ -1938,7 +1960,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.17.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.18.0...HEAD
+[1.18.0]: https://github.com/treeleaves30760/pairmux/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/treeleaves30760/pairmux/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/treeleaves30760/pairmux/compare/v1.15.1...v1.16.0
 [1.15.1]: https://github.com/treeleaves30760/pairmux/compare/v1.15.0...v1.15.1
