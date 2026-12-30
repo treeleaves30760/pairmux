@@ -202,20 +202,23 @@ func (c *Ctx) logCmd(name string, j *journal.Journal, mode core.Mode, bounded bo
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
-	// status is the command's own: "done" once a cmd_end is recorded or its
-	// completion mark is in raw.log, "running" otherwise. The exit code is the
-	// recorded one, or the mark's when the end has not been recorded yet.
+	// status stays "ok", as it was before the reply named its command: a
+	// client that tests it keeps working. exit_code is there once the command
+	// has ended and absent while it runs. It is the recorded one, or the
+	// mark's when this is the pending command and no caller has been told yet.
+	// A command that is neither ended nor pending gets none: the first mark
+	// after its start need not be its own.
 	env := output.Envelope{
-		Status: "running", Terminal: name, Mode: string(mode), CmdID: id,
+		Status: "ok", Terminal: name, Mode: string(mode), CmdID: id,
 		Output: cleanNoTrunc(raw, startEv.Text),
 	}
 	if rec.End != nil {
-		env.Status = "done"
 		env.ExitCode = rec.End.ExitCode
-	} else if res := settledCompletion(j, from, mode, bounded); res.Outcome == detect.OutcomeDone {
-		env.Status = "done"
-		ec := res.ExitCode
-		env.ExitCode = &ec
+	} else if pending, ok, _ := j.PendingCmd(); ok && pending.CmdID == id {
+		if res := settledCompletion(j, from, mode, bounded); res.Outcome == detect.OutcomeDone {
+			ec := res.ExitCode
+			env.ExitCode = &ec
+		}
 	}
 	return c.emit(env)
 }

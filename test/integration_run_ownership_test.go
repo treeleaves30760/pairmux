@@ -63,7 +63,7 @@ func TestRunOwnershipByCmdID(t *testing.T) {
 	}
 
 	l, code := pmx(t, e, "log", "t1", "--cmd", fmt.Sprint(idA))
-	if code != 0 || l.Status != "done" || l.CmdID != idA || l.ExitCode == nil || *l.ExitCode != 3 || !strings.Contains(l.Output, "passed") {
+	if code != 0 || l.Status != "ok" || l.CmdID != idA || l.ExitCode == nil || *l.ExitCode != 3 || !strings.Contains(l.Output, "passed") {
 		t.Fatalf("log --cmd A: code=%d env=%+v", code, l)
 	}
 }
@@ -91,7 +91,7 @@ func TestWaitCmdLeavesPendingCommandAlone(t *testing.T) {
 	if time.Since(start) > 3*time.Second {
 		t.Fatalf("an ended command's answer took %s; it must return at once", time.Since(start))
 	}
-	if env, _ := pmx(t, e, "log", "t1", "--cmd", fmt.Sprint(c.CmdID)); env.Status != "running" || env.ExitCode != nil {
+	if env, _ := pmx(t, e, "log", "t1", "--cmd", fmt.Sprint(c.CmdID)); env.Status != "ok" || env.ExitCode != nil {
 		t.Fatalf("log --cmd C while running: %+v", env)
 	}
 	busy, _ := pmx(t, e, "run", "t1", "echo x", "--timeout", "5s")
