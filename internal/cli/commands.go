@@ -630,7 +630,7 @@ func (c *Ctx) cmdRun(args []string) int {
 		raw, _ := j.ReadRange(sendOffset, res.EndOffset)
 		body, omitted := lastLines(cleanNoTrunc(raw, sent), 20)
 		env := output.Envelope{
-			Status: "running", Terminal: name, Mode: string(mode), Output: body,
+			Status: "running", Terminal: name, Mode: string(mode), CmdID: cmdID, Output: body,
 			Notes: append(notes, notesArrivedSince(j, baseEvents)...),
 			Next:  []string{fmt.Sprintf("pairmux peek %s", name), fullHint},
 		}
@@ -654,7 +654,7 @@ func (c *Ctx) cmdRun(args []string) int {
 	raw, _ := j.ReadRange(sendOffset, res.MarkStart)
 	text, omitted := shape.Render(raw, sent, head, tail)
 	env := output.Envelope{
-		Status: "done", Terminal: name, Mode: string(mode),
+		Status: "done", Terminal: name, Mode: string(mode), CmdID: cmdID,
 		ExitCode: &ec, DurationMS: &dur, Output: text, Notes: envNotes,
 	}
 	if omitted > 0 {
@@ -680,7 +680,7 @@ func (c *Ctx) settleForDispatch(name string, term *state.Terminal, j *journal.Jo
 	if ok {
 		res := settledCompletion(j, pending.Offset, term.Mode, bounded)
 		if res.Outcome != detect.OutcomeDone {
-			return c.fail(output.CodeBusy, "a command is still running", fmt.Sprintf("pairmux peek %s", name)), true
+			return c.busyError(name, pending), true
 		}
 		ec := res.ExitCode
 		if err := j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: pending.CmdID, ExitCode: &ec, Offset: res.MarkStart}); err != nil {
@@ -689,6 +689,33 @@ func (c *Ctx) settleForDispatch(name string, term *state.Terminal, j *journal.Jo
 		}
 	}
 	return 0, false
+}
+
+// busyError is the E_BUSY refusal for a terminal whose pending command has not
+// completed. It names the command by id (message and cmd_id) and says how to
+// wait for exactly that command.
+func (c *Ctx) busyError(name string, pending *core.Event) int {
+	waitHint := fmt.Sprintf("pairmux wait %s --done --cmd %d", name, pending.CmdID)
+	return c.emit(output.Envelope{
+		Status: "error",
+		CmdID:  pending.CmdID,
+		Error: &output.ErrInfo{
+			Code:    output.CodeBusy,
+			Message: fmt.Sprintf("command %d is still running: %s", pending.CmdID, previewCommand(pending.Text)),
+			Hint:    waitHint,
+		},
+		Next: []string{waitHint, fmt.Sprintf("pairmux peek %s", name)},
+	})
+}
+
+// previewCommand shortens a command line for an error message.
+func previewCommand(text string) string {
+	const max = 80
+	r := []rune(strings.TrimSpace(text))
+	if len(r) > max {
+		return string(r[:max]) + "..."
+	}
+	return string(r)
 }
 
 // settledCompletion reports the completion of a command whose output began at

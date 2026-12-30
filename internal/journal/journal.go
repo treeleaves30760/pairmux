@@ -292,6 +292,47 @@ func (j *Journal) PendingCmd() (*core.Event, bool, error) {
 	return nil, false, nil
 }
 
+// CmdRecord is what the event log holds about one command: its cmd_start and,
+// once a caller has been told how it ended, its cmd_end.
+type CmdRecord struct {
+	Start core.Event
+	End   *core.Event // nil while no cmd_end is recorded
+}
+
+// FindCmd returns the record of command id in events. ok is false when no
+// cmd_start carries that id. Ids are never reused on one terminal; if a
+// journal holds several events for an id, the last of each type wins.
+func FindCmd(events []core.Event, id int) (rec CmdRecord, ok bool) {
+	for i := range events {
+		if events[i].CmdID != id {
+			continue
+		}
+		switch events[i].Type {
+		case core.EvCmdStart:
+			rec.Start = events[i]
+			rec.End = nil
+			ok = true
+		case core.EvCmdEnd:
+			ev := events[i]
+			rec.End = &ev
+		}
+	}
+	if !ok {
+		return CmdRecord{}, false
+	}
+	return rec, true
+}
+
+// Cmd looks up command id in the event log.
+func (j *Journal) Cmd(id int) (CmdRecord, bool, error) {
+	events, err := j.Events()
+	if err != nil {
+		return CmdRecord{}, false, err
+	}
+	rec, ok := FindCmd(events, id)
+	return rec, ok, nil
+}
+
 // ReadMeta reads and decodes meta.json.
 func (j *Journal) ReadMeta() (core.Meta, error) {
 	var m core.Meta

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
+	"github.com/treeleaves30760/pairmux/internal/detect"
 	"github.com/treeleaves30760/pairmux/internal/journal"
 	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/shellhooks"
@@ -180,18 +181,13 @@ func (c *Ctx) logCmd(name string, j *journal.Journal, mode core.Mode, bounded bo
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
-	var startEv *core.Event
+	rec, found := journal.FindCmd(events, id)
 	var endOff int64 = -1
-	for i := range events {
-		switch {
-		case events[i].Type == core.EvCmdStart && events[i].CmdID == id:
-			ev := events[i]
-			startEv = &ev
-		case events[i].Type == core.EvCmdEnd && events[i].CmdID == id:
-			endOff = events[i].Offset
-		}
+	if rec.End != nil {
+		endOff = rec.End.Offset
 	}
-	if startEv == nil {
+	startEv := &rec.Start
+	if !found {
 		return c.fail(output.CodeBadArgs, fmt.Sprintf("no command %d for terminal %q", id, name), "pairmux log "+name)
 	}
 	from := startEv.Offset
@@ -206,7 +202,20 @@ func (c *Ctx) logCmd(name string, j *journal.Journal, mode core.Mode, bounded bo
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
-	return c.emit(output.Envelope{
-		Status: "ok", Terminal: name, Mode: string(mode), Output: cleanNoTrunc(raw, startEv.Text),
-	})
+	// status is the command's own: "done" once a cmd_end is recorded or its
+	// completion mark is in raw.log, "running" otherwise. The exit code is the
+	// recorded one, or the mark's when the end has not been recorded yet.
+	env := output.Envelope{
+		Status: "running", Terminal: name, Mode: string(mode), CmdID: id,
+		Output: cleanNoTrunc(raw, startEv.Text),
+	}
+	if rec.End != nil {
+		env.Status = "done"
+		env.ExitCode = rec.End.ExitCode
+	} else if res := settledCompletion(j, from, mode, bounded); res.Outcome == detect.OutcomeDone {
+		env.Status = "done"
+		ec := res.ExitCode
+		env.ExitCode = &ec
+	}
+	return c.emit(env)
 }

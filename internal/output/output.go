@@ -232,12 +232,16 @@ type Check struct {
 // other field is omitted when empty. Next is always populated for non-final
 // states and for errors so an agent always has a concrete next step.
 type Envelope struct {
-	Schema     string        `json:"schema"`
-	OK         bool          `json:"ok"`
-	Status     string        `json:"status,omitempty"`
-	Terminal   string        `json:"terminal,omitempty"`
-	Mode       string        `json:"mode,omitempty"`
-	ExitCode   *int          `json:"exit_code,omitempty"`
+	Schema   string `json:"schema"`
+	OK       bool   `json:"ok"`
+	Status   string `json:"status,omitempty"`
+	Terminal string `json:"terminal,omitempty"`
+	Mode     string `json:"mode,omitempty"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+	// CmdID is the command number a reply is about (run, wait --done, log
+	// --cmd, and the E_BUSY refusal naming the command that holds the
+	// terminal). Numbers start at 1 and are per terminal.
+	CmdID      int           `json:"cmd_id,omitempty"`
 	DurationMS *int64        `json:"duration_ms,omitempty"`
 	Output     string        `json:"output,omitempty"`
 	Truncated  *TruncInfo    `json:"truncated,omitempty"`
@@ -376,6 +380,9 @@ func human(e Envelope) string {
 		if e.Mode != "" {
 			b.WriteString("  mode=")
 			b.WriteString(e.Mode)
+		}
+		if e.CmdID != 0 {
+			fmt.Fprintf(&b, "  cmd=%d", e.CmdID)
 		}
 		if e.Server != "" {
 			b.WriteString("  server=")

@@ -470,3 +470,59 @@ func newJournalDir(t *testing.T) *Journal {
 	}
 	return j
 }
+
+func TestFindCmd(t *testing.T) {
+	events := []core.Event{
+		{Type: core.EvCreated},
+		{Type: core.EvCmdStart, CmdID: 1, Offset: 10, Text: "first"},
+		{Type: core.EvCmdEnd, CmdID: 1, Offset: 40, ExitCode: intp(3)},
+		{Type: core.EvNote, Text: "hello"},
+		{Type: core.EvCmdStart, CmdID: 2, Offset: 50, Text: "second"},
+	}
+	t.Run("ended", func(t *testing.T) {
+		rec, ok := FindCmd(events, 1)
+		if !ok || rec.Start.Text != "first" || rec.Start.Offset != 10 || rec.End == nil || rec.End.Offset != 40 || *rec.End.ExitCode != 3 {
+			t.Fatalf("FindCmd(1) = %+v, %v", rec, ok)
+		}
+	})
+	t.Run("started only", func(t *testing.T) {
+		rec, ok := FindCmd(events, 2)
+		if !ok || rec.Start.Text != "second" || rec.End != nil {
+			t.Fatalf("FindCmd(2) = %+v, %v", rec, ok)
+		}
+	})
+	t.Run("unknown", func(t *testing.T) {
+		for _, id := range []int{0, 3, -1} {
+			if rec, ok := FindCmd(events, id); ok || rec.End != nil {
+				t.Fatalf("FindCmd(%d) = %+v, %v, want not found", id, rec, ok)
+			}
+		}
+	})
+	t.Run("an end without a start is not a command", func(t *testing.T) {
+		if _, ok := FindCmd([]core.Event{{Type: core.EvCmdEnd, CmdID: 5}}, 5); ok {
+			t.Fatal("found a command that has only a cmd_end")
+		}
+	})
+}
+
+func TestJournalCmd(t *testing.T) {
+	j := newJournal(t)
+	for _, ev := range []core.Event{
+		{Type: core.EvCmdStart, CmdID: 1, Offset: 5, Text: "a"},
+		{Type: core.EvCmdEnd, CmdID: 1, Offset: 9, ExitCode: intp(0)},
+		{Type: core.EvCmdStart, CmdID: 2, Offset: 12, Text: "b"},
+	} {
+		if err := j.AppendEvent(ev); err != nil {
+			t.Fatalf("AppendEvent: %v", err)
+		}
+	}
+	if rec, ok, err := j.Cmd(1); err != nil || !ok || rec.End == nil || rec.End.Offset != 9 {
+		t.Fatalf("Cmd(1) = %+v, %v, %v", rec, ok, err)
+	}
+	if rec, ok, err := j.Cmd(2); err != nil || !ok || rec.End != nil {
+		t.Fatalf("Cmd(2) = %+v, %v, %v", rec, ok, err)
+	}
+	if _, ok, err := j.Cmd(7); err != nil || ok {
+		t.Fatalf("Cmd(7) ok=%v err=%v, want not found", ok, err)
+	}
+}

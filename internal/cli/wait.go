@@ -175,13 +175,13 @@ type waitTarget struct {
 func (c *Ctx) cmdWait(args []string) int {
 	const usageLine = waitUsage
 
-	var idleS, patternS, timeoutS, stableS, ignoreRowsS, ignoreS, untilS string
+	var idleS, patternS, timeoutS, stableS, ignoreRowsS, ignoreS, untilS, cmdS string
 	var human, notifyHuman, doneFlag, noteFlag, turnFlag, all bool
 	seen := map[string]bool{}
 	pos, err := parseFlags(args, flagSpec{
 		bools: map[string]*bool{"human": &human, "notify": &notifyHuman, "done": &doneFlag, "note": &noteFlag, "turn": &turnFlag, "all": &all},
 		vals: map[string]*string{"idle": &idleS, "pattern": &patternS, "timeout": &timeoutS,
-			"stable": &stableS, "ignore-rows": &ignoreRowsS, "ignore": &ignoreS, "until": &untilS},
+			"stable": &stableS, "ignore-rows": &ignoreRowsS, "ignore": &ignoreS, "until": &untilS, "cmd": &cmdS},
 		seen: seen,
 	})
 	if err != nil {
@@ -211,6 +211,21 @@ func (c *Ctx) cmdWait(args []string) int {
 		seen["idle"] || seen["pattern"] || seen["stable"] || seen["ignore"] || seen["ignore-rows"]) {
 		return c.fail(output.CodeBadArgs, "--all needs at least two distinct terminals and only --turn or --done",
 			"pairmux wait a,b --turn --all   # or --done for shells, with optional --timeout D")
+	}
+	wantCmd := 0
+	if seen["cmd"] {
+		id, err := strconv.Atoi(cmdS)
+		if err != nil || id < 1 {
+			return c.usage(usageLine, "bad --cmd id (the cmd_id of a run reply): "+cmdS)
+		}
+		if !doneFlag {
+			return c.usage(usageLine, "--cmd needs --done: pairmux wait "+names[0]+" --done --cmd "+cmdS)
+		}
+		if len(names) != 1 || all || human || notifyHuman || noteFlag || turnFlag ||
+			seen["idle"] || seen["pattern"] || seen["stable"] || seen["ignore"] || seen["ignore-rows"] {
+			return c.usage(usageLine, "--cmd takes one terminal and only --done and --timeout")
+		}
+		wantCmd = id
 	}
 	if rc, rejected := c.resolveTargets(names); rejected {
 		return rc
@@ -261,9 +276,17 @@ func (c *Ctx) cmdWait(args []string) int {
 
 	targets := make([]*waitTarget, 0, len(names))
 	for _, name := range names {
-		t, rc, failed := c.armWaitTarget(name, human, doneFlag, waitNote)
+		t, rc, failed := c.armWaitTarget(name, human, doneFlag, waitNote, wantCmd)
 		if failed {
 			return rc
+		}
+		if wantCmd > 0 {
+			// An id that already ended is answered from the journal and leaves
+			// every other command alone; the pending one is waited for as
+			// plain --done does; anything else is refused.
+			if rc, answered := c.answerOwnCmd(t, wantCmd); answered {
+				return rc
+			}
 		}
 		if t.term.Meta.NoLog && (seen["pattern"] || waitIdle) {
 			return c.fail(output.CodeBadArgs,
@@ -282,6 +305,9 @@ func (c *Ctx) cmdWait(args []string) int {
 
 	retry := append(turnRetryFlags(turnFlag, seen["until"], untilS),
 		retryFlags(seen, idleS, patternS, human, doneFlag, noteFlag, notifyHuman)...)
+	if wantCmd > 0 {
+		retry = append(retry, "--cmd", strconv.Itoa(wantCmd))
+	}
 	var extraNext []string
 	var summoned *summons
 	finish := func(t *waitTarget, e output.Envelope) int {
@@ -584,7 +610,10 @@ func waitNames(pos []string) ([]string, error) {
 // are measured against. failed reports that the whole wait must abort with rc:
 // a name that does not resolve is the caller's mistake, not a condition that
 // might yet come true on the others.
-func (c *Ctx) armWaitTarget(name string, human, doneFlag, waitNote bool) (t *waitTarget, rc int, failed bool) {
+//
+// onlyCmd is the command a --cmd wait names, or 0: the pending command is then
+// reported even when a held run follows it (see armResolved).
+func (c *Ctx) armWaitTarget(name string, human, doneFlag, waitNote bool, onlyCmd int) (t *waitTarget, rc int, failed bool) {
 	term, err := state.ResolveAt(c.Mux, c.StateDir, name)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
@@ -595,10 +624,10 @@ func (c *Ctx) armWaitTarget(name string, human, doneFlag, waitNote bool) (t *wai
 	if !term.Alive {
 		return nil, c.fail(output.CodeDead, fmt.Sprintf("terminal %q is dead", name), "pairmux new"), true
 	}
-	return c.armResolved(term, human, doneFlag, waitNote)
+	return c.armResolved(term, human, doneFlag, waitNote, onlyCmd)
 }
 
-func (c *Ctx) armResolved(term *state.Terminal, human, doneFlag, waitNote bool) (t *waitTarget, rc int, failed bool) {
+func (c *Ctx) armResolved(term *state.Terminal, human, doneFlag, waitNote bool, onlyCmd int) (t *waitTarget, rc int, failed bool) {
 	name := term.Name
 	program := term.Meta.Shell == ""
 	if doneFlag && program {
@@ -656,7 +685,7 @@ func (c *Ctx) armResolved(term *state.Terminal, human, doneFlag, waitNote bool) 
 	//
 	// --note arms neither. It is the plain "something signalled" wait, and a
 	// completion it did not ask about is not that signal.
-	if hasPending && !inFlight && heldAfter(j, pending.CmdID) {
+	if hasPending && !inFlight && pending.CmdID != onlyCmd && heldAfter(j, pending.CmdID) {
 		hasPending = false
 	}
 	if doneFlag || (human && hasPending) {
@@ -765,8 +794,52 @@ func (t *waitTarget) flushCompletion() bool {
 // completed takes the output and duration when we observe the mark. A
 // gather records the end only when it actually returns these fields.
 func (t *waitTarget) completed(reveal bool) output.Envelope {
-	return completionEnvelope(t.j, *t.completionHit, t.completionFrom, t.completionEcho,
+	env := completionEnvelope(t.j, *t.completionHit, t.completionFrom, t.completionEcho,
 		t.completionFull, t.completionStart, t.peekHint, reveal)
+	env.CmdID = t.completionCmd // 0 when the wait subscribed to a command not yet started
+	return env
+}
+
+// answerOwnCmd handles wait --done --cmd id once the terminal is armed. answered
+// is true when the reply (or an error) has been emitted. It is false when id is
+// the pending command: the caller then waits for it exactly as wait --done does.
+// A command with a recorded cmd_end is answered from the journal alone; nothing
+// is recorded, so a different pending command is neither consumed nor disturbed.
+func (c *Ctx) answerOwnCmd(t *waitTarget, id int) (rc int, answered bool) {
+	rec, found, err := t.j.Cmd(id)
+	if err != nil {
+		return c.fail(output.CodeInternal, err.Error(), ""), true
+	}
+	if !found {
+		return c.fail(output.CodeBadArgs, fmt.Sprintf("no command %d for terminal %q", id, t.name), "pairmux log "+t.name), true
+	}
+	if rec.End == nil {
+		if p, ok, err := t.j.PendingCmd(); err == nil && ok && p.CmdID == id {
+			return 0, false
+		}
+		return c.fail(output.CodeBadArgs,
+			fmt.Sprintf("command %d has no recorded result: a later command was started after it", id),
+			fmt.Sprintf("pairmux log %s --cmd %d", t.name, id)), true
+	}
+	echo := rec.Start.Text
+	if t.term.Mode == core.ModeSentinel {
+		echo = shellhooks.SentinelPrefix(t.term.Meta.Shell) + echo + shellhooks.SentinelSuffix(t.term.Meta.Shell)
+	}
+	ec := 0
+	if rec.End.ExitCode != nil {
+		ec = *rec.End.ExitCode
+	}
+	end := rec.End.Offset
+	if end < rec.Start.Offset {
+		end = -1 // no usable end offset: read to the end of raw.log
+	}
+	env := completionEnvelope(t.j, detect.RunResult{Outcome: detect.OutcomeDone, ExitCode: ec, MarkStart: end},
+		rec.Start.Offset, echo, fmt.Sprintf("pairmux log %s --cmd %d", t.name, id), time.Time{}, t.peekHint, true)
+	env.CmdID = id
+	if d := rec.End.TS.Sub(rec.Start.TS).Milliseconds(); d >= 0 && !rec.Start.TS.IsZero() && !rec.End.TS.IsZero() {
+		env.DurationMS = &d
+	}
+	return c.emit(c.waitResult(t, env)), true
 }
 
 // pollWaitTarget evaluates one tick of every armed condition against one

@@ -69,7 +69,7 @@ func (c *Ctx) gatherUntil(names []string, rows []output.Envelope, turn bool, tim
 			continue
 		}
 		rows[i] = output.Envelope{Terminal: name, Mode: string(term.Mode), Status: "waiting", Next: warnings}
-		t, _, failed := observer.armResolved(term, false, !turn, false)
+		t, _, failed := observer.armResolved(term, false, !turn, false, 0)
 		if failed {
 			if fault.Error.Code == output.CodeBadArgs {
 				// --done on a program is invalid before the wait begins.
