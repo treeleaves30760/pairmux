@@ -393,3 +393,33 @@ func TestResultTextShowsGlobalError(t *testing.T) {
 		t.Fatal(buf.String())
 	}
 }
+
+// TestCmdIDInReplies pins cmd_id in JSON and cmd=N in the plain status line,
+// and that a zero id adds nothing to either.
+func TestCmdIDInReplies(t *testing.T) {
+	var js, txt bytes.Buffer
+	e := Envelope{OK: true, Status: "running", Terminal: "t1", Mode: "hooks", CmdID: 7, Output: "x"}
+	// cmd= comes after every field that was there before, so positions hold.
+	done := Envelope{OK: true, Status: "done", Terminal: "t1", Mode: "hooks", CmdID: 7, ExitCode: intp(3), DurationMS: i64p(120)}
+	var db bytes.Buffer
+	Emit(&db, false, done)
+	if first := strings.SplitN(db.String(), "\n", 2)[0]; first != "done  terminal=t1  mode=hooks  exit=3  duration=120ms  cmd=7" {
+		t.Fatalf("done status line = %q", first)
+	}
+	Emit(&js, true, e)
+	if want := `{"schema":"pairmux.v1","ok":true,"status":"running","terminal":"t1","mode":"hooks","cmd_id":7,"output":"x"}` + "\n"; js.String() != want {
+		t.Fatalf("json = %q, want %q", js.String(), want)
+	}
+	Emit(&txt, false, e)
+	if first := strings.SplitN(txt.String(), "\n", 2)[0]; first != "running  terminal=t1  mode=hooks  cmd=7" {
+		t.Fatalf("status line = %q", first)
+	}
+	e.CmdID = 0
+	js.Reset()
+	txt.Reset()
+	Emit(&js, true, e)
+	Emit(&txt, false, e)
+	if strings.Contains(js.String(), "cmd_id") || strings.Contains(txt.String(), "cmd=") {
+		t.Fatalf("zero id leaked: %q / %q", js.String(), txt.String())
+	}
+}

@@ -208,8 +208,24 @@ Done, and with a non-zero exit the `output` field may be absent (nothing was pri
 ```
 Timed out (still running — an outcome, not an error):
 ```json
-{"schema":"pairmux.v1","ok":true,"status":"running","terminal":"build","mode":"hooks","output":"\nstarting","next":["pairmux peek build","pairmux log build --cmd 1"]}
+{"schema":"pairmux.v1","ok":true,"status":"running","terminal":"build","mode":"hooks","cmd_id":1,"output":"\nstarting","next":["pairmux peek build","pairmux log build --cmd 1"]}
 ```
+v1.18.0+: every `run` reply for a command that was typed (`done`, `running`, `awaiting-input`) has
+`cmd_id`, the command's number on that terminal. A held command (`pending-approval`) has none, since
+nothing was typed; `approve` reports the number it was started as. Ids are per terminal and start again at 1 when a terminal is killed and created again under the same name, so an id is only meaningful for the terminal instance that gave it.
+
+**After a timeout: whose output is it?** The terminal stays busy until the timed-out command's own
+completion mark arrives. A second `run` then fails with `E_BUSY` and names that command:
+```json
+{"schema":"pairmux.v1","ok":false,"status":"error","cmd_id":1,"next":["pairmux wait build --done --cmd 1","pairmux peek build"],"error":{"code":"E_BUSY","message":"a command is still running (cmd 1)","hint":"pairmux wait build --done --cmd 1"}}
+```
+- Nothing is matched by output text. If the next command prints the same words as the first, the ids
+  still tell them apart: keep the `cmd_id` from the `run` reply.
+- `wait <name> --done --cmd <id>` returns that command's `exit_code` and output, even if it finished
+  long ago and other commands have run since. Use `log <name> --cmd <id>` for its whole output.
+- `wait --pattern`, `--idle` and `--stable` are not tied to a command. Do not use them to decide
+  whose output you are reading.
+- `send` types into whatever is running and is not tracked as a command: it has no `cmd_id`.
 Truncated (a 300-line command, default head/tail):
 ```json
 {"schema":"pairmux.v1","ok":true,"status":"done","terminal":"build","mode":"hooks","exit_code":0,"duration_ms":101,"output":"1\n2\n…\n50\n…\n101\n…\n300","truncated":{"omitted_lines":50,"get_full":"pairmux log build --cmd 3"}}
@@ -270,7 +286,7 @@ and `wait:false` for `tell`.
 
 ### wait — block until a condition
 ```text
-pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--done] [--note] [--human] [--notify] [--timeout 300s]
+pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--done [--cmd ID]] [--note] [--human] [--notify] [--timeout 300s]
 ```
 Give names or paths from one layer, separated by spaces or commas. Each distinct name
 counts once. By default the first outcome wins and `terminal` says which worker answered.
@@ -324,7 +340,14 @@ counts once. By default the first outcome wins and `terminal` says which worker 
   idle terminal always waited for the next command, so a fast finish after `run` returned could be
   missed; `--done --idle 800` covers both. Shell terminals only (`E_BAD_ARGS` on a `--cmd`
   terminal, which emits no completion marks). This is how you subscribe to a terminal another agent
-  is driving — you do not have to be the one who started the command.
+  is driving — you do not have to be the one who started the command. The reply carries `cmd_id`
+  when the wait reported a command that had already started.
+- `--cmd ID` (v1.18.0+, with `--done`) — wait for command `ID`, the `cmd_id` of a `run` reply. If `ID`
+  is the pending command this is the same as `--done`. If `ID` already ended, the reply comes at once
+  with its recorded `exit_code`, `duration_ms` and output (the last 20 lines, `truncated.get_full`
+  points at `log --cmd ID`), and it does not consume or disturb a different pending command.
+  Asking again returns the same result. An id the terminal never had is `E_BAD_ARGS`. `--cmd` without
+  `--done`, or with another condition or several names, is a usage error; only `--timeout` may accompany it.
 - `--note` — resolve on the next note (or an unseen note already waiting); unrelated completion or
   idle does not satisfy it. Use it for a worker's unsolicited `pairmux report` or a human's note.
   See [the recipe](collaboration.md#reporting-from-inside-a-pane).
@@ -463,7 +486,9 @@ pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]
 The four modes are mutually exclusive. Resolves truncation and scrolled-off output without re-running.
 - default: reads at most the final 4 MiB of raw journal, then returns its last 500 shaped lines.
   A skipped prefix is reported with `omitted_bytes` and an executable `get_full` command.
-- `--cmd N` — the complete output of recorded command number `N`.
+- `--cmd N` — the complete output of recorded command number `N`. v1.18.0+: the reply has `cmd_id`
+  and, once the command's end is recorded (when `run`, `wait --done` or the next `run` reports it),
+  its `exit_code`. A mark in the journal that no caller has been told about gives none. `status` stays `ok`.
 - `--grep RE` — every RE2-matching line in the complete journal, prefixed with its line number.
 - `--range A:B` / `--range A:end` — a complete 1-based inclusive shaped-line range; `end` selects
   through the final line.

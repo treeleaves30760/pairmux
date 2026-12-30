@@ -600,7 +600,18 @@ func (c *Ctx) cmdRun(args []string) int {
 	release, err := j.AcquireWriteLock()
 	if err != nil {
 		if errors.Is(err, journal.ErrLocked) {
-			return c.fail(output.CodeBusy, "another writer holds the lock: "+err.Error(), fmt.Sprintf("pairmux peek %s", name))
+			msg := "another writer holds the lock: " + err.Error()
+			// A command the journal already shows as pending is named, as in
+			// the refusal settleForDispatch gives.
+			if pending, ok, perr := j.PendingCmd(); perr == nil && ok {
+				waitHint := fmt.Sprintf("pairmux wait %s --done --cmd %d", name, pending.CmdID)
+				return c.emit(output.Envelope{
+					Status: "error", CmdID: pending.CmdID,
+					Error: &output.ErrInfo{Code: output.CodeBusy, Message: msg, Hint: waitHint},
+					Next:  []string{waitHint, fmt.Sprintf("pairmux peek %s", name)},
+				})
+			}
+			return c.fail(output.CodeBusy, msg, fmt.Sprintf("pairmux peek %s", name))
 		}
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
@@ -630,7 +641,7 @@ func (c *Ctx) cmdRun(args []string) int {
 		raw, _ := j.ReadRange(sendOffset, res.EndOffset)
 		body, omitted := lastLines(cleanNoTrunc(raw, sent), 20)
 		env := output.Envelope{
-			Status: "running", Terminal: name, Mode: string(mode), Output: body,
+			Status: "running", Terminal: name, Mode: string(mode), CmdID: cmdID, Output: body,
 			Notes: append(notes, notesArrivedSince(j, baseEvents)...),
 			Next:  []string{fmt.Sprintf("pairmux peek %s", name), fullHint},
 		}
@@ -654,7 +665,7 @@ func (c *Ctx) cmdRun(args []string) int {
 	raw, _ := j.ReadRange(sendOffset, res.MarkStart)
 	text, omitted := shape.Render(raw, sent, head, tail)
 	env := output.Envelope{
-		Status: "done", Terminal: name, Mode: string(mode),
+		Status: "done", Terminal: name, Mode: string(mode), CmdID: cmdID,
 		ExitCode: &ec, DurationMS: &dur, Output: text, Notes: envNotes,
 	}
 	if omitted > 0 {
@@ -680,7 +691,7 @@ func (c *Ctx) settleForDispatch(name string, term *state.Terminal, j *journal.Jo
 	if ok {
 		res := settledCompletion(j, pending.Offset, term.Mode, bounded)
 		if res.Outcome != detect.OutcomeDone {
-			return c.fail(output.CodeBusy, "a command is still running", fmt.Sprintf("pairmux peek %s", name)), true
+			return c.busyError(name, pending), true
 		}
 		ec := res.ExitCode
 		if err := j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: pending.CmdID, ExitCode: &ec, Offset: res.MarkStart}); err != nil {
@@ -689,6 +700,24 @@ func (c *Ctx) settleForDispatch(name string, term *state.Terminal, j *journal.Jo
 		}
 	}
 	return 0, false
+}
+
+// busyError is the E_BUSY refusal for a terminal whose pending command has not
+// completed. It names the command by id (message and cmd_id) and says how to
+// wait for exactly that command.
+func (c *Ctx) busyError(name string, pending *core.Event) int {
+	waitHint := fmt.Sprintf("pairmux wait %s --done --cmd %d", name, pending.CmdID)
+	return c.emit(output.Envelope{
+		Status: "error",
+		CmdID:  pending.CmdID,
+		Error: &output.ErrInfo{
+			Code: output.CodeBusy,
+			// The command text stays out: error text travels further than the journal.
+			Message: fmt.Sprintf("a command is still running (cmd %d)", pending.CmdID),
+			Hint:    waitHint,
+		},
+		Next: []string{waitHint, fmt.Sprintf("pairmux peek %s", name)},
+	})
 }
 
 // settledCompletion reports the completion of a command whose output began at

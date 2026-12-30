@@ -12,9 +12,10 @@ text at a permission prompt as a refusal with feedback. Other causes of `E_BUSY`
 
 **A command is still running** — you tried a second `run` (or `run` while a prior command is going):
 ```json
-{"schema":"pairmux.v1","ok":false,"status":"error","next":["pairmux peek build"],"error":{"code":"E_BUSY","message":"a command is still running","hint":"pairmux peek build"}}
+{"schema":"pairmux.v1","ok":false,"status":"error","cmd_id":1,"next":["pairmux wait build --done --cmd 1","pairmux peek build"],"error":{"code":"E_BUSY","message":"a command is still running (cmd 1)","hint":"pairmux wait build --done --cmd 1"}}
 ```
-Fix: `peek` to see what's running, then `wait` for it to finish — or open a **separate** terminal with
+Fix: `wait <name> --done --cmd <id>` with the id in the message (v1.18.0+; older versions say "a command
+is still running" without the id: `peek`, then `wait --done`), or open a **separate** terminal with
 `pairmux new` for parallel work. One command runs per terminal at a time.
 
 **Another writer holds the lock** — a different agent/process is writing this terminal:
@@ -183,6 +184,22 @@ observation is available, followed by a safe check, not repeated blind polling. 
 such as 600s fit verified healthy work or intentional passive listening, not an unchecked startup.
 **Credential handoffs are excluded from the 30s startup rule**: keep `--human --notify` at ≥300s,
 repeat after interruption/timeout, and never read secret spans to check startup.
+
+## After a timeout: whose output is it? (v1.18.0+)
+
+`run` timed out at 30s, the command printed "passed" at 35s, and the next command prints "passed"
+too. Which output is which?
+
+- The terminal stays busy (`E_BUSY`) until that first command's own completion mark arrives. A new
+  `run` cannot start before then, so two commands never share one output stretch.
+- Nothing is matched by output text. Keep the `cmd_id` from the `run` reply (it is also in the
+  `E_BUSY` message).
+- `pairmux wait <name> --done --cmd <id>` returns that command's `exit_code` and output, even if it
+  finished long ago and other commands ran since. `pairmux log <name> --cmd <id>` returns its whole
+  output with `cmd_id` and, once its end is recorded, `exit_code`. Ids are per terminal and start again at 1 when a terminal is killed and created again under the same name, so an id is only meaningful for the terminal instance that gave it.
+- `wait --pattern`, `--idle` and `--stable` are not tied to a command. Do not use them to decide
+  whose output you are reading.
+- `send` types into whatever is running and is not tracked as a command; it has no `cmd_id`.
 
 ## `wait --pattern` returned `timeout` but the text is right there
 

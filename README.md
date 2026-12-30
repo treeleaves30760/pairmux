@@ -69,6 +69,12 @@ pairmux --json kill demo                                       # stop it; its hi
 Every reply is a `pairmux.v1` JSON envelope with a status (`done`, `running`, `awaiting-input`, …)
 and a `next` list of what to do next. Drop `--json` for human-readable text.
 
+A `run` that times out leaves the command running and the terminal busy. Its reply has a `cmd_id`;
+keep it. Another `run` fails with `E_BUSY` naming that command, and
+`pairmux wait demo --done --cmd <id>` returns that command's exit code and output later, even if
+other commands have run since. Output is never matched to a command by its text. Ids are per
+terminal and start again at 1 if a terminal is killed and created again under the same name.
+
 ## Hand a prompt to a human
 
 The agent reaches a password prompt it must not answer. pairmux recognizes it, never suggests typing

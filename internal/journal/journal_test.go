@@ -470,3 +470,101 @@ func newJournalDir(t *testing.T) *Journal {
 	}
 	return j
 }
+
+func TestFindCmd(t *testing.T) {
+	events := []core.Event{
+		{Type: core.EvCreated},
+		{Type: core.EvCmdStart, CmdID: 1, Offset: 10, Text: "first"},
+		{Type: core.EvCmdEnd, CmdID: 1, Offset: 40, ExitCode: intp(3)},
+		{Type: core.EvNote, Text: "hello"},
+		{Type: core.EvCmdStart, CmdID: 2, Offset: 50, Text: "second"},
+	}
+	t.Run("ended", func(t *testing.T) {
+		rec, ok := FindCmd(events, 1)
+		if !ok || rec.Start.Text != "first" || rec.Start.Offset != 10 || rec.End == nil || rec.End.Offset != 40 || *rec.End.ExitCode != 3 {
+			t.Fatalf("FindCmd(1) = %+v, %v", rec, ok)
+		}
+	})
+	t.Run("started only", func(t *testing.T) {
+		rec, ok := FindCmd(events, 2)
+		if !ok || rec.Start.Text != "second" || rec.End != nil {
+			t.Fatalf("FindCmd(2) = %+v, %v", rec, ok)
+		}
+	})
+	t.Run("unknown", func(t *testing.T) {
+		for _, id := range []int{0, 3, -1} {
+			if rec, ok := FindCmd(events, id); ok || rec.End != nil {
+				t.Fatalf("FindCmd(%d) = %+v, %v, want not found", id, rec, ok)
+			}
+		}
+	})
+	t.Run("an end without a start is not a command", func(t *testing.T) {
+		if _, ok := FindCmd([]core.Event{{Type: core.EvCmdEnd, CmdID: 5}}, 5); ok {
+			t.Fatal("found a command that has only a cmd_end")
+		}
+	})
+}
+
+func TestJournalCmd(t *testing.T) {
+	j := newJournal(t)
+	for _, ev := range []core.Event{
+		{Type: core.EvCmdStart, CmdID: 1, Offset: 5, Text: "a"},
+		{Type: core.EvCmdEnd, CmdID: 1, Offset: 9, ExitCode: intp(0)},
+		{Type: core.EvCmdStart, CmdID: 2, Offset: 12, Text: "b"},
+	} {
+		if err := j.AppendEvent(ev); err != nil {
+			t.Fatalf("AppendEvent: %v", err)
+		}
+	}
+	if rec, ok, err := j.Cmd(1); err != nil || !ok || rec.End == nil || rec.End.Offset != 9 {
+		t.Fatalf("Cmd(1) = %+v, %v, %v", rec, ok, err)
+	}
+	if rec, ok, err := j.Cmd(2); err != nil || !ok || rec.End != nil {
+		t.Fatalf("Cmd(2) = %+v, %v, %v", rec, ok, err)
+	}
+	if _, ok, err := j.Cmd(7); err != nil || ok {
+		t.Fatalf("Cmd(7) ok=%v err=%v, want not found", ok, err)
+	}
+}
+
+func TestCmdState(t *testing.T) {
+	start := func(id int) core.Event { return core.Event{Type: core.EvCmdStart, CmdID: id, Offset: int64(id * 10)} }
+	end := func(id int) core.Event {
+		return core.Event{Type: core.EvCmdEnd, CmdID: id, Offset: int64(id*10 + 5), ExitCode: intp(0)}
+	}
+	tests := []struct {
+		name        string
+		events      []core.Event
+		id          int
+		found, pend bool
+		ended       bool
+	}{
+		{"last start without end is pending", []core.Event{start(1), end(1), start(2)}, 2, true, true, false},
+		{"ended is not pending", []core.Event{start(1), end(1)}, 1, true, false, true},
+		{"lost end: a later start follows", []core.Event{start(1), start(2), end(2)}, 1, true, false, false},
+		{"lost end, later command still running", []core.Event{start(1), start(2)}, 1, true, false, false},
+		{"unknown", []core.Event{start(1)}, 4, false, false, false},
+		{"empty", nil, 1, false, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec, found, pending := CmdState(tt.events, tt.id)
+			if found != tt.found || pending != tt.pend || (rec.End != nil) != tt.ended {
+				t.Fatalf("CmdState = found %v pending %v ended %v, want %v %v %v", found, pending, rec.End != nil, tt.found, tt.pend, tt.ended)
+			}
+		})
+	}
+}
+
+func TestLastStartID(t *testing.T) {
+	if _, ok := LastStartID(nil); ok {
+		t.Fatal("empty log has a last start")
+	}
+	evs := []core.Event{
+		{Type: core.EvCmdStart, CmdID: 1}, {Type: core.EvCmdStart, CmdID: 2},
+		{Type: core.EvCmdEnd, CmdID: 2}, {Type: core.EvNote},
+	}
+	if id, ok := LastStartID(evs); !ok || id != 2 {
+		t.Fatalf("LastStartID = %d, %v, want 2", id, ok)
+	}
+}

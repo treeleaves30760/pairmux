@@ -19,7 +19,7 @@ import (
 const (
 	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--hold-output] [--no-agent-hooks | --agent-hooks] [--cmd "..." | -- <program> [args...]]`
 	runUsage     = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
-	waitUsage    = `pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done] [--notify] [--timeout 300s]`
+	waitUsage    = `pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done [--cmd ID]] [--notify] [--timeout 300s]`
 	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter] | --hex HEX..."
 	logUsage     = "pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]"
 	lsUsage      = "pairmux ls [--tree] [--plain]"
@@ -104,7 +104,7 @@ var commandHelp = map[string]*cmdHelp{
 			hf("agent-hooks", "", "with --bare, only add flags. Keep every host argument and leave the files\nthey name untouched. Claude Code 2.1.76+ gets --plugin-dir. agy with its own\n--settings gets no hooks. The environment stays unchanged. With --no-log,\nhooks record turn events without the agent's words"),
 		}},
 	"run": {usage: runUsage, command: true,
-		about: "Type one command into a shell terminal and block until it finishes, a prompt appears, or\nthe timeout passes (status running: not an error). The command is ONE quoted argument.",
+		about: "Type one command into a shell terminal and block until it finishes, a prompt appears, or\nthe timeout passes (status running: not an error). The command is ONE quoted argument.\nThe reply carries cmd_id. Until that command's own completion mark arrives the\nterminal refuses another run (E_BUSY naming the id); wait <name> --done --cmd ID\nreturns that command's result.",
 		flags: []helpFlag{
 			hf("timeout", "D", "how long to block (Go duration; default 60s)"),
 			hf("head", "N", "leading output lines to keep (default 50)"),
@@ -131,7 +131,8 @@ var commandHelp = map[string]*cmdHelp{
 			hf("pattern", "RE", "new output matches the RE2 regex RE"),
 			hf("note", "", "a note arrives (another agent's report, or a human's note)"),
 			hf("human", "", "hand-off: a note or a decision on a held command, the prompt answered,\nor the command done"),
-			hf("done", "", "the running (or next) command finishes; returns its exit code"),
+			hf("done", "", "the running (or next) command finishes; returns its exit code and cmd_id"),
+			hf("cmd", "ID", "with --done: wait for command ID (the cmd_id of a run reply). One that has\nalready ended returns its recorded exit code and output at once and leaves\nany other pending command alone. An id this terminal never had is an error"),
 			hf("notify", "", "summon the human: a desktop notification plus `pairmux notify` targets"),
 			hf("timeout", "D", "overall deadline (Go duration; default 300s)"),
 		}},
@@ -156,7 +157,7 @@ var commandHelp = map[string]*cmdHelp{
 	"log": {usage: logUsage,
 		about: "Read retained output. With no flag: a bounded recent view (last 500 lines). The selectors\nare complete and mutually exclusive.",
 		flags: []helpFlag{
-			hf("cmd", "N", "the full output of command N"),
+			hf("cmd", "N", "the full output of command N, with its status and, once ended, exit_code"),
 			hf("grep", "RE", "every line matching RE, with its line number"),
 			hf("range", "A:B", "lines A to B (1-based, inclusive; A:end to the end)"),
 		}},

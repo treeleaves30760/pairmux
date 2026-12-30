@@ -180,18 +180,13 @@ func (c *Ctx) logCmd(name string, j *journal.Journal, mode core.Mode, bounded bo
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
-	var startEv *core.Event
+	rec, found := journal.FindCmd(events, id)
 	var endOff int64 = -1
-	for i := range events {
-		switch {
-		case events[i].Type == core.EvCmdStart && events[i].CmdID == id:
-			ev := events[i]
-			startEv = &ev
-		case events[i].Type == core.EvCmdEnd && events[i].CmdID == id:
-			endOff = events[i].Offset
-		}
+	if rec.End != nil {
+		endOff = rec.End.Offset
 	}
-	if startEv == nil {
+	startEv := &rec.Start
+	if !found {
 		return c.fail(output.CodeBadArgs, fmt.Sprintf("no command %d for terminal %q", id, name), "pairmux log "+name)
 	}
 	from := startEv.Offset
@@ -206,7 +201,17 @@ func (c *Ctx) logCmd(name string, j *journal.Journal, mode core.Mode, bounded bo
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
-	return c.emit(output.Envelope{
-		Status: "ok", Terminal: name, Mode: string(mode), Output: cleanNoTrunc(raw, startEv.Text),
-	})
+	// status stays "ok", as it was before the reply named its command: a
+	// client that tests it keeps working. exit_code is there only once the
+	// command's end is recorded, which happens when run, wait --done or the
+	// next run reports it. A mark that is in raw.log but that no caller has
+	// been told about is not reported here.
+	env := output.Envelope{
+		Status: "ok", Terminal: name, Mode: string(mode), CmdID: id,
+		Output: cleanNoTrunc(raw, startEv.Text),
+	}
+	if rec.End != nil {
+		env.ExitCode = rec.End.ExitCode
+	}
+	return c.emit(env)
 }
