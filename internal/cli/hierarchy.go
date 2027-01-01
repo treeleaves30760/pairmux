@@ -118,8 +118,17 @@ func (c *Ctx) resolveTarget(name *string) (int, bool) {
 		}
 	}
 	socket := c.baseSocket()
+	before, joined := socket, socket // joined: where the path led before 1.19.0
 	for _, s := range segs[:len(segs)-1] {
+		before = joined
+		joined = state.ChildSocket(joined, s)
 		socket = c.layerOn(socket, s)
+		if c.opening == nil || len(*c.opening) == 0 {
+			joined = socket
+		}
+	}
+	if c.opening != nil && len(*c.opening) > 1 && c.unnamedLayerRuns(before, segs[len(segs)-2]) {
+		socket, *c.opening = joined, nil
 	}
 	leaf := segs[len(segs)-1]
 	if c.Mux.SocketName() != socket {

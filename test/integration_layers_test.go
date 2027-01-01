@@ -148,6 +148,32 @@ func TestKillStaysOffAnotherTerminalsLayer(t *testing.T) {
 	}
 }
 
+// The same when p-q has ended by itself and only its layer still runs.
+func TestKillStaysOffALayerWhoseTerminalEnded(t *testing.T) {
+	e := newEnv(t, bashShell)
+	for _, args := range [][]string{{"new", "--name", "p"}, {"new", "--name", "p/q"}, {"kill", "p/q"},
+		{"new", "--name", "p-q"}, {"new", "--name", "p-q/job"}, {"send", "p-q", "--text", "exit", "--enter"}} {
+		pmx1(t, e, args...)
+	}
+	waitDead(t, e, "p-q")
+	pmx1(t, e, "new", "--name", "p/q") // and a q that ended by itself too
+	pmx1(t, e, "send", "p/q", "--text", "exit", "--enter")
+	for range 50 {
+		if strings.Contains(treePaths(t, e), "p/q=dead") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	pmx1(t, e, "kill", "p")
+	if got := treePaths(t, e); !strings.Contains(got, "p-q/job=idle") {
+		t.Errorf("kill p ended what p-q left running: %q", got)
+	}
+	pmx1(t, e, "kill", "p-q")
+	if got := treePaths(t, e); strings.Contains(got, "job=idle") {
+		t.Errorf("kill p-q left its layer: %q", got)
+	}
+}
+
 // TestPruneKeepsTheWayToARunningLayer: a terminal that ended by itself leaves
 // its layer running, and its entry is how the layer is found.
 func TestPruneKeepsTheWayToARunningLayer(t *testing.T) {
@@ -188,6 +214,16 @@ func TestPathsToTerminalsOfAnEarlierVersion(t *testing.T) {
 		t.Errorf("a client's layer hid them: %v %s", err, out)
 	}
 	pmx1(t, old, "kill", "--all", "--server")
+	deep := e
+	deep.socket += "-a-b"
+	pmx1(t, deep, "new", "--name", "x")
+	pmx1(t, e, "new", "--name", "a/b/y")
+	for _, name := range []string{"a/b/x", "a/b/y"} {
+		if env := pmx1(t, e, "peek", name); env.Status != "idle" {
+			t.Errorf("peek %s: %+v", name, env)
+		}
+	}
+	pmx1(t, deep, "kill", "--all", "--server")
 	pmx1(t, e, "new", "--name", "worker/z")
 	if got := treePaths(t, e); got != "worker/z=idle" {
 		t.Errorf("once they are gone: %q", got)

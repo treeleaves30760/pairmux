@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changes.
 - A name is a terminal's or a layer's, not both. `new --name NAME` refuses a layer's name
   (`E_EXISTS`), `mcp serve --layer` a terminal's, and `prune NAME` frees that of a layer that is no
-  longer used.
+  longer used. So `new --name a/x` followed by `new --name a`, which used to work, is now refused:
+  create `a` first. Terminals opened by path with an earlier version keep their paths while they run.
 - `prune` keeps a dead terminal while anything still runs below it. Before, pruning a terminal that
   had ended by itself left its sub-agents running where no listing showed them. `kill` now also ends
   what runs below a dead terminal further down, and no longer touches the sub-agents of a live

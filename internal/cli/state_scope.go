@@ -159,12 +159,16 @@ func (c *Ctx) killLayers(socket, name string, depth int) []string {
 	}
 	cl := c.layer(child)
 	running := cl.HasSession()
-	// Dead terminals too: one that ended by itself leaves its layer running.
-	below := state.LayerNames(c.StateDir, c.Mux.Backend(), child)
+	// Dead terminals too: one that ended by itself leaves its layer running. Not
+	// one whose layer may as well be another terminal's, which nobody asked to end.
+	below := slices.DeleteFunc(state.LayerNames(c.StateDir, c.Mux.Backend(), child), func(n string) bool {
+		return !state.IsNamedLayer(c.StateDir, c.Mux.Backend(), child, n) &&
+			len(state.JoinedTwins(c.StateDir, c.Mux.Backend(), child, n)) > 0
+	})
 	if running {
 		if panes, err := cl.ListManaged(); err == nil {
 			for _, p := range panes {
-				if state.ValidName(p.Name) && !slices.Contains(below, p.Name) {
+				if !p.Dead && state.ValidName(p.Name) && !slices.Contains(below, p.Name) {
 					below = append(below, p.Name)
 				}
 			}
