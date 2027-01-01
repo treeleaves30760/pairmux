@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,7 +103,7 @@ func tools() []tool {
 					"terminal":    stringProperty(terminalRef + " For several terminals, use one comma list from the same layer, e.g. api,web."),
 					"all":         booleanProperty("Gather two or more distinct terminals with turn or done alone (plus optional until with turn). Returns gathered, timeout, or the first blocked, turn-failed or dead terminal. A turn gather also stops for pending-approval. Follow that row's human wait separately. Check each row's next for warnings. Waiting rows are still outstanding. Omit human, notify and other conditions."),
 					"turn":        booleanProperty("Wait for the coding agent in the terminal to end its turn, as its own CLI reports it (Claude Code, Codex and agy started by pairmux_new report turns; the pairmux_new result says hooks active). Returns turn-end with the agent's final message as output, turn-failed, or blocked when the agent stopped to ask for permission. A turn that already ended since your last input returns at once. With no hooks it falls back to the screen going quiet and says so."),
-					"until":       stringProperty("With turn=true: Go regular expression matched against each normal turn end's full final message. Non-matching turn ends are passed over until a matching end arrives (until=matched) or the screen holds still for the turn-quiet window with no process the agent started since your message still running (until=unmatched; detached jobs are not seen, and where the process table cannot be read the still screen alone decides)."),
+					"until":       stringProperty("With turn=true: Go regular expression matched against each normal turn end's full final message. Non-matching turn ends are passed over until a matching end arrives (until=matched) or the screen holds still for the turn-quiet window with no process the agent started since your message still running (until=unmatched; detached jobs are not seen, and where the process table cannot be read the still screen alone decides). With note or human and no turn: notes whose text does not match are passed over."),
 					"note":        booleanProperty("Wait for a note event on the terminal and nothing else. This is the signal a program in the pane leaves with `pairmux note` — an agent's own stop hook, or a human — so it is the way to wait for another agent's turn to end without guessing from the screen."),
 					"idle_ms":     integerProperty("Required output-quiescence interval in milliseconds.", 1),
 					"stable_ms":   integerProperty("Wait until the rendered screen text has been unchanged for this many milliseconds. Use it for full-screen programs (another agent's terminal UI) that keep writing bytes while nothing visibly changes, where idle_ms may never fire. A visible spinner or timer counts as change; exclude rows that change while idle with ignore_rows or ignore. Cursor movement and colour never count.", 1),
@@ -405,14 +406,12 @@ func buildWait(a arguments) ([]string, error) {
 	} else if present {
 		argv = append(argv, "--pattern", pattern)
 	}
-	turn := false
+	untilApplies := false
 	for _, field := range []struct{ property, flag string }{{"note", "--note"}, {"turn", "--turn"}, {"human", "--human"}, {"done", "--done"}, {"notify", "--notify"}, {"all", "--all"}} {
 		if value, _, err := a.optionalBool(field.property); err != nil {
 			return nil, err
 		} else if value {
-			if field.property == "turn" {
-				turn = true
-			}
+			untilApplies = untilApplies || slices.Contains([]string{"turn", "note", "human"}, field.property)
 			argv = append(argv, field.flag)
 		}
 	}
@@ -426,8 +425,8 @@ func buildWait(a arguments) ([]string, error) {
 	if until, present, err := a.optionalString("until"); err != nil {
 		return nil, err
 	} else if present {
-		if !turn {
-			return nil, fmt.Errorf("until applies only with turn")
+		if !untilApplies {
+			return nil, fmt.Errorf("until applies only with turn, note or human")
 		}
 		argv = append(argv, "--until", until)
 	}

@@ -5,7 +5,7 @@ name: KohakuTerrarium package
 # a week the newest one is tried.
 on:
   pull_request:
-    paths: ["integrations/kohakuterrarium/**", "internal/**", "cmd/**", "go.mod", ".github/workflows/kohakuterrarium.yml"]
+    paths: ["integrations/kohakuterrarium/**", "internal/**", "cmd/**", "test/fakeagent/**", "go.mod", ".github/workflows/kohakuterrarium.yml"]
   schedule:
     - cron: "40 5 * * 2"
   workflow_dispatch:

@@ -95,6 +95,8 @@ type Event struct {
 	// Decision is "approved", "denied" or "withdrawn" on EvAuthorization
 	// and the corresponding EvNote. Empty on other events.
 	Decision string `json:"decision,omitempty"`
+	// Request is the id of the approval request that a decision's note is about.
+	Request string `json:"request,omitempty"`
 	// Tool, Turn, File and Reason belong to the turn events (see EvTurnEnd):
 	// the agent CLI that reported, its own id of the turn when it gives one,
 	// the file holding the whole final message, and why the turn ended

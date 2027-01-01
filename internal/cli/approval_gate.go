@@ -387,7 +387,7 @@ func (c *Ctx) cmdApprove(args []string) int {
 	info := requestInfo(req)
 	auth := core.Event{Type: core.EvAuthorization, Decision: "approved",
 		Text: fmt.Sprintf("approved by a human: %s %s (id %s)", req.Kind, info.Display(), req.ID)}
-	note := core.Event{Type: core.EvNote, Decision: "approved"}
+	note := core.Event{Type: core.EvNote, Decision: "approved", Request: req.ID}
 	var sentErr error
 	var extraNext []string
 	var extraNote string
@@ -508,7 +508,7 @@ func (c *Ctx) approvalDeliveryError(name string, j *journal.Journal, req *approv
 		code = output.CodeInternal
 	}
 	message := fmt.Sprintf("delivery failed part-way (%v). Request %s stays cleared. Do not retry", deliveryErr, req.ID)
-	if err := j.AppendEventSync(core.Event{Type: core.EvNote, Text: text}); err != nil {
+	if err := j.AppendEventSync(core.Event{Type: core.EvNote, Text: text, Request: req.ID}); err != nil {
 		code = output.CodeInternal
 		message += ". Could not record the warning, the agent may still be waiting: " + err.Error()
 	}
@@ -569,7 +569,11 @@ func (c *Ctx) replayTell(name string, term *state.Terminal, j *journal.Journal, 
 	if briefed {
 		parts = "tell+brief"
 	}
-	if bracketed && !c.pasteVisible(term.PaneID, before, text) {
+	shown, folded := true, false
+	if bracketed {
+		shown, folded = c.pasteVisible(term.PaneID, before, text)
+	}
+	if !shown {
 		sentErr = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts + "+unsubmitted"})
 		note.Text = "approved by a human, pasted but NOT submitted (did not appear in an input box): " + info.Display()
 		extraNote = "NOTE: the message was pasted but did not show up in an input box, so Enter was NOT pressed"
@@ -580,10 +584,7 @@ func (c *Ctx) replayTell(name string, term *state.Terminal, j *journal.Journal, 
 		return 0, false, sentErr, extraNote, extraNext
 	}
 	sentErr = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts})
-	if bracketed {
-		time.Sleep(pasteSettle)
-	}
-	if err := c.Mux.SendKeys(term.PaneID, "Enter"); err != nil {
+	if err := c.submit(term.PaneID, bracketed, folded); err != nil {
 		return c.approvalDeliveryError(name, j, req, err), true, nil, "", nil
 	}
 	note.Text = "approved by a human: the message was sent: " + info.Display()
@@ -670,6 +671,9 @@ func (c *Ctx) cmdDeny(args []string) int {
 		next = "recorded as withdrawn by an agent, not as a human's denial; the waiting agent is told so"
 	}
 	note := core.Event{Type: core.EvNote, Decision: decision, Text: text}
+	if req != nil {
+		note.Request = req.ID
+	}
 	if warning := decisionNoteWarning(j, name, note); warning != "" {
 		next = warning
 	}

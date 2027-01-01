@@ -134,13 +134,15 @@ type waitTarget struct {
 	// passedCount: distinct non-matching turn_end events passed over so far.
 	// passedProcs: live descendants found on the last quiet-window check
 	// while waiting past a passed-over end, reported on timeout.
-	turn          bool
-	turnByScreen  bool
-	turnOpen      bool
-	turnBytes     int64
-	turnQuiet     *stableSpec
-	untilRE       *regexp.Regexp
-	untilRetry    string
+	turn         bool
+	turnByScreen bool
+	turnOpen     bool
+	turnBytes    int64
+	turnQuiet    *stableSpec
+	untilRE      *regexp.Regexp
+	untilRetry   string
+	// noteRE: compiled --until pattern when it chooses among notes, not turns.
+	noteRE        *regexp.Regexp
 	passedEnd     *core.Event
 	passedStarted time.Time
 	passedEarlier int
@@ -226,8 +228,8 @@ func (c *Ctx) cmdWait(args []string) int {
 	}
 	var untilRE *regexp.Regexp
 	if seen["until"] {
-		if !turnFlag {
-			return c.fail(output.CodeBadArgs, "--until requires --turn",
+		if !turnFlag && !noteFlag && !human {
+			return c.fail(output.CodeBadArgs, "--until requires --turn, --note or --human",
 				fmt.Sprintf(`pairmux wait %s --turn --until '(?m)^STATUS:'`, names[0]))
 		}
 		re, err := regexp.Compile(untilS)
@@ -323,8 +325,13 @@ func (c *Ctx) cmdWait(args []string) int {
 		targets = append(targets, t)
 	}
 	turnFallback := armTurns(targets, turnFlag, stable)
-	if untilRE != nil {
+	switch {
+	case untilRE != nil && turnFlag:
 		armUntil(targets, untilRE, untilRetryCmd(names, false, untilS))
+	case untilRE != nil:
+		for _, t := range targets {
+			t.noteRE = untilRE
+		}
 	}
 
 	retry := append(turnRetryFlags(turnFlag, seen["until"], untilS),
@@ -395,7 +402,7 @@ func (c *Ctx) cmdWait(args []string) int {
 	if waitNote {
 		for _, t := range targets {
 			if evs, err := t.j.Events(); err == nil {
-				if note, ok := latestUnseenNoteEvent(evs); ok {
+				if note, ok := latestUnseenNoteMatching(evs, t.noteRE); ok {
 					if env, done := t.onNote(evs, note, human); done {
 						return finish(t, env)
 					}
@@ -560,12 +567,13 @@ func untilRetryCmd(names []string, all bool, untilS string) string {
 	return strings.Join(parts, " ")
 }
 
-// turnRetryFlags reproduces --turn and any --until pattern for a retry hint.
+// turnRetryFlags reproduces --turn and any --until pattern, which may be for
+// notes, for a retry hint.
 func turnRetryFlags(turn, hasUntil bool, untilS string) []string {
-	if !turn {
-		return nil
+	var flags []string
+	if turn {
+		flags = append(flags, "--turn")
 	}
-	flags := []string{"--turn"}
 	if hasUntil {
 		flags = append(flags, "--until", quoteToken(untilS))
 	}
@@ -932,7 +940,7 @@ func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envel
 	}
 	if spec.waitNote {
 		if evs, err := t.j.Events(); err == nil {
-			if note, ok := newNoteEvent(evs, t.baseEvents); ok {
+			if note, ok := newNoteMatching(evs, t.baseEvents, t.noteRE); ok {
 				t.baseEvents = len(evs) // consumed, whether it ends the wait or not
 				if env, done := t.onNote(evs, note, spec.human); done {
 					return env, true, 0, false
@@ -1278,6 +1286,15 @@ func (t *waitTarget) settleQuietTurn() (output.Envelope, bool) {
 // A note that is a human's answer to an approval request reports the decision
 // itself — approved or denied — with what to do about it.
 func noteEnvelope(t *waitTarget, note core.Event, human bool) output.Envelope {
+	e := noteReply(t, note, human)
+	if note.Request != "" {
+		e.Approval = &output.Approval{ID: note.Request}
+	}
+	return e
+}
+
+// noteReply is noteEnvelope without the request that a decision is about.
+func noteReply(t *waitTarget, note core.Event, human bool) output.Envelope {
 	switch note.Decision {
 	case "approved":
 		// A followed run ends as "done" instead (onNote); this is an approved
@@ -1687,9 +1704,15 @@ func latestUnseenNote(evs []core.Event) (string, bool) {
 // latestUnseenNoteEvent keeps the whole note so wait can follow an approval
 // decision. A wait starting after several notes takes the last one.
 func latestUnseenNoteEvent(evs []core.Event) (core.Event, bool) {
+	return latestUnseenNoteMatching(evs, nil)
+}
+
+// latestUnseenNoteMatching passes over notes whose text does not match re. A
+// nil re matches every note.
+func latestUnseenNoteMatching(evs []core.Event, re *regexp.Regexp) (core.Event, bool) {
 	last := lastActionIndex(evs)
 	for i := len(evs) - 1; i > last; i-- {
-		if evs[i].Type == core.EvNote {
+		if evs[i].Type == core.EvNote && (re == nil || re.MatchString(evs[i].Text)) {
 			return evs[i], true
 		}
 	}
@@ -1706,6 +1729,12 @@ func newNote(evs []core.Event, base int) (string, bool) {
 // newNoteEvent is newNote returning the whole event. Pure: unit-tested
 // directly.
 func newNoteEvent(evs []core.Event, base int) (core.Event, bool) {
+	return newNoteMatching(evs, base, nil)
+}
+
+// newNoteMatching passes over notes whose text does not match re. A nil re
+// matches every note.
+func newNoteMatching(evs []core.Event, base int, re *regexp.Regexp) (core.Event, bool) {
 	if base < 0 {
 		base = 0
 	}
@@ -1713,7 +1742,7 @@ func newNoteEvent(evs []core.Event, base int) (core.Event, bool) {
 		base = len(evs)
 	}
 	for _, ev := range evs[base:] {
-		if ev.Type == core.EvNote {
+		if ev.Type == core.EvNote && (re == nil || re.MatchString(ev.Text)) {
 			return ev, true
 		}
 	}

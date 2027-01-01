@@ -261,7 +261,8 @@ and asks for a final answer starting with `DONE`, `BLOCKED` or `QUESTION`. `--no
 
 - With bracketed paste, pairmux waits for the message or a new `[Pasted …]` marker to appear
   before Enter. `pasted` means it withheld Enter. Check `peek NAME --screen` before doing anything
-  else. Without bracketed paste it types the text without that screen check.
+  else. Without bracketed paste it types the text without that screen check. v1.21.0+: when the box folds
+  the message up behind a marker, pairmux types one sentence beside it, saying it is the message.
 - Both commands record the paste before pressing Enter. A recording failure at this step
   returns `E_INTERNAL` and withholds Enter. Inspect `peek NAME --screen` first. Do not paste again.
 - `delivered` means a turn was confirmed. `sent` means Enter was pressed without confirmation,
@@ -355,6 +356,7 @@ counts once. By default the first outcome wins and `terminal` says which worker 
   too, but not in the command line. `pattern-found`, `stable` and `timeout` replies carry `after`;
   `--after N` goes on from there, so each matching line is reported once and none is missed between two
   waits. Follow `next`, which has it. Before v1.20.0 `--cmd` takes `--timeout` only. Over MCP: `command_id` and `after` on `pairmux_wait`.
+- `--note --until RE` — v1.21.0+: pass over notes whose text does not match; they stay unread.
 - `--note` — resolve on the next note (or an unseen note already waiting); unrelated completion or
   idle does not satisfy it. Use it for a worker's unsolicited `pairmux report` or a human's note.
   See [the recipe](collaboration.md#reporting-from-inside-a-pane).
@@ -551,8 +553,10 @@ Every command taking a terminal name accepts a path from where you stand: `worke
 
 ### report — tell your owner (inside a pane only)
 ```text
-pairmux report <text...>
+pairmux report <text...> | --file F
 ```
+`--file` (v1.21.0+) takes the report from a file, or stdin for `-`, up to 1 MiB: use it for many lines or
+for text with backticks and quotes, e.g. `pairmux report --file - <<'END'`.
 Leaves a note on your own terminal in the layer that owns it (`status:"reported"`); the owner sees it
 in `notes`, or wakes on it with `wait <name> --note`. The only command a pane may aim above its own
 layer. See [hierarchy.md](hierarchy.md).

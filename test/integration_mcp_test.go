@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -172,6 +173,30 @@ func TestMCPServeOneCommand(t *testing.T) {
 				t.Errorf("%v: %v: %s", layer, args, out)
 			}
 		}
+	}
+	// An agent may take back what it asked for; the log never calls that a denial.
+	policy := filepath.Join(t.TempDir(), "policy")
+	if err := os.WriteFile(policy, []byte("ask deploy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PAIRMUX_POLICY", policy)
+	env, _ := pmx(t, e, "mcp", "serve", "--layer", "own", "--", "run", "job", "echo deploy")
+	if env.Status != "pending-approval" || env.Approval == nil {
+		t.Fatalf("a command that the policy holds: %+v", env)
+	}
+	// What an agent's shell exports, such as the one these tests may run in.
+	for _, mark := range []string{"CLAUDECODE", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "GEMINI_CLI", "OPENCODE"} {
+		t.Setenv(mark, "")
+	}
+	if out := reply("mcp", "serve", "--", "deny", "own/job"); !strings.Contains(out, "needs --layer") {
+		t.Errorf("deny by a client that is no agent: %s", out)
+	}
+	if env, _ := pmx(t, e, "mcp", "serve", "--layer", "own", "--", "deny", "job", "--id", env.Approval.ID); env.Status != "withdrawn" {
+		t.Errorf("deny in the layer: %+v", env)
+	}
+	env2, _ := pmx(t, e, "wait", "own/job", "--note", "--until", "^withdrawn", "--timeout", "10s")
+	if env2.Status != "withdrawn" || env2.Approval == nil || env2.Approval.ID != env.Approval.ID {
+		t.Errorf("the note of the withdrawal: %+v", env2)
 	}
 	if out := reply("mcp", "serve", "--layer", "mine", "--", "ls"); !strings.Contains(out, `"ok":false`) {
 		t.Errorf("a layer with the name of a terminal: %s", out)

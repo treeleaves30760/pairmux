@@ -19,7 +19,7 @@ import (
 const (
 	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--hold-output] [--no-agent-hooks | --agent-hooks] [--cmd "..." | -- <program> [args...]]`
 	runUsage     = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
-	waitUsage    = `pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done [--cmd ID [--after N]]] [--notify] [--timeout 300s]`
+	waitUsage    = `pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note [--until RE]] [--human] [--done [--cmd ID [--after N]]] [--notify] [--timeout 300s]`
 	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter] | --hex HEX..."
 	logUsage     = "pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]"
 	lsUsage      = "pairmux ls [--tree] [--plain]"
@@ -29,7 +29,7 @@ const (
 	watchUsage   = "pairmux watch [--interval 2s]"
 	tuiUsage     = "pairmux tui [--interval 1s]"
 	noteUsage    = "pairmux note <name> [text...]"
-	reportUsage  = `pairmux report <text...>`
+	reportUsage  = `pairmux report <text...> | --file F`
 	approveUsage = `pairmux approve <name> [--id ID]`
 	denyUsage    = `pairmux deny <name> [reason...] [--id ID]`
 	policyUsage  = `pairmux policy [show | check "<cmd>" | init]`
@@ -123,7 +123,7 @@ var commandHelp = map[string]*cmdHelp{
 		flags: []helpFlag{
 			hf("all", "", "gather ordered results for two or more names with --turn or --done alone\n(no --human or --notify). A block, failed turn or death returns early.\nWith --turn a pending-approval row also stops the wait. Use its --human\nhint separately. On timeout or interruption, next retries only waiting rows.\nCheck each row's next for journal warnings, including on done."),
 			hf("turn", "", "the agent in the terminal ends its turn (returns its final message), or\nstops at a permission prompt (status blocked); if a hooked turn stays still\non screen for 30s by default (PAIRMUX_TURN_QUIET) without reporting its end,\nreturns status stable and closes the turn; without hooks on that terminal,\nits screen holding still for 2s"),
-			hf("until", "RE", "with --turn: return only a turn whose final message matches RE (Go regular\nexpression, matched against the whole message). A turn that ends without\nmatching is passed over, for agents that end a turn while their command is\nstill running. If the screen then holds still for the turn-quiet window and\nno process the agent started since your message is still running (or the\nprocess table cannot be read), that turn is returned with until=unmatched"),
+			hf("until", "RE", "with --turn: return only a turn whose final message matches RE (Go regular\nexpression, matched against the whole message). A turn that ends without\nmatching is passed over, for agents that end a turn while their command is\nstill running. If the screen then holds still for the turn-quiet window and\nno process the agent started since your message is still running (or the\nprocess table cannot be read), that turn is returned with until=unmatched.\nWith --note or --human and no --turn: pass over notes whose text does not match"),
 			hf("idle", "MS", "output quiet for MS milliseconds and the shell idle (default 800)"),
 			hf("stable", "MS", "the rendered screen unchanged for MS milliseconds (full-screen programs)"),
 			hf("ignore-rows", "ROWS", "with --stable: rows left out (1-based, negative from the bottom, A..B)"),
@@ -220,7 +220,8 @@ var commandHelp = map[string]*cmdHelp{
 	"note": {usage: noteUsage,
 		about: "Leave a message for the agent driving a terminal. It sees it in the notes of its next\nrun or peek, or wakes on it in wait --human / --note. With interactive stdin and stdout,\nomit the text to enter one line at a prompt. An empty line cancels."},
 	"report": {usage: reportUsage,
-		about: "From inside a pairmux terminal: leave a note on it in the layer that owns it, which the\nowner wakes on with wait <name> --note. Outside a terminal it fails."},
+		about: "From inside a pairmux terminal: leave a note on it in the layer that owns it, which the\nowner wakes on with wait <name> --note. Outside a terminal it fails.",
+		flags: []helpFlag{hf("file", "F", "read the report from file F (- for stdin) instead of the arguments")}},
 	"notify": {usage: notifyUsage, word: true, text: notifyHelp},
 	"approve": {usage: approveUsage,
 		about: "Run the command an approval policy held back on a terminal (or deliver the held send),\nand wake the agent waiting on it. A person only: refused in an agent context.",

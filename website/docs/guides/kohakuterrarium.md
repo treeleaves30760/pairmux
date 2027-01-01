@@ -1,6 +1,6 @@
 ---
 title: KohakuTerrarium
-description: "Give each KohakuTerrarium creature its own pairmux terminals, let it start jobs that run for hours, and have it woken when one finishes, fails or stalls."
+description: "Give each KohakuTerrarium creature its own pairmux terminals, let it start jobs that run for hours and be woken when one finishes, and put any coding agent into a team."
 ---
 
 # KohakuTerrarium
@@ -82,6 +82,67 @@ them a Python that does not come with macOS.
 If KT reports that the layer "was opened with tmux, which is not on this program's PATH", as can
 happen when KT was started from the Dock, give the server tmux's folder: add
 `env: {PATH: "/opt/homebrew/bin:/usr/bin:/bin"}` to its entry, with the folder that `which tmux` names.
+
+## Any coding agent in a team
+
+With the same package, a coding agent that runs in a terminal works as a creature: OpenCode, Qwen Code,
+Claude Code, Codex, agy, or one that [all-code](https://github.com/treeleaves30760/all-code) starts. KT hands
+it the messages and takes its answer. The agent keeps its own model, sign-in, tools and rules, and you can
+open its terminal at any time. It needs pairmux v1.21.0 or newer, in the agent's `PATH` too.
+
+```yaml
+# creatures/checker/config.yaml
+name: checker
+system_prompt: You check the work of the others and say what is wrong with it.
+controller:
+  llm: pairmux-agent/opencode     # or claude, codex, agy
+```
+
+`pairmux-agent/any` takes every other program, as you would start it yourself:
+
+```yaml
+controller:
+  llm: pairmux-agent/any
+  extra_body:
+    program: [alc, opencode]
+```
+
+In a team, `output_wiring` hands the answer of one creature to the next. The chat names the terminal of
+each agent:
+
+```bash
+pairmux ls --tree
+pairmux attach kt/checker-3f2a91
+```
+
+**The agent's own questions stay yours.** When it asks for permission, KT shows a card that says what it asks
+and how to open its terminal. Answer it there, and the turn goes on. Nothing is answered for you. A new agent
+may first ask whether to trust the folder; the card then offers to send the message again.
+
+**How the answer comes back.** pairmux hears from Claude Code, Codex and agy when a turn ends, and takes
+their last message. Every other agent is asked to hand in its answer with `pairmux report --file -`. Allow it
+that command, or it will ask you each time. When such an agent stands still without an answer, a card asks
+whether to wait, to take what is on its screen, or to stop.
+
+**The terminal stays.** It goes on when KT ends, and a resumed session finds the same agent in the same
+conversation. An agent you no longer need is ended with `pairmux kill kt/checker-3f2a91`, all of them with
+`pairmux kill kt`. With `keep: false` it ends with the session.
+
+| `extra_body` | What it sets |
+| --- | --- |
+| `program` | How the agent is started, as a list or one line. |
+| `keep` | `false` ends the terminal when the session is closed. Default `true`. |
+| `still_seconds` | How long an agent that hands in its answer may stand still before you are asked. Default 60. |
+| `interrupt_keys` | The keys that stop it. Default `[Escape]`; OpenCode needs two. |
+| `pass_env` | Names of variables with a key or token. KT keeps those from every program unless they are named here. |
+| `layer` | The pairmux [layer](./agent-hierarchy.md#an-agent-outside-pairmux) of its terminal. Default `kt`. |
+
+A message that comes while the agent works waits for its next turn. To change its course at once, stop the
+turn, or write in its terminal.
+
+KT's tools, channels and model switch do not reach such an agent: others can write to it, and its answer goes
+where the wiring says. KT's own rules, such as the `sandbox` plugin, do not apply to it either. For Claude
+Code and agy, KT's packages `kt-claude-code` and `kt-agy` offer those.
 
 ## What to know about safety
 

@@ -1,5 +1,5 @@
 name: pairmux-terrarium
-version: 0.1.0
+version: 0.2.0
 description: Long jobs in pairmux terminals. The creature sleeps while one runs and is woken when it ends, prints a text you named or goes still, also after KT was restarted.
 
 tools:
@@ -24,3 +24,40 @@ creatures:
   - name: long-jobs
     path: creatures/long-jobs
     description: Runs training and data jobs that take hours in pairmux terminals.
+  - name: terminal-agent
+    path: creatures/terminal-agent
+    description: A coding agent of your choice, with its own model and sign-in, in a pairmux terminal.
+
+llm_backends:
+  - name: pairmux-agent
+    module: pairmux_terrarium.agent
+    class: AgentBackend
+    creature_class: "pairmux_terrarium.agent:PairmuxAgent"
+    display_name: Agent in a pairmux terminal
+    description: >-
+      A coding agent with a terminal UI works as a creature. It signs in by itself and is
+      never used as a model of another creature.
+    credentials: external
+    exclusive_models: true
+    locked_creature: true
+
+llm_presets:
+  - name: any
+    provider: pairmux-agent
+    model: any
+  - name: claude
+    provider: pairmux-agent
+    model: claude
+    extra_body: {program: [claude]}
+  - name: codex
+    provider: pairmux-agent
+    model: codex
+    extra_body: {program: [codex]}
+  - name: agy
+    provider: pairmux-agent
+    model: agy
+    extra_body: {program: [agy]}
+  - name: opencode
+    provider: pairmux-agent
+    model: opencode
+    extra_body: {program: [opencode], interrupt_keys: [Escape, Escape]}

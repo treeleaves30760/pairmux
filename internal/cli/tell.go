@@ -45,10 +45,13 @@ const (
 const (
 	// pasteShowTimeout is how long tell waits for a paste to appear in the
 	// program's input box before it gives up on pressing Enter.
-	pasteShowTimeout = 3 * time.Second
+	pasteShowTimeout = 6 * time.Second
 	pastePoll        = 60 * time.Millisecond
 	// pasteSettle is the pause between the paste being visible and Enter.
 	pasteSettle = 150 * time.Millisecond
+	// wordsSettle is that pause after words that were typed at once. Codex
+	// takes them for a paste, and an Enter that comes soon after as a new line.
+	wordsSettle = 600 * time.Millisecond
 	// turnStartTimeout is how long tell waits for the agent's CLI to say
 	// that it took the message.
 	turnStartTimeout = 4 * time.Second
@@ -57,6 +60,12 @@ const (
 	// for this long is not in the middle of anything tell would interrupt
 	// (some CLIs say nothing when a turn is interrupted).
 	busyQuiet = 5 * time.Second
+	// ownWords follow a message that the input box has folded up as a paste.
+	// Some agents tell their model that such a block is material the user
+	// handed over and asks for nothing by itself (Qwen Code 0.36), or that it
+	// may not be the user's words (Claude Code): what is typed beside it is.
+	// It is the driver's message, and this says so.
+	ownWords = " (The pasted text is my message to you. Please do what it says.)"
 	// maxTellBytes bounds one message.
 	maxTellBytes = 1 << 20
 )
@@ -72,6 +81,22 @@ func tellBrief(name string) string {
 
 // tellStdin is where --file - reads from; a variable for tests.
 var tellStdin io.Reader = os.Stdin
+
+// readMessage is what --file names: a file, or stdin for -. It stops just past
+// maxTellBytes, which the caller refuses.
+func readMessage(file string) (string, error) {
+	in := tellStdin
+	if file != "-" {
+		f, err := os.Open(file)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = f.Close() }()
+		in = f
+	}
+	b, err := io.ReadAll(io.LimitReader(in, maxTellBytes+1))
+	return string(b), err
+}
 
 func (c *Ctx) cmdTell(args []string, ask bool) int {
 	usageLine, verb := tellUsage, "tell"
@@ -137,16 +162,9 @@ func (c *Ctx) cmdTell(args []string, ask bool) int {
 			return c.fail(output.CodeBadArgs, "give the message as arguments or with --file, not both",
 				fmt.Sprintf("pairmux %s %s --file brief.md", verb, refs))
 		}
-		var b []byte
-		if file == "-" {
-			b, err = io.ReadAll(io.LimitReader(tellStdin, maxTellBytes+1))
-		} else {
-			b, err = os.ReadFile(file)
-		}
-		if err != nil {
+		if text, err = readMessage(file); err != nil {
 			return c.fail(output.CodeBadArgs, "read the message: "+err.Error(), fmt.Sprintf("pairmux %s %s --file brief.md", verb, refs))
 		}
-		text = string(b)
 	}
 	text = strings.TrimSpace(mux.PasteText(text))
 	if text == "" {
@@ -294,7 +312,11 @@ func (c *Ctx) tellOne(name, text string, steer, noBrief bool) int {
 	if briefed {
 		parts = "tell+brief"
 	}
-	if bracketed && !c.pasteVisible(term.PaneID, before, text) {
+	shown, folded := true, false
+	if bracketed {
+		shown, folded = c.pasteVisible(term.PaneID, before, text)
+	}
+	if !shown {
 		// Nothing was submitted. The paste is recorded all the same: the
 		// driver acted, and what it typed is on that screen somewhere.
 		env := output.Envelope{Status: "pasted", Terminal: name, Mode: string(term.Mode),
@@ -318,10 +340,7 @@ func (c *Ctx) tellOne(name, text string, steer, noBrief bool) int {
 		return c.fail(output.CodeInternal, "message pasted but could not record it, Enter was NOT pressed: "+err.Error(),
 			fmt.Sprintf("pairmux peek %s --screen   # inspect the input before doing anything else, do not paste again", name))
 	}
-	if bracketed {
-		time.Sleep(pasteSettle)
-	}
-	if err := c.Mux.SendKeys(term.PaneID, "Enter"); err != nil {
+	if err := c.submit(term.PaneID, bracketed, folded); err != nil {
 		return c.muxErr(err)
 	}
 	release()
@@ -436,18 +455,33 @@ func waitTurnStart(j *journal.Journal, from int, timeout time.Duration) bool {
 	}
 }
 
-// pasteVisible waits for a paste of text to show on the pane's screen.
-func (c *Ctx) pasteVisible(paneID, before, text string) bool {
+// pasteVisible waits for a paste of text to show on the pane's screen, and
+// reports whether the input box has folded it up behind a placeholder.
+func (c *Ctx) pasteVisible(paneID, before, text string) (shown, folded bool) {
 	deadline := time.Now().Add(pasteShowTimeout)
 	for {
 		time.Sleep(pastePoll)
 		if after, err := c.Mux.CapturePane(paneID, 0); err == nil && pasteShown(before, after, text) {
-			return true
+			return true, pasteFolded(before, after, text)
 		}
 		if !time.Now().Before(deadline) {
-			return false
+			return false, false
 		}
 	}
+}
+
+// submit presses Enter on a message that stands in the input box.
+func (c *Ctx) submit(paneID string, bracketed, folded bool) error {
+	if bracketed {
+		time.Sleep(pasteSettle)
+	}
+	if folded {
+		if err := c.Mux.SendLiteral(paneID, ownWords); err != nil {
+			return err
+		}
+		time.Sleep(wordsSettle)
+	}
+	return c.Mux.SendKeys(paneID, "Enter")
 }
 
 // pastePlaceholder matches what an agent's input box shows in place of a
@@ -463,12 +497,26 @@ const pasteNeedle = 12
 // on any screen already, in a clock or a counter that moves by itself.
 const pasteNeedleMin = 6
 
+// pasteFolded reports whether a placeholder has appeared between two captures
+// for a paste of text. Words of the text that look like one are not one.
+func pasteFolded(before, after, text string) bool {
+	count := func(screen string) (n int) {
+		for _, found := range pastePlaceholder.FindAllString(screen, -1) {
+			if !strings.Contains(text, found) {
+				n++
+			}
+		}
+		return n
+	}
+	return count(after) > count(before)
+}
+
 // pasteShown reports whether a paste of text became visible between two
 // captures of a screen: a paste placeholder appeared, or a stretch of the
 // text is on screen more often than it was. Only "more often" counts,
 // because the same words may already be there from an earlier message.
 func pasteShown(before, after, text string) bool {
-	if len(pastePlaceholder.FindAllString(after, -1)) > len(pastePlaceholder.FindAllString(before, -1)) {
+	if pasteFolded(before, after, text) {
 		return true
 	}
 	needles := pasteNeedles(text)

@@ -389,7 +389,7 @@ so the next message can be sent normally; in a gather
 that row settles without interrupting the other workers.
 With
 .B "\-\-until \fIRE\fR"
-(v1.14.0+, requires
+(v1.14.0+, with
 .BR \-\-turn ),
 normal turn ends whose full final message does not match the Go regular
 expression
@@ -431,6 +431,16 @@ Terminals without turn hooks do not apply
 .B \-\-until
 and say so in
 .IR next .
+With
+.B \-\-note
+or
+.B \-\-human
+and no
+.B \-\-turn
+(v1.21.0+),
+.I RE
+chooses among notes: one whose text does not match is passed over and stays
+unread.
 The stable condition samples the rendered screen and returns
 .I stable
 once its text has been identical for
@@ -531,6 +541,9 @@ begin its answer with DONE, BLOCKED or QUESTION.
 If the program requested bracketed paste, pairmux sends one paste and
 looks for the text or a paste marker on screen before pressing Enter.
 Without bracketed paste it types the text without checking the screen.
+When the input box folds the message up behind a paste marker, pairmux
+(v1.21.0+) types one sentence beside it, which says that the pasted text is
+the message: some agents take a pasted block for material that asks for nothing.
 Both
 .B tell
 and
@@ -874,6 +887,15 @@ envelopes expose unseen messages in
 instead returns the message in
 .IR output .
 .TP
+.BR report " \fITEXT\fR.\|.\|. | \fB\-\-file\fR \fIF\fR"
+From inside a terminal, leave a note on it in the layer that owns it, which the
+owner wakes on with
+.BR "wait \-\-note" .
+.B \-\-file
+(v1.21.0+) takes up to 1 MiB from a file, or from standard input for
+.BR \- :
+an answer of many lines that no shell quoting has touched.
+.TP
 .BR export " \fINAME\fR \fB\-\-cast\fR|\fB\-\-html\fR [\fB\-o\fR \fIFILE\fR|\-] [\fB\-\-force\fR] [\fB\-\-cmd\fR \fIN\fR | \fB\-\-range\fR \fIA\fR:\fIB\fR] [\fB\-\-prev\fR]"
 Write a terminal's journal (live, dead or killed) as an asciicast v2 file or
 one self\-contained HTML page with a player that loads nothing from the
@@ -1139,7 +1161,11 @@ to gather several results in a wait.
 server is started on.
 .B "\-\- \fICOMMAND ARGS\fR..."
 (v1.20.0+) serves nothing: it runs one pairmux command as the client of that
-server would, prints the JSON reply and exits.
+server would, prints the JSON reply and exits. With
+.B \-\-layer
+it also takes
+.B deny
+(v1.21.0+), with which an agent takes back its own held input.
 .TP
 .B version
 Print the pairmux version.

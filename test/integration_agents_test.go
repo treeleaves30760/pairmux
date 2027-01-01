@@ -247,6 +247,71 @@ func TestTellDoesNotAnswerADialog(t *testing.T) {
 	}
 }
 
+// TestFoldedPasteHasOwnWords: an input box folds a long paste up, and some
+// agents tell their model that such a block asks for nothing by itself. tell
+// types beside it that it is the message, and Enter still sends it.
+func TestFoldedPasteHasOwnWords(t *testing.T) {
+	e := newEnv(t, "")
+	newAgent(t, e, "cc", "claude")
+	long := strings.Repeat("a line of a long brief\n", 30) + "and FINAL-L"
+	env, code := pmx(t, e, "ask", "cc", "--no-brief", "--timeout", "30s", long)
+	want := "DONE: and FINAL-L (The pasted text is my message to you. Please do what it says.)"
+	if code != 0 || env.Status != "turn-end" || env.Output != want {
+		t.Fatalf("ask with a long brief: code=%d env=%+v", code, env)
+	}
+	env, code = pmx(t, e, "ask", "cc", "--timeout", "30s", "short FINAL-T")
+	if code != 0 || env.Output != "DONE: short FINAL-T" {
+		t.Fatalf("ask with a short message: code=%d env=%+v", code, env)
+	}
+}
+
+// TestReportFromAFile: an agent that pairmux does not hear from hands in an
+// answer of many lines, which no quoting of a shell has touched.
+func TestReportFromAFile(t *testing.T) {
+	e := newEnv(t, "")
+	if _, code := pmx(t, e, "new", "--name", "w", "--cmd", "cat"); code != 0 {
+		t.Fatal("new failed")
+	}
+	answer := "ANSWER-1\n`a` $HOME \"b\" 'c' \\n 訓練\n" + strings.Repeat("x", 9000)
+	file := filepath.Join(t.TempDir(), "answer.md")
+	if err := os.WriteFile(file, []byte("\n"+answer+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := func(args ...string) (env output.Envelope, code int) {
+		t.Run("report", func(t *testing.T) {
+			t.Setenv("PAIRMUX_OWNER_SOCKET", e.socket)
+			t.Setenv("PAIRMUX_NAME", "w")
+			env, code = pmx(t, e, append([]string{"report"}, args...)...)
+		})
+		return env, code
+	}
+	if env, code := report("--file", file); code != 0 {
+		t.Fatalf("report --file: code=%d env=%+v", code, env)
+	}
+	env, code := pmx(t, e, "wait", "w", "--note", "--timeout", "10s")
+	if code != 0 || env.Status != "note" || env.Output != answer {
+		t.Fatalf("wait --note: code=%d status=%s output=%.80q", code, env.Status, env.Output)
+	}
+	// --until passes over the notes of others, those there and those to come.
+	if env, _ := pmx(t, e, "wait", "w", "--note", "--until", "^OTHER", "--timeout", "1s"); env.Status != "timeout" || !strings.Contains(strings.Join(env.Next, " "), "--until") {
+		t.Errorf("wait --note --until without a match: %+v", env)
+	}
+	waiting := pmxAsync(t, e, "wait", "w", "--note", "--until", "^OTHER", "--timeout", "30s")
+	pmx(t, e, "note", "w", "no OTHER one")
+	pmx(t, e, "note", "w", "OTHER one")
+	if env, _ := waiting(); env.Output != "OTHER one" {
+		t.Errorf("wait --note --until: %+v", env)
+	}
+	empty := filepath.Join(t.TempDir(), "empty")
+	_ = os.WriteFile(empty, []byte(" \n"), 0o600)
+	for _, args := range [][]string{{"--file", empty}, {"--file", file, "more"}, {"--file", file + ".none"}} {
+		env, code := report(args...)
+		if code == 0 || env.Error == nil || env.Error.Code != "E_BAD_ARGS" {
+			t.Errorf("report %v: code=%d env=%+v", args, code, env)
+		}
+	}
+}
+
 // TestAskWithoutHooks: with no hooks there is no turn end to wait for. ask
 // says so and falls back to the screen going quiet.
 func TestAskWithoutHooks(t *testing.T) {

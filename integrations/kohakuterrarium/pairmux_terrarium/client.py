@@ -8,15 +8,18 @@ is needed, and pairmux itself decides what the creature may reach.
 import asyncio
 import json
 import os
+import re
 import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from kohakuterrarium.mcp.entry.server import MCPServerConfig
 
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+# The first version whose ``report`` takes a file.
+REPORTS_FILES = (1, 21)
 _TOO_OLD = "this needs pairmux 1.20.0 or newer: the user can run `pairmux update`"
 
 
@@ -35,9 +38,30 @@ class Pairmux:
     command: tuple[str, ...]
     env: Mapping[str, str]
 
-    async def ask(self, *args: str) -> dict[str, Any]:
+    def finds(self, program: str) -> str | None:
+        """Where a program is that a terminal of this client would start by name."""
+        return shutil.which(program, path=self.env.get("PATH"))
+
+    async def version(self) -> tuple[int, ...]:
+        """The version of pairmux, or nothing for one that was built by hand."""
+        program = self.finds(self.command[0])
+        if program is None:
+            raise PairmuxError(f"the program {self.command[0]} was not found")
+        process = await asyncio.create_subprocess_exec(
+            program,
+            "version",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            env=dict(self.env),
+            creationflags=_NO_WINDOW,
+        )
+        said, _ = await process.communicate()
+        found = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", said.decode().strip())
+        return tuple(int(one) for one in found.groups()) if found else ()
+
+    async def ask(self, *args: str, stdin: str | None = None) -> dict[str, Any]:
         """Run one pairmux command as the creature. The program ends with this call."""
-        program = shutil.which(self.command[0], path=self.env.get("PATH"))
+        program = self.finds(self.command[0])
         if program is None:
             raise PairmuxError(f"the program {self.command[0]} was not found")
         try:
@@ -46,7 +70,9 @@ class Pairmux:
                 *self.command[1:],
                 "--",
                 *args,
-                stdin=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.DEVNULL
+                if stdin is None
+                else asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=dict(self.env),
@@ -55,7 +81,9 @@ class Pairmux:
         except (OSError, ValueError) as exc:
             raise PairmuxError(f"{program} did not start: {exc}") from exc
         try:
-            out, err = await process.communicate()
+            out, err = await process.communicate(
+                None if stdin is None else stdin.encode(errors="replace")
+            )
         finally:
             if process.returncode is None:
                 process.kill()
@@ -84,6 +112,16 @@ def _own_environment(own: Mapping[str, str]) -> dict[str, str]:
     except ImportError:
         return {**os.environ, **own}
     return server_environment(dict(own))
+
+
+def own_environment(names: Iterable[str] = ()) -> dict[str, str]:
+    """What KT gives a program of the user, and the variables named here as well.
+
+    Blocking: KT may look up the environment of the user's shell.
+    """
+    return _own_environment(
+        {name: os.environ[name] for name in names if name in os.environ}
+    )
 
 
 def _serves(server: Any) -> bool:

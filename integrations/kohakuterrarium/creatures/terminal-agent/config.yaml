@@ -1,0 +1,10 @@
+name: terminal-agent
+description: A coding agent in a pairmux terminal, with its own model and sign-in.
+system_prompt_file: prompts/system.md
+
+controller:
+  llm: pairmux-agent/opencode
+  # Another agent, or one that all-code starts with a provider of your choice:
+  # llm: pairmux-agent/any
+  # extra_body:
+  #   program: [alc, opencode]

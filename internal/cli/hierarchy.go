@@ -346,11 +346,13 @@ func (c *Ctx) rewriteCommand(line string) string {
 // can do there is talk about itself.
 func (c *Ctx) cmdReport(args []string) int {
 	const usageLine = reportUsage
-	pos, err := parseFlags(args, flagSpec{})
+	var file string
+	seen := map[string]bool{}
+	pos, err := parseFlags(args, flagSpec{vals: map[string]*string{"file": &file}, seen: seen})
 	if err != nil {
 		return c.usage(usageLine, err.Error())
 	}
-	if len(pos) == 0 {
+	if len(pos) == 0 && !seen["file"] {
 		return c.usage(usageLine, `pairmux report "tests pass; ready for review"`)
 	}
 	owner, name := os.Getenv(OwnerSocketEnv), os.Getenv(NameEnv)
@@ -362,6 +364,25 @@ func (c *Ctx) cmdReport(args []string) int {
 	c.Mux = c.layer(owner)
 	if rc, rejected := c.rejectInvalidSocket(); rejected {
 		return rc
+	}
+	if seen["file"] {
+		if len(pos) != 0 {
+			return c.fail(output.CodeBadArgs, "give the report as arguments or with --file, not both",
+				"pairmux report --file answer.md")
+		}
+		text, err := readMessage(file)
+		if err != nil {
+			return c.fail(output.CodeBadArgs, "read the report: "+err.Error(), "pairmux report --file answer.md")
+		}
+		text = strings.TrimSpace(text)
+		switch {
+		case text == "":
+			return c.fail(output.CodeBadArgs, "the report is empty", "pairmux report --file answer.md")
+		case len(text) > maxTellBytes:
+			return c.fail(output.CodeBadArgs, fmt.Sprintf("the report is over %d bytes", maxTellBytes),
+				"leave the detail in a file the owner can read, and report its path")
+		}
+		pos = []string{text}
 	}
 	c.reporting = true
 	return c.cmdNote(append([]string{"--", name}, pos...))

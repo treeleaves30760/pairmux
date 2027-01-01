@@ -39,6 +39,27 @@ func TestApprovalNextCmdIDFailure(t *testing.T) {
 	}
 }
 
+// An agent that waits for the decision on its own request has to find the note
+// of a delivery that failed, as it finds a denial.
+func TestFailedDeliveryNamesItsRequest(t *testing.T) {
+	var buf bytes.Buffer
+	c, _, j := auditTerminal(t, &buf)
+	req := &approval.Request{ID: "held", Kind: approval.KindSend, Command: "hi", PaneID: "%0"}
+	c.approvalDeliveryError("t", j, req, errors.New("the pane went away"))
+	evs, err := j.Events()
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, ok := latestUnseenNoteEvent(evs)
+	if !ok {
+		t.Fatalf("no note in %+v", evs)
+	}
+	e := noteEnvelope(&waitTarget{name: "t"}, note, false)
+	if e.Status != "note" || e.Approval == nil || e.Approval.ID != "held" {
+		t.Errorf("the note of the failed delivery: %+v", e)
+	}
+}
+
 func TestRunApprovalFormatCharacters(t *testing.T) {
 	const raw = "echo \u202eX\u2066Y\u200b\ufeff\U000e0061"
 	const shown = `echo \u202eX\u2066Y\u200b\ufeff\U000e0061`
