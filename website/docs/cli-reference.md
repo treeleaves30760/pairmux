@@ -62,6 +62,7 @@ Check its `status` and look for `error` to identify a failure on that terminal.
 | `mode` | string | Stored completion-detection mode: `hooks` or `sentinel`. `hooks-no-C` is a `doctor` diagnostic tier, not an envelope mode. |
 | `exit_code` | int | The command's exit code (`run` and `wait --done`, on `done`; v1.18.0+ `log --cmd`, once the command's end is recorded). |
 | `cmd_id` | int | v1.18.0+: the command's number on that terminal, on `run` (`done`, `running`, `awaiting-input`), `wait --done` and `log --cmd`; on `E_BUSY` it is the command that holds the terminal. See [After a timeout](#after-a-timeout-whose-output-is-it). |
+| `after` | int | v1.20.0+: on `pattern-found` from `wait --done --cmd ID --pattern RE`, the position for `--after`, to go on after this match. |
 | `duration_ms` | int | Command duration on `done`, or turn duration when the agent CLI reported its start (v1.12.0+). |
 | `until` | string | v1.14.0+: `"matched"` or `"unmatched"` on a `turn-end` reply or gather row when `--until` was given; omitted otherwise. |
 | `agent` | object | v1.12.0+. On recognised programs, `new`, `tell` and `ls` rows identify the `tool`, `hooks` and optional `state`. See [Agent hooks](#agent-hooks). |
@@ -688,7 +689,7 @@ hooks keep the event without the message, prompt text or file.
 Block until the terminal satisfies a condition. It takes no lock and (v1.8.0+) records only the end of a command whose completion it reports, so a human and an agent can both wait on the same terminal. Name several terminals in one layer with spaces or commas. By default the first to satisfy a condition ends the wait and the reply names it.
 
 ```text
-pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done [--cmd ID]] [--human] [--notify] [--timeout 300s]
+pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done [--cmd ID [--after N]]] [--human] [--notify] [--timeout 300s]
 ```
 
 - `--all` — v1.13.0+. Gather at least two distinct terminals under one deadline.
@@ -774,7 +775,7 @@ pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--sta
 - `--ignore RE` — v1.8.0+: with `--stable`, delete every match of the RE2 regex from every row before
   comparing (`--ignore '[0-9]+'` ignores changing numbers such as a clock).
 - `--pattern RE` — resolve when output appended **after this wait starts** matches the RE2 regex `RE`.
-  Existing journal content never satisfies a new pattern wait.
+  Existing journal content never satisfies a new pattern wait, except with `--done --cmd ID`.
 - `--note` — resolve with `status: note` on a new or unseen note. Use this for a worker's
   unsolicited `report` or a human's `note`. A prompt alone leaves the wait running. To collect
   an agent's answer to a task, use `--turn`.
@@ -782,8 +783,14 @@ pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--sta
   the pending command this is plain `--done`. If `ID` has already ended, the reply comes at once with
   its recorded `exit_code`, `duration_ms` and output, and it does not consume or disturb a different
   pending command; asking again returns the same result. An id the terminal never had is `E_BAD_ARGS`.
-  `--cmd` without `--done`, or combined with anything but `--timeout`, or with several names, is a
-  usage error (exit 2).
+  `--cmd` without `--done`, or with several names, is a usage error (exit 2). v1.20.0+: `--pattern`
+  and `--stable` can go with it (before, only `--timeout`). `--pattern` then searches all of that
+  command's output, including what it printed before this wait, but not the command line itself. Once
+  the command has ended the reply is `done`, whether a line matched or not. A `pattern-found` reply
+  has `after`, and `next` has the wait that goes on from there.
+- `--after N` — v1.20.0+, with `--cmd` and `--pattern`: search only what follows position `N`, the
+  `after` of an earlier `pattern-found` reply. Each match is then reported once, and none is missed
+  between two waits. For a line that was still being written, the next wait sees the rest of it.
 - `--done` — resolve with `status: done` and the `exit_code` (and, v1.18.0+, `cmd_id` when the command had
   started before the wait) when the running command finishes, or
   when the next one does if the terminal is idle. v1.8.0+: a command that `run` reported as `running`

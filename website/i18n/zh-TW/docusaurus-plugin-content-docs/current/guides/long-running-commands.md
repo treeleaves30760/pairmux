@@ -102,8 +102,8 @@ pairmux --json log web --grep "listening on 127"
 搜尋紀錄時就可能先比對到指令本身。
 
 如果紀錄裡沒找到，再用 `wait --pattern` 等下一次出現。讀完紀錄到開始等待之間，
-那一行也可能剛好出現。要完全消除這段空檔，得請另一個 agent 或行程在觸發輸出之前就開始等。
-如果等待逾時，請再搜尋一次完整紀錄。
+那一行也可能剛好出現。要完全消除這段空檔，請加上 `--done --cmd ID`，`ID` 是 `run` 回覆裡的 `cmd_id`
+（v1.20.0 起）。這樣會搜尋那個指令印過的所有內容，包括開始等待之前的。
 
 `--pattern` 用 RE2 正規表示式比對整理過的輸出（已移除 ANSI 控制碼），例如
 `error|panic|listening` 能比對其中任一字串。練習完記得清掉持續執行的範例。
@@ -120,8 +120,10 @@ pairmux --json kill web
 ```bash
 pairmux --json new --name train
 pairmux --json run train "python train.py" --timeout 30s
-pairmux --json wait train --done --pattern 'Traceback|out of memory|loss=nan' --stable 600000 --timeout 12h
+pairmux --json wait train --done --cmd 1 --pattern 'Traceback|out of memory|loss=nan' --stable 600000 --timeout 12h
 ```
+
+`1` 是 `run` 回覆裡的 `cmd_id`。`--cmd` 要搭配 `--pattern` 或 `--stable` 使用，需要 v1.20.0。
 
 | `status` | 發生了什麼 | 該做什麼 |
 | --- | --- | --- |
@@ -134,8 +136,8 @@ pairmux --json wait train --done --pattern 'Traceback|out of memory|loss=nan' --
 `--stable` 的時間要比這份工作正常情況下最安靜的一段還長，例如不印任何東西的評估階段。會動的進度條
 或時鐘都算有變化。
 
-`--pattern` 只看這次等待開始之後的輸出。重新等待時，也要搜尋先前的內容：
-`pairmux log train --grep 'Traceback|out of memory|loss=nan'`。
+加上 `--cmd` 後，`--pattern` 也會看開始等待之前印出的內容，所以沒有人在等的期間也不會漏掉。
+如果某次符合的內容你看過後決定不處理，就用 `next` 裡的指令繼續等；其中的 `--after` 會略過已經看過的部分。
 
 工作屬於終端機，不屬於啟動它的 agent。agent 重新啟動時工作會繼續跑，之後任何一個 session 都能接著等。
 但重新開機後工作不會留下來，所以程式要自己存 checkpoint。

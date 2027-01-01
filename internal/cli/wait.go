@@ -178,13 +178,13 @@ type waitTarget struct {
 func (c *Ctx) cmdWait(args []string) int {
 	const usageLine = waitUsage
 
-	var idleS, patternS, timeoutS, stableS, ignoreRowsS, ignoreS, untilS, cmdS string
+	var idleS, patternS, timeoutS, stableS, ignoreRowsS, ignoreS, untilS, cmdS, afterS string
 	var human, notifyHuman, doneFlag, noteFlag, turnFlag, all bool
 	seen := map[string]bool{}
 	pos, err := parseFlags(args, flagSpec{
 		bools: map[string]*bool{"human": &human, "notify": &notifyHuman, "done": &doneFlag, "note": &noteFlag, "turn": &turnFlag, "all": &all},
 		vals: map[string]*string{"idle": &idleS, "pattern": &patternS, "timeout": &timeoutS,
-			"stable": &stableS, "ignore-rows": &ignoreRowsS, "ignore": &ignoreS, "until": &untilS, "cmd": &cmdS},
+			"stable": &stableS, "ignore-rows": &ignoreRowsS, "ignore": &ignoreS, "until": &untilS, "cmd": &cmdS, "after": &afterS},
 		seen: seen,
 	})
 	if err != nil {
@@ -207,10 +207,21 @@ func (c *Ctx) cmdWait(args []string) int {
 			return c.usage(usageLine, "--cmd needs --done: pairmux wait "+names[0]+" --done --cmd "+cmdS)
 		}
 		if len(names) != 1 || all || human || notifyHuman || noteFlag || turnFlag || seen["until"] ||
-			seen["idle"] || seen["pattern"] || seen["stable"] || seen["ignore"] || seen["ignore-rows"] {
-			return c.usage(usageLine, "--cmd takes one terminal and only --done and --timeout")
+			seen["idle"] {
+			return c.usage(usageLine, "--cmd takes one terminal and only --done, --pattern, --stable and --timeout")
 		}
 		wantCmd = id
+	}
+	var after int64
+	if seen["after"] {
+		n, err := strconv.ParseInt(afterS, 10, 64)
+		if err != nil || n < 1 {
+			return c.usage(usageLine, "bad --after (the after of a pattern-found reply): "+afterS)
+		}
+		if wantCmd == 0 || !seen["pattern"] {
+			return c.usage(usageLine, "--after needs --cmd and --pattern")
+		}
+		after = n
 	}
 	var untilRE *regexp.Regexp
 	if seen["until"] {
@@ -290,6 +301,16 @@ func (c *Ctx) cmdWait(args []string) int {
 			if rc, answered := c.answerOwnCmd(t, wantCmd); answered {
 				return rc
 			}
+			// The command is known, so its output is searched from the first
+			// line: a match printed before this wait, or between two of them,
+			// is found like a later one.
+			t.pattern = patternWatch{off: t.completionFrom, echo: t.completionEcho, exact: true}
+			if at, ok := detect.OutputStart(t.j, t.completionFrom); ok && t.term.Mode == core.ModeHooks {
+				t.pattern = patternWatch{off: at, exact: true}
+			}
+			if after > t.completionFrom {
+				t.pattern = patternWatch{off: after, exact: true}
+			}
 		}
 		if t.term.Meta.NoLog && (seen["pattern"] || waitIdle) {
 			return c.fail(output.CodeBadArgs,
@@ -311,9 +332,19 @@ func (c *Ctx) cmdWait(args []string) int {
 	if wantCmd > 0 {
 		retry = append(retry, "--cmd", strconv.Itoa(wantCmd))
 	}
+	retryAfter := func(off int64) []string {
+		flags := append(slices.Clone(retry), stableRetryFlags(seen, stableS, ignoreRowsS, ignoreS)...)
+		if off > 0 {
+			flags = append(flags, "--after", strconv.FormatInt(off, 10))
+		}
+		return flags
+	}
 	var extraNext []string
 	var summoned *summons
 	finish := func(t *waitTarget, e output.Envelope) int {
+		if e.After > 0 {
+			e.Next = append(e.Next, waitRetryHint(names, retryAfter(e.After), timeout)+"   # go on after this match")
+		}
 		// One of several agents answered: the wait for the rest is this
 		// one's name dropped, which is otherwise the caller's to work out
 		// (the turn it just read stays unanswered until it sends again, so
@@ -340,8 +371,7 @@ func (c *Ctx) cmdWait(args []string) int {
 	// it from the parsed flags: a hint that dropped --human turned the retry into
 	// a plain idle wait, which at the handoff prompt returns instantly and puts
 	// the agent straight back where it started.
-	retryHint := waitRetryHint(names, append(retry,
-		stableRetryFlags(seen, stableS, ignoreRowsS, ignoreS)...), retryTimeout(timeout, human)) +
+	retryHint := waitRetryHint(names, retryAfter(after), retryTimeout(timeout, human)) +
 		retryNote(human, notifyHuman)
 
 	// A note the human already left and the driver has yet to answer
@@ -861,9 +891,15 @@ func (c *Ctx) answerOwnCmd(t *waitTarget, id int) (rc int, answered bool) {
 // terminal. done reports that the wait is over and env is its result; failed
 // reports an error that must abort the whole wait with rc.
 func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envelope, done bool, rc int, failed bool) {
-	if spec.patternRE != nil {
+	// With --cmd the end of the command is the news, and its exit code says more
+	// than a match in its last lines.
+	if spec.patternRE != nil && (!t.pattern.exact || t.completionHit == nil) {
 		if hit, ok := t.pattern.poll(t.j, spec.patternRE); ok {
-			return output.Envelope{Status: "pattern-found", Output: hit, Next: []string{t.peekHint}}, true, 0, false
+			env := output.Envelope{Status: "pattern-found", Output: hit, Next: []string{t.peekHint}}
+			if t.pattern.exact {
+				env.After, env.CmdID = t.pattern.off, t.completionCmd
+			}
+			return env, true, 0, false
 		}
 	}
 	if spec.turn && t.turn {
@@ -1434,6 +1470,14 @@ type patternWatch struct {
 	off    int64
 	text   shape.Stream
 	before []string // up to two complete lines before the next one
+
+	// exact: off is left right after the line that matched, so that another
+	// wait can go on from there.
+	exact bool
+	// echo is the command line to leave out of the search when off is where the
+	// command was typed. lead holds the first lines until it can be told apart.
+	echo string
+	lead []string
 }
 
 // poll reads what is new and returns the first line matching re, with up to
@@ -1455,25 +1499,96 @@ func (w *patternWatch) poll(j *journal.Journal, re *regexp.Regexp) (string, bool
 	block := make([]byte, min(r.Len(), 1<<20))
 	for {
 		n, err := io.ReadFull(r, block)
-		w.off += int64(n)
-		for _, line := range w.text.Add(block[:n]) {
-			if re.MatchString(line) {
-				return strings.Join(append(w.before, line), "\n"), true
-			}
-			w.before = lastTwo(append(w.before, line))
+		if hit, ok := w.take(block[:n], re); ok {
+			return hit, true
 		}
 		if err != nil {
 			break
 		}
 	}
-	before := slices.Clone(w.before)
-	for _, line := range w.text.Rest() {
+	if w.echo != "" && len(w.lead) == 0 {
+		return "", false // perhaps the command line, half written
+	}
+	return w.match(w.text.Rest(), re, false)
+}
+
+// take reads one block. Where the place of a match matters, a block that has
+// one is read again line by line; nearly all have none.
+func (w *patternWatch) take(block []byte, re *regexp.Regexp) (string, bool) {
+	if !w.exact {
+		w.off += int64(len(block))
+		return w.match(w.text.Add(block), re, true)
+	}
+	if w.echo == "" {
+		saved, before := w.text.Clone(), slices.Clone(w.before)
+		if _, ok := w.match(w.text.Add(block), re, true); !ok {
+			w.off += int64(len(block))
+			return "", false
+		}
+		w.text, w.before = saved, before
+	}
+	for len(block) > 0 {
+		n := bytes.IndexByte(block, '\n') + 1
+		if n == 0 {
+			n = len(block)
+		}
+		w.off += int64(n)
+		if hit, ok := w.match(w.text.Add(block[:n]), re, true); ok {
+			return hit, true
+		}
+		block = block[n:]
+	}
+	return "", false
+}
+
+// match looks for re in lines. complete lines become context for later ones.
+func (w *patternWatch) match(lines []string, re *regexp.Regexp, complete bool) (string, bool) {
+	before := w.before
+	if !complete {
+		before = slices.Clone(before)
+	}
+	for _, line := range lines {
+		if w.echo != "" {
+			if w.echoed(line, complete) {
+				continue
+			}
+		}
 		if re.MatchString(line) {
 			return strings.Join(append(before, line), "\n"), true
 		}
 		before = lastTwo(append(before, line))
 	}
+	if complete {
+		w.before = before
+	}
 	return "", false
+}
+
+// minWrappedEcho is how much of the command line's beginning a line must end
+// with to be taken for the first part of a wrapped echo.
+const minWrappedEcho = 16
+
+// echoed reports whether line, one of the first after the command was typed, is
+// still the command line as the terminal shows it.
+func (w *patternWatch) echoed(line string, complete bool) bool {
+	lead := append(slices.Clone(w.lead), line)
+	if complete {
+		w.lead = lead
+	}
+	text := strings.TrimSpace(strings.Join(lead, ""))
+	if text == "" || shape.DropEchoedCommand(strings.Join(lead, "\n"), w.echo) == "" {
+		return true
+	}
+	// A command line wider than the terminal: so far it is the beginning of it.
+	for k := len(w.echo); k >= minWrappedEcho; k-- {
+		if strings.HasSuffix(text, strings.TrimSpace(w.echo[:k])) {
+			return true
+		}
+	}
+	if complete {
+		w.echo, w.lead = "", nil
+	}
+	return false
 }
 
 func lastTwo(lines []string) []string { return lines[max(0, len(lines)-2):] }

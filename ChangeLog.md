@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **One wait for a job that runs for hours, with nothing missed.** `wait NAME --done --cmd ID` now
+  also takes `--pattern` and `--stable`. The pattern is searched in everything command `ID` has
+  printed, before the wait too, but not in the command line itself. A `pattern-found` reply has
+  `after`; `--after N` goes on from there, so each match is reported once. Over MCP, `pairmux_wait`
+  has `command_id` and `after`.
+
 ## [1.19.0] - 2027-01-01
 
 For jobs that run for hours, and for agent frameworks that start pairmux over MCP. A job's log can

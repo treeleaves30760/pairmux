@@ -19,7 +19,7 @@ import (
 const (
 	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--hold-output] [--no-agent-hooks | --agent-hooks] [--cmd "..." | -- <program> [args...]]`
 	runUsage     = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
-	waitUsage    = `pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done [--cmd ID]] [--notify] [--timeout 300s]`
+	waitUsage    = `pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done [--cmd ID [--after N]]] [--notify] [--timeout 300s]`
 	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter] | --hex HEX..."
 	logUsage     = "pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]"
 	lsUsage      = "pairmux ls [--tree] [--plain]"
@@ -132,7 +132,8 @@ var commandHelp = map[string]*cmdHelp{
 			hf("note", "", "a note arrives (another agent's report, or a human's note)"),
 			hf("human", "", "hand-off: a note or a decision on a held command, the prompt answered,\nor the command done"),
 			hf("done", "", "the running (or next) command finishes; returns its exit code and cmd_id"),
-			hf("cmd", "ID", "with --done: wait for command ID (the cmd_id of a run reply). One that has\nalready ended returns its recorded exit code and output at once and leaves\nany other pending command alone. An id this terminal never had is an error"),
+			hf("cmd", "ID", "with --done: wait for command ID (the cmd_id of a run reply). One that has\nalready ended returns its recorded exit code and output at once and leaves\nany other pending command alone. An id this terminal never had is an error.\nWith --pattern the whole output of command ID is searched, also what it printed\nbefore this wait"),
+			hf("after", "N", "with --cmd and --pattern: search only what follows N, the after of an\nearlier pattern-found reply"),
 			hf("notify", "", "summon the human: a desktop notification plus `pairmux notify` targets"),
 			hf("timeout", "D", "overall deadline (Go duration; default 300s)"),
 		}},

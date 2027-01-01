@@ -129,7 +129,7 @@ then a safe `peek` or bounded `--idle`/`--stable`/future-pattern/note waits, nev
 8. **Recover hung commands in place.** Shell: `pairmux send <name> --key C-c`, then `pairmux wait <name> --idle 800`; confirm `idle`
    before the next `run`. A program stays a program after Ctrl-C (`send`/`peek`). `kill` destroys the terminal: a last resort, only if a fresh one is acceptable.
 9. **Pattern waits observe future output only.** If readiness may have appeared during `run` or `new --cmd`,
-   use `peek`/`log --grep`; never wait for a past line. Inspect returned output first. Arm `--pattern` before an event you still expect; it does not replay history.
+   use `peek`/`log --grep`; never wait for a past line. Inspect returned output first. Arm `--pattern` before an event you still expect; it does not replay history (v1.20.0+: with `--done --cmd <id>` it searches all that command printed).
 10. **A held command is the human's decision — never route around it.** `pending-approval` (with an
    `approval` object) means nothing ran: the human's policy holds it. Do NOT retry, rephrase or split it,
    or run it another way (your own shell tool, a script, `send`); block with the `wait <name> --human
@@ -200,7 +200,7 @@ pairmux peek repl
 |---------|---------|
 | `new [--name N] [--cwd D] [--size COLSxROWS] [--cmd "..."]` | shell, or known program entrypoint (tall `--size` for agent UIs) |
 | `run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]` | shell command; block until done/input/timeout |
-| `wait <name>[,<name>...] [--all] [--done [--cmd ID]] [--turn [--until RE]] [--idle MS] [--stable MS] [--pattern RE] [--note] [--human] [--notify] [--timeout 300s]` | first wins by default, `--all` gathers turns or completions |
+| `wait <name>[,<name>...] [--all] [--done [--cmd ID [--after N]]] [--turn [--until RE]] [--idle MS] [--stable MS] [--pattern RE] [--note] [--human] [--notify] [--timeout 300s]` | first wins by default, `--all` gathers turns or completions |
 | `peek <name> [--screen \| --diff \| --tail N]` | recent output/current screen/changed rows + derived state |
 | `send <name> [--text S] [--key K ...] [--enter]` | literal text / named keys to the current program |
 | `ask a,b "<msg>" [--until RE] [--timeout 300s]` · `tell a,b "<msg>" [--steer]` (`--file F` for long text) | message one or more agents. `ask` waits for answers, `tell` returns delivery outcomes |

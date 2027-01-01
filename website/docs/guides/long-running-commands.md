@@ -107,8 +107,8 @@ line. Otherwise a journal search can match the command itself before the service
 readiness output.
 
 If history has no match, arm `wait --pattern` for a future occurrence. A line can arrive between a
-history read and a later wait; strict gap-free monitoring requires another agent or process to start
-the waiter before the action that emits the line. After a wait timeout, search the complete log again.
+history read and a later wait. To leave no gap, add `--done --cmd ID` with the `cmd_id` of the `run`
+reply (v1.20.0+): the wait then searches everything that command has printed, before the wait too.
 
 `--pattern` is an RE2 regex matched against shaped output (ANSI stripped), so
 `error|panic|listening` all work. Clean up the persistent demo when finished:
@@ -125,8 +125,11 @@ on? Arm every condition in a single `wait`. The first one to come true ends it:
 ```bash
 pairmux --json new --name train
 pairmux --json run train "python train.py" --timeout 30s
-pairmux --json wait train --done --pattern 'Traceback|out of memory|loss=nan' --stable 600000 --timeout 12h
+pairmux --json wait train --done --cmd 1 --pattern 'Traceback|out of memory|loss=nan' --stable 600000 --timeout 12h
 ```
+
+`1` is the `cmd_id` in the reply of `run`. `--cmd` together with `--pattern` or `--stable` needs
+v1.20.0.
 
 | `status` | What happened | What to do |
 | --- | --- | --- |
@@ -139,8 +142,9 @@ pairmux --json wait train --done --pattern 'Traceback|out of memory|loss=nan' --
 Choose a `--stable` window longer than the job's quietest healthy stretch, such as an evaluation that
 prints nothing. A progress bar or a clock that keeps moving counts as a change.
 
-`--pattern` sees only output written after that wait began. When you start a new wait, also search
-what came before it: `pairmux log train --grep 'Traceback|out of memory|loss=nan'`.
+With `--cmd`, `--pattern` also sees what the job printed before the wait began, so nothing is missed
+while nobody was waiting. After a match you decided to accept, go on with the wait in `next`: its
+`--after` skips what you have read.
 
 The job belongs to the terminal, not to the agent that started it. It goes on when the agent
 restarts, and any later session can take up the same wait. It does not survive a reboot, so let the

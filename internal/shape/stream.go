@@ -64,6 +64,13 @@ func (s *Stream) Add(chunk []byte) []string {
 // is usually one line; more output can still change it.
 func (s *Stream) Rest() []string { return splitShaped(s.buf) }
 
+// Clone returns a copy that takes further output on its own.
+func (s *Stream) Clone() Stream {
+	c := *s
+	c.buf = slices.Clone(s.buf)
+	return c
+}
+
 func splitShaped(raw []byte) []string {
 	return strings.Split(string(StripANSI(CollapseCR(raw))), "\n")
 }
