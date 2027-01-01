@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +85,7 @@ type waitTarget struct {
 	row  *output.Envelope // this terminal's slot in a gather, nil for first-wins
 
 	baseSize   int64
+	pattern    patternWatch // --pattern, from baseSize on
 	baseEvents int
 
 	// completion: --done, and --human's fallback for a prompt whose program
@@ -639,9 +642,11 @@ func (c *Ctx) armResolved(term *state.Terminal, human, doneFlag, waitNote bool, 
 		return nil, c.fail(output.CodeInternal, err.Error(), ""), true
 	}
 
+	size := j.Size()
 	t = &waitTarget{
 		name: name, term: term, j: j,
-		baseSize:  j.Size(),
+		baseSize:  size,
+		pattern:   patternWatch{off: size},
 		peekHint:  fmt.Sprintf("pairmux peek %s", name),
 		passedIdx: -1,
 	}
@@ -857,10 +862,8 @@ func (c *Ctx) answerOwnCmd(t *waitTarget, id int) (rc int, answered bool) {
 // reports an error that must abort the whole wait with rc.
 func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envelope, done bool, rc int, failed bool) {
 	if spec.patternRE != nil {
-		if data, err := t.j.ReadRange(t.baseSize, -1); err == nil && len(data) > 0 {
-			if hit, ok := matchShapedPattern(data, spec.patternRE); ok {
-				return output.Envelope{Status: "pattern-found", Output: hit, Next: []string{t.peekHint}}, true, 0, false
-			}
+		if hit, ok := t.pattern.poll(t.j, spec.patternRE); ok {
+			return output.Envelope{Status: "pattern-found", Output: hit, Next: []string{t.peekHint}}, true, 0, false
 		}
 	}
 	if spec.turn && t.turn {
@@ -1417,8 +1420,7 @@ func completionEnvelope(j *journal.Journal, res detect.RunResult, from int64, ec
 	if !reveal {
 		return env
 	}
-	raw, _ := j.ReadRange(from, res.MarkStart)
-	body, omitted := lastLines(cleanNoTrunc(raw, echo), 20)
+	body, omitted := shapedTail(j, from, res.MarkStart, echo, 20)
 	env.Output = body
 	if omitted > 0 {
 		env.Truncated = &output.TruncInfo{OmittedLines: omitted, GetFull: getFull}
@@ -1426,23 +1428,52 @@ func completionEnvelope(j *journal.Journal, res detect.RunResult, from int64, ec
 	return env
 }
 
-// matchShapedPattern shapes raw journal bytes (CR resolution + ANSI strip) and
-// returns the first line matching re, prefixed with up to two preceding lines
-// of context. Pure: unit-tested directly.
-func matchShapedPattern(raw []byte, re *regexp.Regexp) (string, bool) {
-	shaped := string(shape.StripANSI(shape.CollapseCR(raw)))
-	lines := strings.Split(shaped, "\n")
-	for i, line := range lines {
-		if re.MatchString(line) {
-			start := i - 2
-			if start < 0 {
-				start = 0
+// patternWatch looks for a pattern in what raw.log gains, reading each byte
+// once however long the wait lasts.
+type patternWatch struct {
+	off    int64
+	text   shape.Stream
+	before []string // up to two complete lines before the next one
+}
+
+// poll reads what is new and returns the first line matching re, with up to
+// two preceding lines of context. The line still being written counts as it
+// reads now: a prompt or a progress line has no end of its own.
+func (w *patternWatch) poll(j *journal.Journal, re *regexp.Regexp) (string, bool) {
+	size := j.Size()
+	if size <= w.off {
+		return "", false
+	}
+	r, err := j.OpenRange(w.off, size)
+	if err != nil {
+		return "", false
+	}
+	defer r.Close()
+	block := make([]byte, min(r.Len(), 1<<20))
+	for {
+		n, err := io.ReadFull(r, block)
+		w.off += int64(n)
+		for _, line := range w.text.Add(block[:n]) {
+			if re.MatchString(line) {
+				return strings.Join(append(w.before, line), "\n"), true
 			}
-			return strings.Join(lines[start:i+1], "\n"), true
+			w.before = lastTwo(append(w.before, line))
 		}
+		if err != nil {
+			break
+		}
+	}
+	before := slices.Clone(w.before)
+	for _, line := range w.text.Rest() {
+		if re.MatchString(line) {
+			return strings.Join(append(before, line), "\n"), true
+		}
+		before = lastTwo(append(before, line))
 	}
 	return "", false
 }
+
+func lastTwo(lines []string) []string { return lines[max(0, len(lines)-2):] }
 
 // latestUnseenNote returns the text of the last unanswered note.
 func latestUnseenNote(evs []core.Event) (string, bool) {

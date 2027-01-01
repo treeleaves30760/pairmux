@@ -1,0 +1,79 @@
+package detect
+
+import (
+	"os"
+	"sync"
+
+	"github.com/treeleaves30760/pairmux/internal/journal"
+)
+
+// feedBlock is how much of raw.log is in memory at once while it is scanned. A
+// command that runs for hours can leave gigabytes between two reads of it.
+const feedBlock = 1 << 20
+
+// feedNew gives sc everything raw.log has gained past *off, block by block,
+// and calls visit for each mark in order until visit returns true. It moves
+// *off past the blocks it read and reports whether visit ended the scan.
+func feedNew(j *journal.Journal, sc *Scanner, off *int64, visit func(Mark) bool) (bool, error) {
+	size := j.Size()
+	for *off < size {
+		data, err := j.ReadRange(*off, min(size, *off+feedBlock))
+		if err != nil {
+			return false, err
+		}
+		if len(data) == 0 {
+			return false, nil
+		}
+		*off += int64(len(data))
+		for _, m := range sc.Feed(data) {
+			if visit(m) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// markSearch is how far scanForMark has read one journal for one mark.
+type markSearch struct {
+	from  int64
+	want  MarkKind
+	file  os.FileInfo
+	sc    *Scanner
+	off   int64
+	found bool
+}
+
+// markSearches keeps the last search of each journal, by directory, so that a
+// process that asks for a status again and again (events, wait, the TUI) reads
+// only what the command has written since it last asked.
+var markSearches = struct {
+	sync.Mutex
+	m map[string]*markSearch
+}{m: map[string]*markSearch{}}
+
+// scanForMark reports whether a mark of kind want appears in raw.log at or
+// after offset from. It is read-only.
+func scanForMark(j *journal.Journal, from int64, want MarkKind) bool {
+	fi, err := os.Stat(j.RawPath())
+	if err != nil {
+		return false
+	}
+	markSearches.Lock()
+	defer markSearches.Unlock()
+	s := markSearches.m[j.Dir]
+	// A terminal created again under the same name has a new file here.
+	if s == nil || s.from != from || s.want != want || fi.Size() < s.off || !os.SameFile(s.file, fi) {
+		s = &markSearch{from: from, want: want, file: fi, sc: NewScanner(from), off: from}
+		markSearches.m[j.Dir] = s
+	}
+	if !s.found {
+		found, err := feedNew(j, s.sc, &s.off, func(m Mark) bool { return m.Kind == want && m.Start >= from })
+		if err != nil {
+			delete(markSearches.m, j.Dir)
+			return false
+		}
+		s.found = found
+	}
+	return s.found
+}

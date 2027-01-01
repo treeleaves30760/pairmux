@@ -5,6 +5,7 @@
 package detect
 
 import (
+	"bytes"
 	"strconv"
 	"strings"
 
@@ -93,7 +94,16 @@ func NewScanner(base int64) *Scanner {
 // absolute offsets. The input is never modified.
 func (s *Scanner) Feed(chunk []byte) []Mark {
 	var marks []Mark
-	for _, b := range chunk {
+	for i := 0; i < len(chunk); i++ {
+		if s.state == stGround && s.bnd == 0 {
+			n := skippable(chunk[i:])
+			i += n
+			s.pos += int64(n)
+			if i == len(chunk) {
+				break
+			}
+		}
+		b := chunk[i]
 		off := s.pos
 		s.pos++
 
@@ -166,6 +176,27 @@ func (s *Scanner) Feed(chunk []byte) []Mark {
 		}
 	}
 	return marks
+}
+
+// skippable returns how many leading bytes of b a Scanner in its ground state
+// can pass over without looking at them one by one: none of them is an ESC or
+// belongs to a boundary. Program output is nearly all such bytes, and a
+// training run or a build leaves hundreds of megabytes of it.
+func skippable(b []byte) int {
+	const pat = core.SentinelBoundary
+	end := bytes.IndexByte(b, esc)
+	text := b
+	if end >= 0 {
+		text = b[:end]
+	}
+	if i := bytes.Index(text, []byte(pat)); i >= 0 {
+		return i
+	}
+	if end >= 0 {
+		return end
+	}
+	// A boundary can begin in the last bytes and go on in the next chunk.
+	return max(0, len(b)-(len(pat)-1))
 }
 
 // matchBoundary advances the match of core.SentinelBoundary by one ground-state

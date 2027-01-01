@@ -638,8 +638,7 @@ func (c *Ctx) cmdRun(args []string) int {
 
 	fullHint := fmt.Sprintf("pairmux log %s --cmd %d", name, cmdID)
 	if res.Outcome != detect.OutcomeDone {
-		raw, _ := j.ReadRange(sendOffset, res.EndOffset)
-		body, omitted := lastLines(cleanNoTrunc(raw, sent), 20)
+		body, omitted := shapedTail(j, sendOffset, res.EndOffset, sent, 20)
 		env := output.Envelope{
 			Status: "running", Terminal: name, Mode: string(mode), CmdID: cmdID, Output: body,
 			Notes: append(notes, notesArrivedSince(j, baseEvents)...),
@@ -662,8 +661,7 @@ func (c *Ctx) cmdRun(args []string) int {
 	// they must surface in this envelope (and only this one).
 	envNotes := append(notes, notesArrivedSince(j, baseEvents)...)
 	endErr := j.AppendEvent(core.Event{Type: core.EvCmdEnd, CmdID: cmdID, ExitCode: &ec, Offset: res.MarkStart})
-	raw, _ := j.ReadRange(sendOffset, res.MarkStart)
-	text, omitted := shape.Render(raw, sent, head, tail)
+	text, omitted := shapedRange(j, sendOffset, res.MarkStart, sent, head, tail)
 	env := output.Envelope{
 		Status: "done", Terminal: name, Mode: string(mode), CmdID: cmdID,
 		ExitCode: &ec, DurationMS: &dur, Output: text, Notes: envNotes,

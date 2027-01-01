@@ -413,35 +413,35 @@ func waitCompletionCorrelated(j *journal.Journal, from int64, timeout, poll time
 	var graceUntil time.Time
 
 	for {
-		if size := j.Size(); size > off {
-			data, err := j.ReadRange(off, size)
-			if err != nil {
-				return RunResult{}, fmt.Errorf("detect: wait correlated: %w", err)
+		var res RunResult
+		done, err := feedNew(j, sc, &off, func(m Mark) bool {
+			if m.Start < from {
+				return false
 			}
-			if len(data) > 0 {
-				off += int64(len(data))
-				for _, m := range sc.Feed(data) {
-					if m.Start < from {
-						continue
-					}
-					switch m.Kind {
-					case MarkC:
-						if !seenC {
-							seenC = true
-							heldD = nil // any held D preceded C in the stream: it was a stray
-						}
-					case MarkD:
-						if seenC {
-							return doneResult(m), nil
-						}
-						if heldD == nil {
-							d := m
-							heldD = &d
-							graceUntil = time.Now().Add(graceNoC)
-						}
-					}
+			switch m.Kind {
+			case MarkC:
+				if !seenC {
+					seenC = true
+					heldD = nil // any held D preceded C in the stream: it was a stray
+				}
+			case MarkD:
+				if seenC {
+					res = doneResult(m)
+					return true
+				}
+				if heldD == nil {
+					d := m
+					heldD = &d
+					graceUntil = time.Now().Add(graceNoC)
 				}
 			}
+			return false
+		})
+		if err != nil {
+			return RunResult{}, fmt.Errorf("detect: wait correlated: %w", err)
+		}
+		if done {
+			return res, nil
 		}
 
 		now := time.Now()

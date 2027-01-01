@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/journal"
 	"github.com/treeleaves30760/pairmux/internal/output"
+	"github.com/treeleaves30760/pairmux/internal/shape"
 	"github.com/treeleaves30760/pairmux/internal/shellhooks"
 	"github.com/treeleaves30760/pairmux/internal/state"
 )
@@ -94,17 +96,6 @@ func (c *Ctx) cmdLog(args []string) int {
 	return c.emit(env)
 }
 
-// shapedJournal returns the cleaned complete journal. Explicit log selectors
-// opt into this potentially large read; bounded peek/default-log views use
-// TailBytes instead.
-func shapedJournal(j *journal.Journal) (string, error) {
-	raw, err := j.ReadRange(0, -1)
-	if err != nil {
-		return "", err
-	}
-	return cleanNoTrunc(raw, ""), nil
-}
-
 // logGrep emits every shaped-journal line matching pattern, each prefixed with
 // its 1-based line number.
 func (c *Ctx) logGrep(name string, j *journal.Journal, mode core.Mode, pattern string) int {
@@ -113,16 +104,18 @@ func (c *Ctx) logGrep(name string, j *journal.Journal, mode core.Mode, pattern s
 		return c.fail(output.CodeBadArgs, "bad --grep: "+err.Error(),
 			`RE2 syntax, e.g. pairmux log `+name+` --grep "error|panic"`)
 	}
-	text, err := shapedJournal(j)
+	r, err := j.OpenRange(0, -1)
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
+	defer r.Close()
 	var matches []string
-	for i, ln := range strings.Split(text, "\n") {
-		if !re.MatchString(ln) {
-			continue
+	n := 0
+	for ln := range shape.Lines(r, "") {
+		n++
+		if re.MatchString(ln) {
+			matches = append(matches, fmt.Sprintf("%d:%s", n, ln))
 		}
-		matches = append(matches, fmt.Sprintf("%d:%s", i+1, ln))
 	}
 	return c.emit(output.Envelope{
 		Status: "ok", Terminal: name, Mode: string(mode), Output: strings.Join(matches, "\n"),
@@ -135,19 +128,23 @@ func (c *Ctx) logRange(name string, j *journal.Journal, mode core.Mode, spec str
 	if err != nil {
 		return c.fail(output.CodeBadArgs, "bad --range: "+err.Error(), "pairmux log "+name+" --range 100:160")
 	}
-	text, err := shapedJournal(j)
+	r, err := j.OpenRange(0, -1)
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
-	lines := strings.Split(text, "\n")
-	if b < 0 || b > len(lines) {
-		b = len(lines)
+	defer r.Close()
+	var lines []string
+	n := 0
+	for ln := range shape.Lines(r, "") {
+		n++
+		if n >= a {
+			lines = append(lines, ln)
+		}
+		if n == b {
+			break
+		}
 	}
-	var body string
-	if a <= b {
-		body = strings.Join(lines[a-1:b], "\n")
-	}
-	return c.emit(output.Envelope{Status: "ok", Terminal: name, Mode: string(mode), Output: body})
+	return c.emit(output.Envelope{Status: "ok", Terminal: name, Mode: string(mode), Output: strings.Join(lines, "\n")})
 }
 
 // parseRange parses --range's A:B or A:end as a 1-based inclusive line range.
@@ -197,10 +194,11 @@ func (c *Ctx) logCmd(name string, j *journal.Journal, mode core.Mode, bounded bo
 		}
 	}
 
-	raw, err := j.ReadRange(from, to)
+	r, err := j.OpenRange(from, to)
 	if err != nil {
 		return c.fail(output.CodeInternal, err.Error(), "")
 	}
+	defer r.Close()
 	// status stays "ok", as it was before the reply named its command: a
 	// client that tests it keeps working. exit_code is there only once the
 	// command's end is recorded, which happens when run, wait --done or the
@@ -208,7 +206,7 @@ func (c *Ctx) logCmd(name string, j *journal.Journal, mode core.Mode, bounded bo
 	// been told about is not reported here.
 	env := output.Envelope{
 		Status: "ok", Terminal: name, Mode: string(mode), CmdID: id,
-		Output: cleanNoTrunc(raw, startEv.Text),
+		Output: strings.Join(slices.Collect(shape.Lines(r, startEv.Text)), "\n"),
 	}
 	if rec.End != nil {
 		env.ExitCode = rec.End.ExitCode
