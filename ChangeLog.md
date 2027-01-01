@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **An MCP client can have a layer of its own.** `pairmux mcp serve --layer NAME` confines the client
+  to the terminals it opens, as an agent in a terminal called `NAME` already is: it cannot address
+  yours or another client's, and commands kept for a person refuse it. The layer outlives the client,
+  so one started again with the same name finds its terminals as it left them; a client that ends
+  everything it started, such as KohakuTerrarium, needs the layer opened from above first. `ls --tree`, `events`
+  and the TUI show these terminals as `NAME/<terminal>`, `kill NAME` ends the layer, and `prune`
+  reclaims it. `kill --all` leaves such layers running and names them. Without `--layer` nothing
+  changes.
+- A name is a terminal's or a layer's, not both. `new --name NAME` refuses a layer's name
+  (`E_EXISTS`), `mcp serve --layer` a terminal's, and `prune NAME` frees that of a layer that is no
+  longer used. So `new --name a/x` followed by `new --name a`, which used to work, is now refused:
+  create `a` first. Terminals opened by path with an earlier version keep their paths while they run.
+- `prune` keeps a dead terminal while anything still runs below it. Before, pruning a terminal that
+  had ended by itself left its sub-agents running where no listing showed them. `kill` now also ends
+  what runs below a dead terminal further down, and no longer touches the sub-agents of a live
+  terminal `p-q` when it ends `p` or its dead `p/q`.
+- `pairmux new --name NAME/TERMINAL` opens such a layer from above, and `ls --tree` now lists it.
+  Before, a terminal created under a name that no terminal had was left out of every listing.
+- A guide to [using pairmux with KohakuTerrarium](https://pairmux-docs.treeleaves30760.com/guides/kohakuterrarium).
+
 ### Changed
 
 - **A long job's log no longer slows pairmux down.** While a command ran, every status check

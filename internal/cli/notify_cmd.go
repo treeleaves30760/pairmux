@@ -113,9 +113,19 @@ func (c *Ctx) terminalExists(ref string) bool {
 	}
 	socket := c.Mux.SocketName()
 	for _, s := range segs[:len(segs)-1] {
-		socket = state.ChildSocket(socket, s)
+		socket = state.LayerSocket(c.StateDir, c.Mux.Backend(), socket, s)
 	}
 	return state.Known(c.StateDir, c.Mux.Backend(), socket, segs[len(segs)-1])
+}
+
+// layerNamed reports whether ref is a layer that no terminal drives.
+func (c *Ctx) layerNamed(ref string) bool {
+	segs := strings.Split(ref, "/")
+	socket := c.Mux.SocketName()
+	for _, s := range segs[:len(segs)-1] {
+		socket = state.LayerSocket(c.StateDir, c.Mux.Backend(), socket, s)
+	}
+	return state.IsNamedLayer(c.StateDir, c.Mux.Backend(), socket, segs[len(segs)-1])
 }
 
 // describePush renders the configuration in effect, credentials redacted.

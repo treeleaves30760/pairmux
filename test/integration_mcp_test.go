@@ -1,0 +1,67 @@
+//go:build integration && !windows
+
+package integration
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestMCPServeLayer: two MCP clients with a layer each cannot reach the
+// person's terminals or each other's, keep theirs over a restart of the
+// server, and the person reaches both from the top.
+func TestMCPServeLayer(t *testing.T) {
+	e := newEnv(t, bashShell)
+	pmx1(t, e, "new", "--name", "mine")
+	pmx1(t, e, "new", "--name", "writer/home") // the person opens this layer first
+	if tree := pmx1(t, e, "ls", "--tree").Terminals; len(tree) != 2 || tree[1].Path != "writer/home" {
+		t.Fatalf("ls --tree after opening a layer by path: %+v", tree)
+	}
+	a, b := startMCP(t, e, "--layer", "trainer"), startMCP(t, e, "--layer", "writer")
+	defer pmx(t, e, "kill", "writer")
+	defer pmx(t, e, "kill", "trainer")
+
+	want := func(what, got, part string) {
+		t.Helper()
+		if !strings.Contains(got, part) {
+			t.Fatalf("%s: no %q in %s", what, part, got)
+		}
+	}
+	for _, m := range []*mcpClient{a, b} {
+		want("new", m.envelope("pairmux_new", map[string]any{"name": "job"}), `"created"`)
+	}
+	want("run", a.envelope("pairmux_run", map[string]any{"terminal": "job", "command": "kept=by-the-shell"}), `"done"`)
+	want("the person's terminal", a.envelope("pairmux_peek", map[string]any{"terminal": "mine"}), "E_NO_TERMINAL")
+	want("the other client's", a.envelope("pairmux_peek", map[string]any{"terminal": "writer/job"}), "E_NO_TERMINAL")
+	if tree := a.envelope("pairmux_ls", map[string]any{"tree": true}); strings.Contains(tree, "mine") || strings.Contains(tree, "writer") {
+		t.Fatalf("a client lists what is not below it: %s", tree)
+	}
+
+	ls := pmx1(t, e, "ls")
+	if len(ls.Terminals) != 1 || !strings.Contains(strings.Join(ls.Next, "\n"), "trainer, writer") {
+		t.Fatalf("ls does not point at the layers: %+v", ls)
+	}
+	var paths []string
+	for _, r := range pmx1(t, e, "ls", "--tree").Terminals {
+		paths = append(paths, r.Path)
+	}
+	if got := strings.Join(paths, ","); got != "mine,trainer/job,writer/home,writer/job" {
+		t.Fatalf("ls --tree paths = %s", got)
+	}
+
+	a.close()
+	a = startMCP(t, e, "--layer", "trainer")
+	want("after a restart", a.envelope("pairmux_run", map[string]any{"terminal": "job", "command": "echo kept=$kept"}), "kept=by-the-shell")
+	out := a.envelope("pairmux_run", map[string]any{"terminal": "job", "command": binPath + " --json --socket " + e.socket + " ls"})
+	want("up from its terminal", out, "E_SCOPE")
+
+	kill := pmx1(t, e, "kill", "trainer")
+	if kill.Status != "killed" || !strings.Contains(strings.Join(kill.Next, "\n"), "nested layer") {
+		t.Fatalf("kill of a layer: %+v", kill)
+	}
+	if left := pmx1(t, e, "ls", "--tree").Terminals; len(left) != 3 {
+		t.Fatalf("left after the kill: %+v", left)
+	}
+	want("prune", pmx1(t, e, "prune", "--dry-run").Output, "trainer/*")
+	want("the other client", b.envelope("pairmux_ls", map[string]any{}), `"job"`)
+}

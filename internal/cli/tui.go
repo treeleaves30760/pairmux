@@ -663,6 +663,18 @@ func (a *tuiApp) visible() []visRow {
 	return out
 }
 
+// rowName is the name a row of the list shows: its full path under a filter,
+// where the tree is not drawn, and the layer too where no terminal above shows it.
+func (a *tuiApp) rowName(n treeNode) string {
+	switch {
+	case a.filter != "":
+		return n.Path
+	case n.Layer != "":
+		return n.Layer + "/" + n.Term.Name
+	}
+	return n.Term.Name
+}
+
 func (a *tuiApp) clampSel() {
 	vis := a.visible()
 	if a.selPath != "" {

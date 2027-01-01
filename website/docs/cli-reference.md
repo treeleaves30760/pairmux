@@ -1867,8 +1867,15 @@ Serve typed pairmux tools over the newline-delimited MCP stdio transport. The se
 protocol revision `2025-11-25`; stdout is reserved for JSON-RPC messages and diagnostics go to stderr.
 
 ```text
-pairmux mcp serve
+pairmux mcp serve [--layer NAME]
 ```
+
+`--layer NAME` (v1.19.0+) gives the client a [layer](guides/agent-hierarchy.md#an-agent-outside-pairmux)
+of its own below the endpoint it is started on. It can drive the terminals it opens there and
+whatever those drive, not yours or another client's, and the commands kept for a person refuse it.
+Started again with the same name, it finds the same terminals. From above you address them as
+`NAME/<terminal>`; `pairmux ls --tree` and the TUI list them, and `pairmux kill NAME` ends the whole
+layer.
 
 Configure an MCP client to launch `pairmux` directly with arguments `["mcp", "serve"]`. `tools/list`
 advertises `pairmux_new`, `pairmux_run`, `pairmux_peek`, `pairmux_wait`, `pairmux_send`,

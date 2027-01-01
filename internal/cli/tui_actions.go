@@ -73,7 +73,7 @@ func (a *tuiApp) layerSocket(path string) (string, error) {
 		if !state.ValidName(seg) {
 			return "", fmt.Errorf("invalid layer path %q", path)
 		}
-		socket = state.ChildSocket(socket, seg)
+		socket = state.LayerSocket(a.c.StateDir, a.c.Mux.Backend(), socket, seg)
 	}
 	return socket, nil
 }
@@ -108,8 +108,14 @@ func (a *tuiApp) openNew(cur *treeNode, child bool) {
 				return err.Error()
 			}
 			args := []string{"new"}
-			if v[0] != "" {
+			if layer := strings.Trim(v[3], "/"); v[0] != "" && layer != "" {
+				// By path from the top, so that a layer nobody drives is recorded.
+				socket = a.c.Mux.SocketName()
+				args = append(args, "--name", layer+"/"+v[0])
+			} else if v[0] != "" {
 				args = append(args, "--name", v[0])
+			} else if layer != "" && !a.c.terminalExists(layer) && !a.c.layerNamed(layer) {
+				return "give the terminal a name to open the new layer " + layer
 			}
 			if v[1] != "" {
 				args = append(args, "--cmd", v[1])
@@ -126,7 +132,9 @@ func (a *tuiApp) openNew(cur *treeNode, child bool) {
 			}
 			path := e.Terminal
 			if v[3] != "" {
-				path = strings.Trim(v[3], "/") + "/" + e.Terminal
+				if !strings.Contains(path, "/") {
+					path = strings.Trim(v[3], "/") + "/" + path
+				}
 				// make the new row visible
 				for p := strings.Trim(v[3], "/"); p != ""; {
 					delete(a.collapsed, p)

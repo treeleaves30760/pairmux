@@ -604,11 +604,7 @@ func (a *tuiApp) drawList(vis []visRow, y0, x0, w, h int) []string {
 	fixed := 1 + 2 + statusW + ageW // mark, gap, state, age
 	nameW := 12
 	for _, r := range vis {
-		shown := r.node.Term.Name
-		if a.filter != "" {
-			shown = r.node.Path
-		}
-		nameW = max(nameW, strWidth(r.prefix)+4+strWidth(shown))
+		nameW = max(nameW, strWidth(r.prefix)+4+strWidth(a.rowName(r.node)))
 	}
 	nameW = max(1, min(nameW, max(16, (inner-fixed)*2/3), inner-fixed))
 	teaserW := inner - fixed - nameW
@@ -639,10 +635,7 @@ func (a *tuiApp) drawList(vis []visRow, y0, x0, w, h int) []string {
 				fold = gl("▸", ">")
 			}
 		}
-		name := n.Term.Name
-		if a.filter != "" {
-			name = n.Path
-		}
+		name := a.rowName(n)
 		selected := i == a.sel
 		mark := " "
 		if selected {
