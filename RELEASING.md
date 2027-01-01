@@ -364,6 +364,30 @@ and `install.ps1`), so the website was not rebuilt. No tag or artifact was
 rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
 the release 2026-12-02, the day it was published.
 
+**v1.20.0 published and accepted (2027-01-02).** `wait --done --cmd ID` takes
+`--pattern`, `--stable` and `--after`, `mcp serve -- COMMAND` runs one command as
+an MCP client would, and the KohakuTerrarium package is new (PR #118, merge
+`23a0fb1`). It also corrects 1.19.0, where jobs in a layer that a person had
+opened still ended with KohakuTerrarium. PR #118 had three review passes; the
+fixes for the last three, minor, findings (`6bafea6`) were tested but not
+reviewed again. The embedded skill is identical to pairmux-skills v0.16.0. The
+annotated tag is on merged-main commit `02df36b` (PR #119), whose
+[CI 53174722439](https://github.com/treeleaves30760/pairmux/actions/runs/53174722439) and
+[Docs 53174722434](https://github.com/treeleaves30760/pairmux/actions/runs/53174722434)
+runs passed before tagging, and so did
+[Tap credential 53173278259](https://github.com/treeleaves30760/pairmux/actions/runs/53173278259), dispatched
+beforehand. Locally, every step of the validation passed on the
+release-preparation commit `036c43e` itself. [Release run 53175800420](https://github.com/treeleaves30760/pairmux/actions/runs/53175800420)
+passed `validate`, `windows-smoke` and `publish`: nine GitHub assets, six PyPI
+wheels and the Homebrew cask (tap commit `ce241de`), published at
+2027-01-01T17:59:56Z. `gh attestation verify` with the workflow, tag and commit
+named passed for each of the fifteen downloaded files, and the four cask hashes
+match the verified archives. The served `install.sh` and `install.ps1` are
+identical to `main`. [Published-release acceptance 53177143160](https://github.com/treeleaves30760/pairmux/actions/runs/53177143160)
+passed all seven jobs on the first attempt. The package's twenty tests passed
+with the published macOS binary on tmux. The manual clean-machine smoke tests of
+checklist step 8 were not run beyond what these cover.
+
 **v1.19.0 published and accepted (2027-01-01).** Logs of long jobs are read in
 pieces (PR #113, merge `ed89cfd`), `mcp serve --layer` gives an MCP client
 terminals of its own, with a guide for KohakuTerrarium (PR #115, merge
