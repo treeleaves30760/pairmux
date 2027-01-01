@@ -19,6 +19,7 @@ import (
 
 	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/muxd"
+	"github.com/treeleaves30760/pairmux/internal/rundir"
 	"github.com/treeleaves30760/pairmux/internal/tmux"
 )
 
@@ -249,6 +250,41 @@ func withRuntimeRoot(e tenv) (restore func()) {
 			os.Unsetenv("PAIRMUX_TMPDIR")
 		}
 		runtimeRootMu.Unlock()
+	}
+}
+
+// endLayersOf ends what still runs on the layers below socket, whose endpoints are
+// named socket-NAME and socket.NAME.layer. A test that opens layers would otherwise
+// leave their servers behind.
+func endLayersOf(socket string) {
+	dir, err := rundir.Dir()
+	if !builtinIT() {
+		root := os.Getenv("TMUX_TMPDIR")
+		if root == "" {
+			root = "/tmp"
+		}
+		dir, err = filepath.Join(root, fmt.Sprintf("tmux-%d", os.Getuid())), nil
+	}
+	if err != nil {
+		return
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		name := entry.Name()
+		if builtinIT() {
+			var ok bool
+			if name, ok = strings.CutSuffix(name, ".sock"); !ok {
+				continue
+			}
+		}
+		if !strings.HasPrefix(name, socket+"-") && !strings.HasPrefix(name, socket+".") {
+			continue
+		}
+		if builtinIT() {
+			_ = builtinClient(tenv{socket: name}).KillServer()
+		} else {
+			_ = exec.Command("tmux", "-L", name, "kill-server").Run()
+		}
 	}
 }
 
