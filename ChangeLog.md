@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- In zsh, a long command line with Chinese or other wide characters no longer shows up at the start of
+  the command's output, and neither does one that ends in a space, in any shell.
+
 ## [1.20.0] - 2027-01-02
 
 For jobs that run for hours and the agents that wait for them. If you use 1.19.0 with KohakuTerrarium,

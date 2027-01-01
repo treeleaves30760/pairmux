@@ -240,6 +240,7 @@ const maxEchoWrapLines = 6
 // ends with cmd, all its lines plus the leading blanks are dropped. If nothing
 // matches, the text is returned unchanged. An empty cmd is a no-op.
 func DropEchoedCommand(text, cmd string) string {
+	cmd = strings.TrimRight(cmd, " \t") // as the lines it is compared with
 	if cmd == "" {
 		return text
 	}
@@ -279,7 +280,32 @@ func DropEchoedCommand(text, cmd string) string {
 // like the end of the command is its output, as with echo sentence.
 func IsRedrawnEcho(line, cmd string, redrawn bool) bool {
 	tail := strings.TrimRight(line, " \t")
-	return redrawn && tail != "" && strings.HasSuffix(cmd, tail)
+	return redrawn && tail != "" && strings.HasSuffix(strings.TrimRight(cmd, " \t"), tail)
+}
+
+// outputStartRe is the mark a shell writes between the command line and its output.
+var outputStartRe = regexp.MustCompile("\x1b\\]133;C[^\x07\x1b]*(?:\x07|\x1b\\\\)")
+
+// echoTail is how many characters of the end of a command tell its echo.
+const echoTail = 8
+
+// afterEcho returns where the output of cmd begins in raw as the shell's mark says,
+// or 0. The text before the mark has to end as cmd does: in a shell that writes no
+// marks, the first one is a program's, and what precedes it is output. Spaces do
+// not count. A line editor puts some where a wide character does not fit.
+func afterEcho(raw []byte, cmd string) int {
+	at := outputStartRe.FindIndex(raw)
+	if cmd == "" || at == nil {
+		return 0
+	}
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	shown, want := squeeze(strings.Join(splitShaped(raw[:at[0]]), " ")), squeeze(cmd)
+	tail := []rune(want)
+	tail = tail[max(0, len(tail)-echoTail):]
+	if strings.HasSuffix(shown, string(tail)) || strings.HasSuffix(want, shown) {
+		return at[1]
+	}
+	return 0
 }
 
 // dropEcho is DropEchoedCommand that also knows a redrawn echo.
@@ -344,6 +370,9 @@ func Truncate(text string, head, tail int) (string, int) {
 // It lives here, not in DropEchoedCommand, so peek/log composing subsets keep
 // that function's contract unchanged.
 func Render(raw []byte, cmd string, head, tail int) (string, int) {
+	if at := afterEcho(raw, cmd); at > 0 {
+		raw, cmd = raw[at:], ""
+	}
 	b := CollapseCR(raw)
 	b = StripANSI(b)
 	text := trimTrailingBlankLines(string(b))

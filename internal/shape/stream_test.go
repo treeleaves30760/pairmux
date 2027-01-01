@@ -14,6 +14,9 @@ import (
 
 // whole is the in-memory pipeline Lines must agree with.
 func whole(raw, cmd string) string {
+	if at := afterEcho([]byte(raw), cmd); at > 0 {
+		raw, cmd = raw[at:], ""
+	}
 	var s Stream
 	s.Add([]byte(raw))
 	return dropEcho(trimTrailingBlankLines(string(StripANSI(CollapseCR([]byte(raw))))), cmd, s.Redrawn())
@@ -192,6 +195,11 @@ func TestRenderRedrawnEcho(t *testing.T) {
 	for _, tt := range []struct{ name, raw, cmd, want string }{
 		{"redrawn", "echo a sentence that is too long \r for one line of this terminal\r\nout\r\n", long, "out"},
 		{"redrawn, short", "echo ab \rb cd; true\r\nout\r\n", "echo ab cd; true", "out"},
+		{"wide characters, zsh", "t\btrue \u8a13\x1b[7m \x1b[27m\u8a13\x1b[K\u8a13; echo hello\x1b[?2004l\r\r\n\x1b]133;C\ahello\r\n", "true \u8a13\u8a13\u8a13; echo hello", "hello"},
+		{"a space at the end, zsh", "e\becho hel \r\x1b[Kl\rlo \x1b[?2004l\r\r\n\x1b]133;C\x1b\\hello\r\n", "echo hello ", "hello"},
+		{"a space at the end, bash", "echo hello \r\nhello\r\n", "echo hello ", "hello"},
+		{"the mark of a program", "zsh\r\nwelcome\r\n\x1b]133;C\ahello\r\n", "zsh", "welcome\nhello"},
+		{"the mark, no echo", "\x1b]133;C\athis terminal\r\n", long, "this terminal"},
 		{"no echo", "a sentence that is too long for one line of this terminal\r\n", long, "a sentence that is too long for one line of this terminal"},
 		{"no echo, after a blank line", "\r\na sentence that is too long for one line of this terminal\r\n", long, "a sentence that is too long for one line of this terminal"},
 		{"no echo, a \\r before it", "\r\x1b[Kthis terminal\r\n", long, "this terminal"},
