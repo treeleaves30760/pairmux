@@ -364,6 +364,28 @@ and `install.ps1`), so the website was not rebuilt. No tag or artifact was
 rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
 the release 2026-12-02, the day it was published.
 
+**v1.19.0 published and accepted (2027-01-01).** Logs of long jobs are read in
+pieces (PR #113, merge `ed89cfd`), `mcp serve --layer` gives an MCP client
+terminals of its own, with a guide for KohakuTerrarium (PR #115, merge
+`15d5c86`), and the website's `ws` and `js-yaml` were updated (PR #114, merge
+`d02c550`). PR #115 had four review rounds; its last commit, `c1c1df5`, was
+tested but not reviewed again. The embedded skill did not change and is
+identical to pairmux-skills v0.15.0. The annotated tag is on merged-main commit
+`ae36db7` (PR #116), whose [CI 53153449663](https://github.com/treeleaves30760/pairmux/actions/runs/53153449663) and
+[Docs 53153449570](https://github.com/treeleaves30760/pairmux/actions/runs/53153449570)
+runs passed before tagging, and so did
+[Tap credential 53153452050](https://github.com/treeleaves30760/pairmux/actions/runs/53153452050), dispatched
+beforehand. Locally, every step of the validation passed on the
+release-preparation commit `b7cdc5d` itself. [Release run 53154423216](https://github.com/treeleaves30760/pairmux/actions/runs/53154423216)
+passed `validate`, `windows-smoke` and `publish`: nine GitHub assets, six PyPI
+wheels and the Homebrew cask (tap commit `e733223`), published at
+2027-01-01T15:02:53Z. `gh attestation verify` with the workflow, tag and commit
+named passed for each of the fifteen downloaded files, and the four cask hashes
+match the verified archives. The served `install.sh` and `install.ps1` are
+identical to `main`. [Published-release acceptance 53156178840](https://github.com/treeleaves30760/pairmux/actions/runs/53156178840)
+passed all seven jobs on the first attempt. The manual clean-machine smoke tests
+of checklist step 8 were not run beyond what that workflow covers.
+
 **v1.18.0 published and accepted (2027-01-01).** Every command has an id a
 caller can see and ask by: `cmd_id` in replies, `E_BUSY` names the command that
 holds the terminal, `wait --done --cmd ID` and `exit_code` in `log --cmd`
