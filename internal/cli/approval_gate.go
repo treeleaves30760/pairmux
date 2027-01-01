@@ -508,7 +508,7 @@ func (c *Ctx) approvalDeliveryError(name string, j *journal.Journal, req *approv
 		code = output.CodeInternal
 	}
 	message := fmt.Sprintf("delivery failed part-way (%v). Request %s stays cleared. Do not retry", deliveryErr, req.ID)
-	if err := j.AppendEventSync(core.Event{Type: core.EvNote, Text: text}); err != nil {
+	if err := j.AppendEventSync(core.Event{Type: core.EvNote, Text: text, Request: req.ID}); err != nil {
 		code = output.CodeInternal
 		message += ". Could not record the warning, the agent may still be waiting: " + err.Error()
 	}

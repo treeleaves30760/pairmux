@@ -388,7 +388,13 @@ async def main():
     engine = t.Terrarium(pwd=sys.argv[2])
     await engine.add_creature(sys.argv[2] + "/helper", session=sys.argv[3], io="headless")
     first = asyncio.create_task(t.say(engine, sys.argv[4]))
-    if "SLOW" in sys.argv[4]:
+    if "EARLY" in sys.argv[4]:
+        await t.eventually(lambda: t.agent_of(engine)._terminal)
+        await asyncio.sleep(0.3)
+    elif "deploy" in sys.argv[4]:
+        await t.eventually(lambda: t.agent_of(engine)._held)
+        await asyncio.sleep(0.3)
+    elif "SLOW" in sys.argv[4]:
         await t.eventually(lambda: t.agent_of(engine)._has_message)
         await asyncio.sleep(0.3)
     else:
@@ -400,9 +406,16 @@ asyncio.run(main())
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no SIGKILL")
 @pytest.mark.parametrize(
-    "program, said", [("opencode", "FINAL one"), ("claude", "SLOW SLOW FINAL one")]
+    "program, said",
+    [
+        ("opencode", "FINAL one"),
+        ("claude", "SLOW SLOW FINAL one"),
+        ("opencode", "EARLY FINAL one"),
+        ("claude", "deploy FINAL one"),
+    ],
 )
-def test_lasts_when_kt_is_killed(team, program, said):
+def test_lasts_when_kt_is_killed(team, program, said, monkeypatch):
+    with_policy(team, monkeypatch)
     team.write(program)
     here = str(Path(__file__).parent)
     child = subprocess.run(
@@ -499,10 +512,12 @@ def test_an_approved_message_is_no_answer(team, monkeypatch):
 
     async def steps(engine):
         await say(engine, "FINAL one")
-        turn = asyncio.create_task(say(engine, "SLOW deploy FINAL two"))
+        words = "SLOW deploy FINAL two, it was NOT submitted"
+        turn = asyncio.create_task(say(engine, words))
         await eventually(lambda: team.cards)
         team.at_a_terminal("approve", team.terminals()[0])
-        assert await turn == "DONE: SLOW deploy FINAL two"
+        assert await turn == f"DONE: {words}"
+        assert len(team.cards) == 1
 
     session(team, steps)
 
@@ -514,7 +529,8 @@ def test_a_stopped_message_is_taken_back(team, monkeypatch, how):
 
     async def steps(engine):
         await say(engine, "FINAL one")
-        turn = asyncio.create_task(say(engine, "deploy FINAL two"))
+        words = "deploy FINAL two, which was NOT submitted"
+        turn = asyncio.create_task(say(engine, words))
         card = (await eventually(lambda: team.cards))[0]
         if how == "card":
             press(engine, card, "stop")
@@ -526,6 +542,46 @@ def test_a_stopped_message_is_taken_back(team, monkeypatch, how):
         assert await say(engine, "FINAL three") == "DONE: FINAL three"
         assert len(team.cards) == 1
         assert "DONE: deploy FINAL two" not in screen_of(team)
+
+    session(team, steps)
+
+
+def test_a_held_message_ends_with_kt(team, monkeypatch):
+    team.write("claude")
+    with_policy(team, monkeypatch)
+
+    async def steps(engine):
+        await say(engine, "FINAL one")
+        turn = asyncio.create_task(say(engine, "deploy FINAL two"))
+        await eventually(lambda: team.cards)
+        return turn
+
+    session(team, steps)
+    rows = team.pairmux("ls", "--tree")["terminals"]
+    assert "approval" not in json.dumps(rows)
+
+
+def test_an_agent_that_ends_in_a_turn_is_told_of(team):
+    team.write("claude")
+
+    async def steps(engine):
+        told = []
+        router = agent_of(engine).output_router
+        notify = router.notify_activity
+
+        def heard(kind, detail, *args, **more):
+            told.append(str((more.get("metadata") or {}).get("note") or ""))
+            return notify(kind, detail, *args, **more)
+
+        router.notify_activity = heard
+        await say(engine, "FINAL one")
+        turn = asyncio.create_task(say(engine, "SLOW SLOW FINAL two"))
+        await eventually(lambda: agent_of(engine)._has_message)
+        team.pairmux("kill", team.terminals()[0])
+        with pytest.raises(Exception, match="has ended"):
+            await turn
+        assert await say(engine, "FINAL three") == "DONE: FINAL three"
+        assert len([note for note in told if "new" in note]) == 1
 
     session(team, steps)
 
@@ -626,7 +682,7 @@ def test_a_stop_presses_nothing_into_a_dialog(team):
 
 
 @pytest.mark.parametrize("after", [0.1, 0.4, 1.5])
-def test_a_stop_while_it_starts_leaves_nothing_behind(team, after):
+def test_a_stop_while_it_starts_leaves_no_second_agent(team, after):
     team.write("sh", "-c", "sleep 3; exec opencode")
 
     async def steps(engine):
@@ -634,8 +690,8 @@ def test_a_stop_while_it_starts_leaves_nothing_behind(team, after):
         await asyncio.sleep(after)
         agent_of(engine).interrupt()
         await turn
-        assert team.terminals() == []
         assert await say(engine, "FINAL two") == "DONE: FINAL two"
+        assert len(team.terminals()) == 1
 
     session(team, steps)
 
