@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -95,4 +96,42 @@ func TestMCPServeLayer(t *testing.T) {
 	}
 	want("prune", pmx1(t, e, "prune", "--dry-run").Output, "trainer/*")
 	want("the other client", b.envelope("pairmux_ls", map[string]any{}), `"job"`)
+}
+
+// One command after -- runs as the client of the server would: in its layer, and
+// with its limits.
+func TestMCPServeOneCommand(t *testing.T) {
+	e := newEnv(t, bashShell)
+	pmx1(t, e, "new", "--name", "mine")
+	pmx1(t, e, "new", "--name", "own/job")
+	defer pmx(t, e, "kill", "own")
+	reply := func(args ...string) string {
+		t.Helper()
+		env, _ := pmx(t, e, args...)
+		b, err := json.Marshal(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for _, layer := range [][]string{{"--layer", "own"}, {"-layer", "own"}, {"--layer=own"}} {
+		as := func(args ...string) string {
+			t.Helper()
+			return reply(append(append(append([]string{"mcp", "serve"}, layer...), "--"), args...)...)
+		}
+		if out := as("ls"); !strings.Contains(out, `"job"`) || strings.Contains(out, `"mine"`) {
+			t.Errorf("%v: ls: %s", layer, out)
+		}
+		if out := as("peek", "mine"); !strings.Contains(out, "E_NO_TERMINAL") {
+			t.Errorf("%v: peek at a terminal above: %s", layer, out)
+		}
+		for _, args := range [][]string{{"--socket", "other", "ls"}, {"approve", "job"}, {"mcp", "serve"}, {"attach", "job"}, {}} {
+			if out := as(args...); !strings.Contains(out, `"ok":false`) {
+				t.Errorf("%v: %v: %s", layer, args, out)
+			}
+		}
+	}
+	if out := reply("mcp", "serve", "--layer", "mine", "--", "ls"); !strings.Contains(out, `"ok":false`) {
+		t.Errorf("a layer with the name of a terminal: %s", out)
+	}
 }

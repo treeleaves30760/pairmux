@@ -87,6 +87,10 @@ class Place:
         self.creature = str(creature)
         self.write()
 
+    def serve(self, *args: str) -> None:
+        self.config["mcp_servers"][0]["args"] = ["mcp", "serve", *args]
+        self.write()
+
     def write(self, **more) -> None:
         text = json.dumps({**self.config, **more})
         Path(self.creature, "config.yaml").write_text(text)
@@ -329,6 +333,81 @@ def test_answers_at_once(place):
         assert part in said
 
 
+@pytest.mark.parametrize("args", [["-layer", "trainer"], ["--layer=trainer"]])
+def test_other_ways_to_name_the_layer(place, args):
+    place.pairmux("new", "--name", "mine")
+    place.pairmux("run", "mine", "echo SECRET")
+    place.job("echo own; sleep 60")
+    place.serve(*args)
+
+    async def run():
+        llm = Listening([watch(terminal="mine", command_id=1), watch(command_id=1), "ok"])
+        engine = await place.start(llm)
+        try:
+            await only(engine).run("train")
+        finally:
+            await engine.shutdown()
+        return llm.heard
+
+    _, foreign, own, *_ = asyncio.run(run())
+    assert "no terminal" in foreign and "SECRET" not in foreign
+    assert "Watching" in own
+
+
+def test_a_layer_under_the_terminal_of_somebody(place):
+    place.pairmux("new", "--name", "theirs")
+    place.pairmux("new", "--name", "theirs/other")
+    place.pairmux("run", "theirs/other", "echo SECRET")
+    place.serve("--layer", "theirs")
+    place.write(plugins=[{"name": "pairmux_keep", "type": "package"}])
+    new = {"server": "pairmux", "tool": "pairmux_new", "args": {"name": "x"}}
+
+    async def run():
+        llm = Listening(
+            [
+                watch(terminal="other", command_id=1),
+                ScriptEntry(calls=[("mcp_call", new)]),
+                "ok",
+            ]
+        )
+        engine = await place.start(llm)
+        try:
+            await only(engine).run("train")
+        finally:
+            await engine.shutdown()
+        return llm.heard[1]
+
+    said = asyncio.run(run())
+    assert "SECRET" not in said and "theirs" in said
+    paths = [one["path"] for one in place.pairmux("ls", "--tree")["terminals"]]
+    assert sorted(paths) == ["theirs", "theirs/other"]
+
+
+def test_watches_of_like_names(place):
+    place.job("sleep 1", name="train-eval")
+    place.job("sleep 600", name="train/eval")
+
+    async def run():
+        llm = Listening(
+            [
+                watch(terminal="train-eval", command_id=1),
+                watch(terminal="train/eval", command_id=1),
+                "ok",
+                "first",
+            ]
+        )
+        engine = await place.start(llm)
+        try:
+            await only(engine).run("train")
+            await eventually(lambda: llm.call_count >= 3)
+            await eventually(lambda: "'train-eval' has ended" in " ".join(llm.heard))
+            await eventually(lambda: watches(engine) == ["watch-pairmux-train.eval-1"])
+        finally:
+            await engine.shutdown()
+
+    asyncio.run(run())
+
+
 def test_says_when_the_terminal_is_gone(place):
     number = place.job(place.until("never"))
 
@@ -369,8 +448,9 @@ def test_a_new_watch_takes_the_place_of_the_old_one(place):
     assert "Your note: two" in asyncio.run(run())
 
 
+@pytest.mark.parametrize("name", ["train", "jobs/train", "other/train"])
 @pytest.mark.parametrize("kept", [True, False])
-def test_who_opens_the_layer_decides(place, kept):
+def test_who_opens_the_layer_decides(place, kept, name):
     """The jobs of a creature end with KT, unless the plugin opened their layer."""
     place.write(plugins=[{"name": "pairmux_keep", "type": "package"}] if kept else [])
     # Not a program of the system: macOS hides the environment of those, and KT finds
@@ -385,10 +465,10 @@ def test_who_opens_the_layer_decides(place, kept):
     async def run():
         llm = Listening(
             [
-                call("pairmux_new", name="train"),
                 call("pairmux_new", name="other"),
-                call("pairmux_run", terminal="train", command=job, timeout="1s"),
-                watch(command_id=1),
+                call("pairmux_new", name=name),
+                call("pairmux_run", terminal=name, command=job, timeout="1s"),
+                watch(terminal=name, command_id=1),
                 "ok",
             ]
         )
@@ -403,8 +483,27 @@ def test_who_opens_the_layer_decides(place, kept):
     assert '"status":"running"' in heard[3].replace(" ", "").replace("\\", ""), heard
     assert "Watching" in heard[4]
     time.sleep(5)  # KT ends what is left behind a moment later
-    reply = place.pairmux("peek", "trainer/train")
+    reply = place.pairmux("peek", f"trainer/{name}")
     assert (reply.get("status") == "running") is kept, reply
     if kept:
         names = [one["name"] for one in place.pairmux("ls", "--tree")["terminals"]]
         assert len(names) == 3, names
+
+
+def test_keep_without_a_layer(place):
+    place.serve()
+    place.write(plugins=[{"name": "pairmux_keep", "type": "package"}])
+
+    async def run():
+        new = {"server": "pairmux", "tool": "pairmux_new", "args": {"name": "train"}}
+        llm = Listening([ScriptEntry(calls=[("mcp_call", new)]), "ok"])
+        engine = await place.start(llm)
+        try:
+            await only(engine).run("train")
+        finally:
+            await engine.shutdown()
+
+    asyncio.run(run())
+    time.sleep(5)  # KT ends what is left behind a moment later
+    there = {one["name"]: one["status"] for one in place.pairmux("ls")["terminals"]}
+    assert set(there) == {"home", "train"} and "dead" not in there.values()

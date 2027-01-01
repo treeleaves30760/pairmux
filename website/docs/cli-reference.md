@@ -789,8 +789,10 @@ pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--sta
   the command has ended the reply is `done`, whether a line matched or not. A `pattern-found` reply
   has `after`, and `next` has the wait that goes on from there.
 - `--after N` — v1.20.0+, with `--cmd` and `--pattern`: search only what follows position `N`, the
-  `after` of an earlier reply (`pattern-found`, `stable` or `timeout`). Each match is then reported
-  once, none is missed between two waits, and a long log is not read again. For a matched line that was still being written, the next wait sees the rest of it.
+  `after` of an earlier reply (`pattern-found`, `stable` or `timeout`). Each matching line is then
+  reported once, none is missed between two waits, and a long log is not read again. When the line was
+  still being written as it matched, what is added to it is passed over, up to the next line or redraw.
+  A position past the end of the output is `E_BAD_ARGS`.
 - `--done` — resolve with `status: done` and the `exit_code` (and, v1.18.0+, `cmd_id` when the command had
   started before the wait) when the running command finishes, or
   when the next one does if the terminal is idle. v1.8.0+: a command that `run` reported as `running`
@@ -1874,8 +1876,14 @@ Serve typed pairmux tools over the newline-delimited MCP stdio transport. The se
 protocol revision `2025-11-25`; stdout is reserved for JSON-RPC messages and diagnostics go to stderr.
 
 ```text
-pairmux mcp serve [--layer NAME]
+pairmux mcp serve [--layer NAME] [-- COMMAND ARGS...]
 ```
+
+`-- COMMAND ARGS...` (v1.20.0+) serves nothing. It runs one pairmux command as the client of that
+server would, in the same layer and with the same limits, prints the JSON reply and exits. An
+integration adds it to the command line its client is configured with, and needs no rules of its own:
+`pairmux mcp serve --layer trainer -- wait train --done --cmd 1`. `mcp`, `attach`, `watch` and `tui`
+are refused.
 
 `--layer NAME` (v1.19.0+) gives the client a [layer](guides/agent-hierarchy.md#an-agent-outside-pairmux)
 of its own below the endpoint it is started on. It can drive the terminals it opens there and

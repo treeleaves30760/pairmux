@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"os"
 	"regexp"
@@ -304,13 +305,12 @@ func (c *Ctx) cmdWait(args []string) int {
 			// The command is known, so its output is searched from the first
 			// line: a match printed before this wait, or between two of them,
 			// is found like a later one.
-			if at, ok := detect.OutputStart(t.j, t.completionFrom); after > t.completionFrom {
-				t.pattern = patternWatch{off: after, exact: true}
-			} else if ok && t.term.Mode == core.ModeHooks {
-				t.pattern = patternWatch{off: at, exact: true}
-			} else {
-				t.pattern = patternWatch{off: t.completionFrom, echo: t.completionEcho, exact: true}
+			if size := t.j.Size(); after > size {
+				return c.fail(output.CodeBadArgs,
+					fmt.Sprintf("--after %d is past the end of what %q has printed (%d): it is from another terminal", after, name, size),
+					"leave --after out to search from the first line")
 			}
+			t.pattern = commandWatch(t.j, t.completionFrom, t.completionEcho, t.term.Mode, after)
 		}
 		if t.term.Meta.NoLog && (seen["pattern"] || waitIdle) {
 			return c.fail(output.CodeBadArgs,
@@ -668,7 +668,11 @@ func (c *Ctx) armWaitTarget(name string, human, doneFlag, waitNote bool, onlyCmd
 		return nil, c.muxErr(err), true
 	}
 	if !term.Alive {
-		return nil, c.fail(output.CodeDead, fmt.Sprintf("terminal %q is dead", name), "pairmux new"), true
+		next := "pairmux new"
+		if onlyCmd > 0 {
+			next = fmt.Sprintf("pairmux log %s --cmd %d   # what the command printed before the terminal ended", name, onlyCmd)
+		}
+		return nil, c.fail(output.CodeDead, fmt.Sprintf("terminal %q is dead", name), next), true
 	}
 	return c.armResolved(term, human, doneFlag, waitNote, onlyCmd)
 }
@@ -906,8 +910,14 @@ func (c *Ctx) answerOwnCmd(t *waitTarget, id int) (rc int, answered bool) {
 func (c *Ctx) pollWaitTarget(t *waitTarget, spec waitPollSpec) (env output.Envelope, done bool, rc int, failed bool) {
 	// With --cmd the end of the command is the news, and its exit code says more
 	// than a match in its last lines.
-	if spec.patternRE != nil && (!t.pattern.exact || t.completionHit == nil) {
-		if hit, ok := t.pattern.poll(t.j, spec.patternRE); ok {
+	// Nor is what follows its end searched: the prompt is not its output.
+	_, ending := t.completionHeld()
+	if spec.patternRE != nil && (!t.pattern.exact || t.completionHit == nil && !ending) {
+		limit := int64(math.MaxInt64)
+		if t.pattern.exact {
+			limit = t.completion.ReadTo()
+		}
+		if hit, ok := t.pattern.poll(t.j, spec.patternRE, limit); ok {
 			env := output.Envelope{Status: "pattern-found", Output: hit, Next: []string{t.peekHint}}
 			if t.pattern.exact {
 				env.After, env.CmdID = t.pattern.off, t.completionCmd
@@ -1484,20 +1494,39 @@ type patternWatch struct {
 	text   shape.Stream
 	before []string // up to two complete lines before the next one
 
-	// exact: off is left right after the line that matched, so that another
-	// wait can go on from there.
+	// exact: the search may go on in another wait (--after), so off is known to
+	// the line. Every line that matches is reported, and none of them twice.
 	exact bool
-	// echo is the command line to leave out of the search when off is where the
-	// command was typed. lead holds the first lines until it can be told apart.
+	// skip: the line at off was reported while it was being written. What is
+	// added to it is passed over, up to the next line or redraw.
+	skip bool
+	// echo is the command line, left out of the search, when off is where the
+	// command was typed; "" once the line is past. lead holds the complete lines
+	// that may be parts of it.
 	echo string
 	lead []string
 }
 
-// poll reads what is new and returns the first line matching re, with up to
-// two preceding lines of context. The line still being written counts as it
-// reads now: a prompt or a progress line has no end of its own.
-func (w *patternWatch) poll(j *journal.Journal, re *regexp.Regexp) (string, bool) {
-	size := j.Size()
+// commandWatch searches the output of the command typed at from. after, when it
+// is a position in that output, is where an earlier search stopped.
+func commandWatch(j *journal.Journal, from int64, echo string, mode core.Mode, after int64) patternWatch {
+	w := patternWatch{off: from, echo: echo, exact: true}
+	if at, ok := detect.OutputStart(j, from); ok && mode == core.ModeHooks {
+		w = patternWatch{off: at, exact: true}
+	}
+	if after > w.off {
+		last, err := j.ReadRange(after-1, after)
+		w = patternWatch{off: after, exact: true}
+		w.skip = err == nil && len(last) == 1 && last[0] != '\n' && last[0] != '\r'
+	}
+	return w
+}
+
+// poll reads what is new, as far as limit, and returns the first line matching
+// re, with up to two preceding lines of context. The line still being written
+// counts as it reads now: a prompt or a progress line has no end of its own.
+func (w *patternWatch) poll(j *journal.Journal, re *regexp.Regexp, limit int64) (string, bool) {
+	size := min(j.Size(), limit)
 	if size <= w.off {
 		return "", false
 	}
@@ -1519,7 +1548,7 @@ func (w *patternWatch) poll(j *journal.Journal, re *regexp.Regexp) (string, bool
 			break
 		}
 	}
-	if w.echo != "" && strings.TrimSpace(strings.Join(w.lead, "")) == "" {
+	if w.echo != "" {
 		return "", false // perhaps the command line, half written
 	}
 	return w.match(w.text.Rest(), re, false)
@@ -1541,21 +1570,30 @@ func (w *patternWatch) take(block []byte, re *regexp.Regexp) (string, bool) {
 		w.off += int64(len(block))
 		return w.match(w.text.Add(block), re, true)
 	}
-	if w.echo == "" {
-		saved, before := w.text.Clone(), slices.Clone(w.before)
-		if _, ok := w.match(w.text.Add(block), re, true); !ok {
+	if w.skip {
+		end := bytes.IndexAny(block, "\r\n") + 1
+		if end == 0 {
 			w.off += int64(len(block))
 			return "", false
 		}
-		w.text, w.before = saved, before
+		w.skip, w.off, block = false, w.off+int64(end), block[end:]
 	}
+	tried := false
 	for len(block) > 0 {
+		if w.echo == "" && !tried {
+			saved, before := w.text.Clone(), slices.Clone(w.before)
+			if _, ok := w.match(w.text.Add(block), re, true); !ok {
+				w.off += int64(len(block))
+				return "", false
+			}
+			w.text, w.before, tried = saved, before, true
+		}
 		n := bytes.IndexByte(block, '\n') + 1
 		if n == 0 {
 			n = len(block)
 		}
 		w.off += int64(n)
-		if hit, ok := w.match(w.text.Add(block[:n]), re, true); ok {
+		if hit, ok := w.match(w.pastEcho(w.text.Add(block[:n])), re, true); ok {
 			return hit, true
 		}
 		block = block[n:]
@@ -1563,52 +1601,73 @@ func (w *patternWatch) take(block []byte, re *regexp.Regexp) (string, bool) {
 	return "", false
 }
 
-// match looks for re in lines. complete lines become context for later ones.
+// match looks for re in lines; complete lines become context for later ones. One
+// newline can complete several lines (a \r that ends a shell's "no newline" mark,
+// an escape sequence given up). The next search goes on after all of them, so an
+// exact one returns every line of them that matches.
 func (w *patternWatch) match(lines []string, re *regexp.Regexp, complete bool) (string, bool) {
-	before := w.before
-	if !complete {
-		before = slices.Clone(before)
-	}
+	before := slices.Clone(w.before)
+	var hit []string
 	for _, line := range lines {
-		if w.echo != "" {
-			if w.echoed(line, complete) {
-				continue
-			}
-		}
 		if re.MatchString(line) {
-			return strings.Join(append(before, line), "\n"), true
+			if hit == nil {
+				hit = slices.Clone(before)
+			}
+			hit = append(hit, line)
+			if !w.exact {
+				break
+			}
 		}
 		before = lastTwo(append(before, line))
 	}
 	if complete {
 		w.before = before
 	}
-	return "", false
+	return strings.Join(hit, "\n"), hit != nil
 }
 
-// minWrappedEcho is how much of the command line's beginning a line must end
-// with to be taken for the first part of a wrapped echo.
-const minWrappedEcho = 16
+// maxEchoLines is over how many lines a terminal may have wrapped a command line.
+const maxEchoLines = 6
 
-// echoed reports whether line, one of the first after the command was typed, is
-// still the command line as the terminal shows it.
-func (w *patternWatch) echoed(line string, complete bool) bool {
-	lead := append(slices.Clone(w.lead), line)
-	if complete {
-		w.lead = lead
-	}
-	text := strings.TrimSpace(strings.Join(lead, ""))
-	if text == "" || shape.DropEchoedCommand(strings.Join(lead, "\n"), w.echo) == "" {
-		return true
-	}
-	// A command line wider than the terminal: so far it is the beginning of it.
-	for k := len(w.echo); k >= minWrappedEcho; k-- {
-		if strings.HasSuffix(text, strings.TrimSpace(w.echo[:k])) {
-			return true
+// pastEcho drops the command line, as the terminal shows it, from the first lines
+// after the command was typed, and the blank lines before it.
+func (w *patternWatch) pastEcho(lines []string) []string {
+	for i, line := range lines {
+		if w.echo == "" {
+			return lines[i:]
+		}
+		text := strings.TrimRight(line, " \t")
+		if text == "" && len(w.lead) == 0 {
+			continue
+		}
+		w.lead = append(w.lead, line)
+		switch {
+		case text != "" && (shape.DropEchoedCommand(strings.Join(w.lead, "\n"), w.echo) == "" ||
+			len(w.lead) == 1 && shape.IsRedrawnEcho(line, w.echo, w.text.Redrawn())):
+			// All of it, or the last part, which is what a line editor that
+			// redraws a long line leaves.
+			w.echo, w.lead = "", nil
+		case text != "" && len(w.lead) < maxEchoLines && beginsEcho(text, w.echo, len(w.lead) == 1):
+			// Perhaps one part of several.
+		default:
+			out := append(w.lead, lines[i+1:]...)
+			w.echo, w.lead = "", nil
+			return out
 		}
 	}
-	if complete {
-		w.echo, w.lead = "", nil
+	return nil
+}
+
+// beginsEcho reports whether line may be a part of the command line that is not
+// its last: behind the prompt the beginning, and then any.
+func beginsEcho(line, echo string, first bool) bool {
+	if !first {
+		return strings.Contains(echo, line)
+	}
+	for k := len(echo) - 1; k > 0; k-- {
+		if part := strings.TrimRight(echo[:k], " "); part != "" && strings.HasSuffix(line, part) {
+			return true
+		}
 	}
 	return false
 }

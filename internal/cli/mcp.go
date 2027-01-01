@@ -14,6 +14,7 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/backend"
 	"github.com/treeleaves30760/pairmux/internal/mcpserver"
 	"github.com/treeleaves30760/pairmux/internal/mux"
+	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/state"
 	"github.com/treeleaves30760/pairmux/internal/version"
 )
@@ -24,18 +25,40 @@ import (
 func (c *Ctx) cmdMCP(args []string) int {
 	var layer string
 	seen := map[string]bool{}
-	pos, err := parseFlags(args, flagSpec{vals: map[string]*string{"layer": &layer}, seen: seen})
+	dash := -1
+	pos, err := parseFlags(args, flagSpec{vals: map[string]*string{"layer": &layer}, seen: seen, beforeDash: &dash})
 	if err != nil {
 		return c.usage(mcpUsage, err.Error())
 	}
-	if len(pos) != 1 || pos[0] != "serve" {
+	if len(pos) == 0 || pos[0] != "serve" || dash == 0 || (dash < 0 && len(pos) != 1) || (dash >= 0 && dash != 1) {
 		return c.usage(mcpUsage, "serve is the only supported MCP transport command")
+	}
+	once := pos[1:]
+	if dash == 1 {
+		// A reply, not a session: always the envelope a tool call returns.
+		c.JSON = true
+		if len(once) == 0 {
+			return c.usage(mcpUsage, "name a pairmux command after --")
+		}
+		switch once[0] {
+		case "mcp", "attach", "watch", "tui", "ui":
+			return c.usage(mcpUsage, once[0]+" gives no single reply")
+		}
 	}
 	if seen["layer"] {
 		if err := c.enterNamedLayer(layer); err != nil {
+			if dash == 1 {
+				return c.fail(output.CodeBadArgs, err.Error(), "pairmux ls --tree")
+			}
 			_, _ = fmt.Fprintf(os.Stderr, "pairmux mcp: %v\n", err)
 			return 1
 		}
+	}
+	if dash == 1 {
+		if rc, refused := c.enforceScope(once); refused {
+			return rc
+		}
+		return c.dispatch(once)
 	}
 	executable, err := os.Executable()
 	if err != nil {

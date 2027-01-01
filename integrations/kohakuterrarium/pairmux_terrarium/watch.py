@@ -7,6 +7,7 @@ command has printed, so what happened in between is found as well.
 """
 
 import asyncio
+import re
 from typing import Any
 
 from kohakuterrarium.core.events import TriggerEvent
@@ -24,13 +25,15 @@ MAX_STILL_MINUTES = 7 * 24 * 60
 # What a retry cannot change: the terminal or the command is not there.
 _FINAL = frozenset({"E_NO_TERMINAL", "E_BAD_ARGS", "E_SCOPE", "E_HUMAN_ONLY"})
 _RETRY_SECONDS = (1, 5, 15, 30, 60)
+# A terminal, or one that an agent in a terminal opened: train, train/eval.
+_TERMINAL = re.compile(r"[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*")
 _MAX_OUTPUT = 4000
 
 
-def _wait_arguments(address: str, asked: dict[str, Any], seconds: int) -> list[str]:
-    args = ["wait", address, "--done", "--cmd", str(asked["command_id"])]
+def _wait_arguments(asked: dict[str, Any], seconds: int) -> list[str]:
+    args = ["wait", asked["terminal"], "--done", "--cmd", str(asked["command_id"])]
     if asked["pattern"]:
-        args += ["--pattern", asked["pattern"]]
+        args += [f"--pattern={asked['pattern']}"]
         if asked["after"]:
             args += ["--after", str(asked["after"])]
     if asked["still_minutes"]:
@@ -113,8 +116,7 @@ class PairmuxWatch(BaseTrigger):
                 _, pairmux = await asyncio.to_thread(
                     pairmux_of, self.host_agent, asked["server"]
                 )
-                address = pairmux.address(asked["terminal"])
-                reply = await pairmux.ask(*_wait_arguments(address, asked, seconds))
+                reply = await pairmux.ask(*_wait_arguments(asked, seconds))
             except Exception as exc:  # noqa: BLE001 - a watch never ends in silence
                 code = getattr(exc, "code", "")
                 if code == "E_DEAD":
@@ -216,20 +218,16 @@ class PairmuxWatchTool(BaseTool):
             asked["server"], pairmux = await asyncio.to_thread(
                 pairmux_of, agent, asked["server"]
             )
-            address = pairmux.address(asked["terminal"])
-            reply = await pairmux.ask(*_wait_arguments(address, asked, 0))
+            reply = await pairmux.ask(*_wait_arguments(asked, 0))
         except PairmuxError as exc:
-            said = str(exc)
-            if said.startswith("usage:"):  # it does not know these flags
-                said = "this needs pairmux 1.20.0 or newer: the user can run `pairmux update`"
-            return ToolResult(error=said, exit_code=1)
+            return ToolResult(error=str(exc), exit_code=1)
         if reply.get("status") != "timeout":
             return ToolResult(
                 output=f"No watch was set. {told(asked, reply, woken=False)}",
                 exit_code=0,
             )
         asked["after"] = reply.get("after") or asked["after"]
-        terminal = asked["terminal"].replace("/", "-")
+        terminal = asked["terminal"].replace("/", ".")  # which no name has
         watch_id = f"watch-{asked['server']}-{terminal}-{asked['command_id']}"
         await agent.remove_trigger(watch_id)
         await agent.trigger_manager.add(
@@ -259,6 +257,10 @@ def _asked(args: dict[str, Any]) -> dict[str, Any]:
         }
     except (TypeError, ValueError, OverflowError) as exc:
         raise PairmuxError(f"an argument is not a number: {exc}") from None
+    if not _TERMINAL.fullmatch(asked["terminal"]):
+        raise PairmuxError(
+            f"{asked['terminal']!r} is not a terminal; use its name as pairmux_new gave it"
+        )
     if asked["command_id"] < 1:
         raise PairmuxError("command_id is the cmd_id that pairmux_run answered with")
     if not 0 <= asked["still_minutes"] <= MAX_STILL_MINUTES:

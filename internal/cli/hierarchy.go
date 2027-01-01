@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/output"
@@ -174,14 +177,39 @@ func (c *Ctx) unnamedLayerRuns(socket, name string) bool {
 // an MCP server it started: each of them inherits this variable.
 const clientMark = "KT_STARTED_AS"
 
-// leaveClientMark keeps the mark out of a new terminal in a layer that runs
-// already. Whoever opened the layer decides how long its terminals live. When it
-// was not this client, its end must not reach into them. When it was, the
-// multiplexer server has the mark and ends with the client, terminals included.
+// clientMarkFile is in the state directory of an endpoint whose multiplexer
+// server was started with the mark, and so ends with that client.
+const clientMarkFile = ".client-mark"
+
+// leaveClientMark keeps the mark out of a new terminal, and of a server started
+// for it, on an endpoint that runs already without it. Whoever opened the endpoint
+// decides how long its terminals live: when that was not this client, its end must
+// not reach into them, and when it was, they all end with it.
 func (c *Ctx) leaveClientMark() {
-	if os.Getenv(layerEnv) != "" && os.Getenv(clientMark) != "" && c.layer(c.baseSocket()).HasSession() {
+	if os.Getenv(clientMark) == "" {
+		return
+	}
+	base := &Ctx{StateDir: c.StateDir, Mux: c.layer(c.baseSocket())}
+	if _, err := os.Stat(filepath.Join(base.namespaceDir(), clientMarkFile)); errors.Is(err, fs.ErrNotExist) && base.Mux.HasSession() {
 		_ = os.Unsetenv(clientMark)
 	}
+}
+
+// ensureSession starts the endpoint's server when none runs, and notes whether
+// it has the mark of a client.
+func (c *Ctx) ensureSession() error {
+	c.leaveClientMark()
+	if !c.Mux.HasSession() {
+		note := filepath.Join(c.namespaceDir(), clientMarkFile)
+		if os.Getenv(clientMark) == "" {
+			if err := os.Remove(note); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		} else if err := errors.Join(os.MkdirAll(c.namespaceDir(), 0o700), os.WriteFile(note, nil, 0o600)); err != nil {
+			return err
+		}
+	}
+	return c.Mux.EnsureSession()
 }
 
 func (c *Ctx) openLayers() error {

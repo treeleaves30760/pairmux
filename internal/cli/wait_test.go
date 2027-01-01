@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -124,13 +125,13 @@ func TestPatternWatch(t *testing.T) {
 				j := &journal.Journal{Dir: t.TempDir()}
 				re := regexp.MustCompile(tt.re)
 				w := patternWatch{}
-				got, hit := w.poll(j, re)
+				got, hit := w.poll(j, re, math.MaxInt64)
 				for at := 0; at < len(tt.raw) && !hit; at += step {
 					raw := tt.raw[:min(at+step, len(tt.raw))]
 					if err := os.WriteFile(j.RawPath(), []byte(raw), 0o600); err != nil {
 						t.Fatal(err)
 					}
-					got, hit = w.poll(j, re)
+					got, hit = w.poll(j, re, math.MaxInt64)
 				}
 				// A line can match before it is complete.
 				if hit != tt.wantHit || (step == 1 && !strings.HasPrefix(tt.want, got)) || (step > 1 && got != tt.want) {
@@ -163,7 +164,7 @@ func TestPatternWatchSurvivesAMissingLog(t *testing.T) {
 		defer close(polled)
 		for range 20000 {
 			w := patternWatch{}
-			w.poll(j, re)
+			w.poll(j, re, math.MaxInt64)
 		}
 	}()
 	select {

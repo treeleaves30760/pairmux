@@ -1,9 +1,9 @@
 """Terminals that go on when KohakuTerrarium ends.
 
 KT ends every program that an MCP server of it started, once the server stops. The first
-terminal of a layer starts the program that holds all of them, so whoever opens that one
-decides: opened by the MCP server, every job ends with KT. This plugin opens it instead,
-just before the creature opens its first, as you would with ``pairmux new``.
+terminal starts the program that holds all of them, so whoever opens that one decides:
+opened by the MCP server, every job ends with KT. This plugin opens one instead, just
+before the creature opens its first, as you would with ``pairmux new``.
 """
 
 import asyncio
@@ -20,7 +20,7 @@ HOME = "home"
 
 
 class PairmuxKeep(BasePlugin):
-    """Open the creature's layer from outside of its MCP server."""
+    """Open the creature's first terminal from outside of its MCP server."""
 
     name = "pairmux_keep"
     runs_code = True
@@ -40,9 +40,10 @@ class PairmuxKeep(BasePlugin):
             _, pairmux = await asyncio.to_thread(
                 pairmux_of, self._agent, str(args.get("server") or "")
             )
-            if pairmux.layer:
-                await pairmux.ask("new", "--name", pairmux.address(HOME))
-                logger.info("Layer opened", layer=pairmux.layer)
+            there = (await pairmux.ask("ls")).get("terminals") or []
+            if all(one.get("status") == "dead" for one in there):
+                await pairmux.ask("new", "--name", HOME)
+                logger.info("First pairmux terminal opened", server=args.get("server"))
         except PairmuxError as exc:
             if exc.code != "E_EXISTS":
                 raise PluginBlockError(

@@ -36,7 +36,7 @@ const (
 	doctorUsage  = "pairmux doctor"
 	updateUsage  = "pairmux update"
 	skillUsage   = "pairmux skill install [--target T|all] [--dry-run] (-t is an alias for --target)"
-	mcpUsage     = "pairmux mcp serve [--layer NAME]"
+	mcpUsage     = "pairmux mcp serve [--layer NAME] [-- COMMAND ARGS...]"
 	versionUsage = "pairmux version"
 	helpUsage    = "pairmux help [command]"
 )
@@ -246,7 +246,7 @@ var commandHelp = map[string]*cmdHelp{
 			hf("yes,y", "", ""), hf("dry-run", "", ""),
 		}},
 	"mcp": {usage: mcpUsage, word: true,
-		about: "Serve the pairmux tools over MCP (newline-delimited JSON-RPC on stdio) until the client\nhangs up. Configure the client to run: pairmux mcp serve",
+		about: "Serve the pairmux tools over MCP (newline-delimited JSON-RPC on stdio) until the client\nhangs up. Configure the client to run: pairmux mcp serve\nWith a pairmux command after --, run that one as the client would, print its JSON reply\nand exit: pairmux mcp serve --layer NAME -- ls",
 		flags: []helpFlag{hf("layer", "NAME", "give this client a layer of its own: it drives only the terminals it opens there,\nand you address them as NAME/<terminal>")}},
 	"export": {usage: exportUsage, text: exportHelp,
 		flags: []helpFlag{

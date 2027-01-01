@@ -230,10 +230,6 @@ func StripBoundary(s string) string {
 // span. At ~220 columns that admits commands over a thousand characters long.
 const maxEchoWrapLines = 6
 
-// minRedrawnEcho is the shortest command whose last part alone is taken for its
-// echo. Shorter ones fit beside the prompt in any terminal one works in.
-const minRedrawnEcho = 60
-
 // DropEchoedCommand removes the echoed command line. If the first non-empty line
 // ends with cmd (any prompt prefix is tolerated), that line — and any blank lines
 // before it — are dropped. Terminals hard-wrap input longer than the pane width,
@@ -243,9 +239,6 @@ const minRedrawnEcho = 60
 // right-trimmed (tmux may pad captured lines with trailing spaces). If a join
 // ends with cmd, all its lines plus the leading blanks are dropped. If nothing
 // matches, the text is returned unchanged. An empty cmd is a no-op.
-//
-// A line editor that wraps by itself (bash's) goes back with \r instead of a
-// newline, and CollapseCR leaves the last part of the command line alone.
 func DropEchoedCommand(text, cmd string) string {
 	if cmd == "" {
 		return text
@@ -259,9 +252,6 @@ func DropEchoedCommand(text, cmd string) string {
 		return text // all blank
 	}
 	if strings.HasSuffix(strings.TrimRight(lines[i], " \t"), cmd) {
-		return strings.Join(lines[i+1:], "\n")
-	}
-	if tail := strings.TrimRight(lines[i], " \t"); len(cmd) >= minRedrawnEcho && tail != "" && strings.HasSuffix(cmd, tail) {
 		return strings.Join(lines[i+1:], "\n")
 	}
 	for k := 2; k <= maxEchoWrapLines && i+k <= len(lines); k++ {
@@ -280,6 +270,25 @@ func DropEchoedCommand(text, cmd string) string {
 		}
 	}
 	return text
+}
+
+// IsRedrawnEcho reports whether line, the first with text, is what is left of the
+// echo of cmd. A line editor that wraps by itself (bash's) goes back with \r
+// instead of a newline, and CollapseCR then leaves the last part alone. redrawn
+// says that there was such a \r (Stream.Redrawn): without one, a line that reads
+// like the end of the command is its output, as with echo sentence.
+func IsRedrawnEcho(line, cmd string, redrawn bool) bool {
+	tail := strings.TrimRight(line, " \t")
+	return redrawn && tail != "" && strings.HasSuffix(cmd, tail)
+}
+
+// dropEcho is DropEchoedCommand that also knows a redrawn echo.
+func dropEcho(text, cmd string, redrawn bool) string {
+	body := strings.TrimLeft(text, " \t\n")
+	if line, rest, _ := strings.Cut(body, "\n"); IsRedrawnEcho(line, strings.TrimLeft(cmd, " \t"), redrawn) {
+		return rest
+	}
+	return DropEchoedCommand(text, cmd)
 }
 
 // wrapJoinEndsWith reports whether the candidate wrapped-echo lines end with cmd
@@ -338,7 +347,9 @@ func Render(raw []byte, cmd string, head, tail int) (string, int) {
 	b := CollapseCR(raw)
 	b = StripANSI(b)
 	text := trimTrailingBlankLines(string(b))
-	text = DropEchoedCommand(text, cmd)
+	var s Stream
+	s.Add(raw)
+	text = dropEcho(text, cmd, s.Redrawn())
 	text = trimLeadingBlankLines(text)
 	return Truncate(text, head, tail)
 }
