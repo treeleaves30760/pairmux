@@ -62,6 +62,32 @@ addresses `api/tests`, so following them stays on the right layer. Each `wait`, 
 `ask` can name several terminals of **one** layer (`wait api/tests,api/lint --done --all`).
 Use separate calls for different layers.
 
+## An agent outside pairmux
+
+An agent that does not run in a pairmux terminal has no scope, so an MCP client you connect with
+`pairmux mcp serve` works on your own layer. Give it one of its own with `--layer` (v1.19.0+):
+
+```json
+{"command": "pairmux", "args": ["mcp", "serve", "--layer", "trainer"]}
+```
+
+It then stands where an agent in a terminal called `trainer` would: it drives what it opens and what
+is below that, and cannot address your terminals or another layer's. Two clients with different names
+can both have a terminal called `job`. You reach them as `trainer/job`:
+
+```bash
+pairmux ls --tree              # lists trainer/job beside your own terminals
+pairmux attach trainer/job     # look, take over, hand back
+pairmux kill trainer           # end the layer and everything in it
+```
+
+The layer outlives the client. A client started again with the same name finds its terminals as it
+left them. Clients that should share terminals use the same name.
+
+Some clients end every program their MCP server started, this layer included.
+[KohakuTerrarium](./kohakuterrarium.md#jobs-that-run-for-hours) is one. Open the layer yourself first,
+with `pairmux new --name trainer/home`, and its terminals stay.
+
 ## Talking to a worker
 
 In v1.12.0+, try `pairmux ask api "Which tests cover GET /users?"` once the worker is at its

@@ -23,6 +23,7 @@ const sidebars: SidebarsConfig = {
         'guides/approval-policy',
         'guides/multi-agent-sharing',
         'guides/agent-hierarchy',
+        'guides/kohakuterrarium',
         'guides/fleet-recovery',
         'guides/subagent-tree',
         'guides/tui',

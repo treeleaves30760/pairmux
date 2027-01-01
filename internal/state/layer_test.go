@@ -3,6 +3,7 @@ package state
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
@@ -69,5 +70,37 @@ func TestIsDescendantLayerFollowsHashedNames(t *testing.T) {
 	}
 	if IsDescendantLayer(root, mux.BackendTmux, grand, parent) {
 		t.Fatal("ancestor recognised as descendant")
+	}
+}
+
+// A layer opened without a terminal is below the endpoint it was named on, and
+// is not a terminal of it.
+func TestNamedLayers(t *testing.T) {
+	root := t.TempDir()
+	if got := NamedLayers(root, "tmux", "top"); got != nil {
+		t.Fatalf("NamedLayers before any = %v", got)
+	}
+	for _, name := range []string{"trainer", "data", "trainer"} {
+		if err := NameLayer(root, "tmux", "top", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range []string{"", "a/b", "..", ".x"} {
+		if err := NameLayer(root, "tmux", "top", bad); err == nil {
+			t.Errorf("NameLayer(%q) was accepted", bad)
+		}
+	}
+	if got := NamedLayers(root, "tmux", "top"); !slices.Equal(got, []string{"data", "trainer"}) {
+		t.Fatalf("NamedLayers = %v", got)
+	}
+	if got := stateDirsAt(SocketDirFor(root, "tmux", "top"), "top"); len(got) != 0 {
+		t.Fatalf("named layers were read as terminals: %v", got)
+	}
+	trainer := ChildSocket("top", "trainer")
+	if !IsDescendantLayer(root, "tmux", "top", trainer) {
+		t.Error("a named layer is not below its endpoint")
+	}
+	if IsDescendantLayer(root, "tmux", trainer, "top") || IsDescendantLayer(root, "tmux", trainer, ChildSocket("top", "data")) {
+		t.Error("a named layer reaches its parent or its sibling")
 	}
 }

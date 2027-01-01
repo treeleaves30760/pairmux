@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **An MCP client can have a layer of its own.** `pairmux mcp serve --layer NAME` confines the client
+  to the terminals it opens, as an agent in a terminal called `NAME` already is: it cannot address
+  yours or another client's, and commands kept for a person refuse it. The layer outlives the client,
+  so one started again with the same name finds its terminals as it left them; a client that ends
+  everything it started, such as KohakuTerrarium, needs the layer opened from above first. `ls --tree`, `events`
+  and the TUI show these terminals as `NAME/<terminal>`, `kill NAME` ends the layer, and `prune`
+  reclaims it. Without `--layer` nothing changes.
+- `pairmux new --name NAME/TERMINAL` opens such a layer from above, and `ls --tree` now lists it.
+  Before, a terminal created under a name that no terminal had was left out of every listing.
+- A guide to [using pairmux with KohakuTerrarium](https://pairmux-docs.treeleaves30760.com/guides/kohakuterrarium).
+
 ### Changed
 
 - **A long job's log no longer slows pairmux down.** While a command ran, every status check

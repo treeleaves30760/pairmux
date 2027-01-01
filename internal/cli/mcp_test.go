@@ -8,7 +8,7 @@ import (
 )
 
 func TestMCPServeIsOnlySupportedMCPCommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"http"}, {"serve", "extra"}} {
+	for _, args := range [][]string{nil, {"http"}, {"serve", "extra"}, {"serve", "--layer"}, {"--layer", "a"}, {"serve", "--other", "a"}} {
 		var buf bytes.Buffer
 		ctx := newTestCtx(&buf, true)
 		if rc := ctx.cmdMCP(args); rc != 2 {
@@ -30,5 +30,39 @@ func TestDispatchRoutesMCP(t *testing.T) {
 	}
 	if envelope := decode(t, &buf); envelope.Error == nil || envelope.Error.Code != output.CodeBadArgs {
 		t.Errorf("envelope = %+v", envelope)
+	}
+}
+
+func TestIsPairmuxServeWithALayer(t *testing.T) {
+	for _, tt := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"mcp", "serve"}, true},
+		{[]string{"mcp", "serve", "--layer", "trainer"}, true},
+		{[]string{"mcp", "serve", "--layer=trainer"}, true},
+		{[]string{"mcp", "serve", "extra"}, false},
+		{[]string{"mcp", "serve", "--other", "x"}, false},
+		{[]string{"mcp"}, false},
+		{[]string{"ls", "mcp"}, false},
+	} {
+		if got := isPairmuxServe("/usr/local/bin/pairmux", tt.args); got != tt.want {
+			t.Errorf("isPairmuxServe(%v) = %v, want %v", tt.args, got, tt.want)
+		}
+	}
+}
+
+func TestTUINamesTheLayerNoTerminalShows(t *testing.T) {
+	a := &tuiApp{}
+	top := treeNode{Path: "trainer/train", Layer: "trainer"}
+	top.Term.Name = "train"
+	below := treeNode{Path: "trainer/train/sub", Depth: 1}
+	below.Term.Name = "sub"
+	if got := a.rowName(top) + " " + a.rowName(below); got != "trainer/train sub" {
+		t.Errorf("rows read %q", got)
+	}
+	a.filter = "s"
+	if got := a.rowName(below); got != "trainer/train/sub" {
+		t.Errorf("under a filter the row reads %q", got)
 	}
 }

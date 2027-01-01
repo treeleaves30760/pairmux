@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/output"
@@ -133,6 +134,23 @@ func (c *Ctx) resolveTarget(name *string) (int, bool) {
 	c.aliases[leaf] = strings.Join(segs, "/")
 	*name = leaf
 	return 0, false
+}
+
+// nameUndrivenLayers records every layer on the way to ref that no terminal
+// stands for, so that listings show what `new --name layer/terminal` is about
+// to put there.
+func (c *Ctx) nameUndrivenLayers(ref string) error {
+	segs := strings.Split(ref, "/")
+	socket := c.baseSocket()
+	for _, name := range segs[:len(segs)-1] {
+		if !slices.Contains(state.LayerNames(c.StateDir, c.Mux.Backend(), socket), name) {
+			if err := state.NameLayer(c.StateDir, c.Mux.Backend(), socket, name); err != nil {
+				return err
+			}
+		}
+		socket = state.ChildSocket(socket, name)
+	}
+	return nil
 }
 
 // resolveTargets keeps the whole list on one layer. Check the prefixes

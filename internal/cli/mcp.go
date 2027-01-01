@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/mcpserver"
+	"github.com/treeleaves30760/pairmux/internal/mux"
+	"github.com/treeleaves30760/pairmux/internal/state"
 	"github.com/treeleaves30760/pairmux/internal/version"
 )
 
@@ -16,8 +18,20 @@ import (
 // stdout belongs exclusively to JSON-RPC; startup and transport failures are
 // therefore reported on stderr rather than through a pairmux.v1 envelope.
 func (c *Ctx) cmdMCP(args []string) int {
-	if len(args) != 1 || args[0] != "serve" {
+	var layer string
+	seen := map[string]bool{}
+	pos, err := parseFlags(args, flagSpec{vals: map[string]*string{"layer": &layer}, seen: seen})
+	if err != nil {
+		return c.usage(mcpUsage, err.Error())
+	}
+	if len(pos) != 1 || pos[0] != "serve" {
 		return c.usage(mcpUsage, "serve is the only supported MCP transport command")
+	}
+	if seen["layer"] {
+		if err := c.enterNamedLayer(layer); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "pairmux mcp: %v\n", err)
+			return 1
+		}
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -43,4 +57,31 @@ func (c *Ctx) cmdMCP(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// enterNamedLayer moves this process, and every tool call it will run, onto the
+// layer name below the endpoint it was started on, and confines them to it. An
+// agent that is not in a pairmux terminal (its framework started the server)
+// then stands where one in a terminal called name would: it may drive its own
+// terminals and what they drive, not the person's or another agent's, and the
+// commands kept for a person refuse it.
+func (c *Ctx) enterNamedLayer(name string) error {
+	if !state.ValidName(name) {
+		return fmt.Errorf("invalid --layer %q: %s", name, terminalNameHint)
+	}
+	parent := c.Mux.SocketName()
+	if !mux.ValidSocketName(parent) {
+		return fmt.Errorf("invalid socket name %q", parent)
+	}
+	if err := state.NameLayer(c.StateDir, c.Mux.Backend(), parent, name); err != nil {
+		return err
+	}
+	child := state.ChildSocket(parent, name)
+	for _, kv := range [][2]string{{"PAIRMUX_SOCKET", child}, {ScopeEnv, child}} {
+		if err := os.Setenv(kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	c.Mux = c.layer(child)
+	return nil
 }

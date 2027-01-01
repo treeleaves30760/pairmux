@@ -110,6 +110,11 @@ func (c *Ctx) pruneSweep(olderThan time.Duration, dryRun bool) int {
 			}
 		}
 	}
+	for _, name := range state.NamedLayers(c.StateDir, c.Mux.Backend(), c.Mux.SocketName()) {
+		for _, l := range c.orphanLayers(c.Mux.SocketName(), name, name+"/", 0) {
+			add(l.name, l.dir, l.layer)
+		}
+	}
 	if ents, err := os.ReadDir(c.namespaceDir()); err == nil {
 		for _, ent := range ents {
 			if ent.IsDir() && strings.HasSuffix(ent.Name(), ".prev") {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -472,8 +473,55 @@ const maxLayerDepth = 16
 // endpoint and still have retained state there, live or dead. It reads the
 // filesystem only — no multiplexer call — which is what lets IsDescendantLayer
 // run on every invocation of a scoped process at the cost of a few ReadDirs.
+//
+// The names of the layers opened without a terminal (NamedLayers) are among
+// them: what is below one of those is below this endpoint too.
 func LayerNames(root, backend, socket string) []string {
-	return stateDirsAt(SocketDirFor(root, backend, socket), socket)
+	names := stateDirsAt(SocketDirFor(root, backend, socket), socket)
+	for _, name := range NamedLayers(root, backend, socket) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// namedLayersDir holds one empty file per named layer of an endpoint. The dot
+// keeps it from ever being a terminal's directory (ValidName).
+const namedLayersDir = ".layers"
+
+// NameLayer records that the layer ChildSocket(socket, name) is in use without
+// a terminal called name on socket: an MCP client that runs outside pairmux has
+// no terminal of its own, and this is what lets listings find its layer.
+func NameLayer(root, backend, socket, name string) error {
+	if !ValidName(name) {
+		return fmt.Errorf("state: invalid layer name %q", name)
+	}
+	dir := filepath.Join(SocketDirFor(root, backend, socket), namedLayersDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("state: name layer: %w", err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("state: name layer: %w", err)
+	}
+	return f.Close()
+}
+
+// NamedLayers returns the names NameLayer recorded on an endpoint, sorted. The
+// layers need not be running, or ever have held a terminal.
+func NamedLayers(root, backend, socket string) []string {
+	entries, err := os.ReadDir(filepath.Join(SocketDirFor(root, backend, socket), namedLayersDir))
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && ValidName(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
 }
 
 // IsDescendantLayer reports whether target is ancestor itself or an endpoint

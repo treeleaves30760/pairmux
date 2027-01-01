@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -132,8 +133,12 @@ func (c *Ctx) cmdNew(args []string) int {
 			break
 		}
 	} else {
+		ref := name
 		if rc, rejected := c.resolveTarget(&name); rejected {
 			return rc
+		}
+		if err := c.nameUndrivenLayers(ref); err != nil {
+			return c.fail(output.CodeInternal, err.Error(), "check free space and permissions of the state directory")
 		}
 		releaseName, err = state.AcquireNameReservation(c.namespaceDir(), name)
 	}
@@ -1240,15 +1245,24 @@ func (c *Ctx) cmdLs(args []string) int {
 	if err != nil {
 		return c.muxErr(err)
 	}
+	var next []string
+	if !tree {
+		terms := make([]state.Terminal, len(nodes))
+		for i := range nodes {
+			terms[i] = nodes[i].Term
+		}
+		if named := c.liveNamedLayers(c.Mux.SocketName(), terms); len(named) > 0 {
+			next = append(next, "pairmux ls --tree   # include the terminals on layer "+strings.Join(named, ", ")+" (address them as "+named[0]+"/<name>)")
+		}
+	}
 	if len(nodes) == 0 {
-		return c.emit(output.Envelope{Status: "ok", Next: []string{"pairmux new"}})
+		return c.emit(output.Envelope{Status: "ok", Next: append(next, "pairmux new")})
 	}
 	rows := make([]output.TerminalRow, 0, len(nodes))
 	for _, n := range nodes {
 		rows = append(rows, n.row(tree))
 	}
-	var next []string
-	if !tree {
+	if !tree && len(next) == 0 {
 		for _, r := range rows {
 			if r.ChildSocket != "" {
 				next = append(next, "pairmux ls --tree   # include the terminals "+r.Name+" is driving (address them as "+r.Name+"/<name>)")
@@ -1310,6 +1324,12 @@ func (c *Ctx) cmdKill(args []string) int {
 	term, err := state.ResolveAt(c.Mux, c.StateDir, name)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
+			if slices.Contains(c.liveNamedLayers(c.Mux.SocketName(), nil), name) {
+				return c.emit(output.Envelope{Status: "killed", Terminal: name, Next: []string{
+					layersNext(c.killLayers(c.Mux.SocketName(), name, 0)),
+					"pairmux prune reclaims their journals when the history is no longer needed",
+				}})
+			}
 			return c.noTerminal(name)
 		}
 		return c.muxErr(err)

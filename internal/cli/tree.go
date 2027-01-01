@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
@@ -24,6 +25,9 @@ type treeNode struct {
 	Notes   int
 	LastMod time.Time
 	Child   string // live endpoint this terminal drives, or ""
+	// Layer is the named layer a terminal at the top of it is on ("" for every
+	// other terminal): no terminal stands above it to show the name.
+	Layer string
 	// Approval is the request waiting for a human on this terminal, or nil.
 	Approval *output.Approval
 	Last     bool // last sibling in its layer (for tree drawing)
@@ -78,7 +82,45 @@ func (c *Ctx) walkLayer(m mux.Mux, prefix string, depth int, recurse bool, out *
 			_ = c.walkLayer(c.layer(n.Child), n.Path+"/", depth+1, true, out)
 		}
 	}
+	if recurse {
+		c.walkNamedLayers(m, prefix, depth, terms, out)
+	}
 	return nil
+}
+
+// walkNamedLayers adds the live layers of m that no terminal drives, such as
+// the one of `mcp serve --layer`. Nothing stands for the layer itself: its
+// terminals are listed beside m's own, each with the path that addresses it.
+func (c *Ctx) walkNamedLayers(m mux.Mux, prefix string, depth int, terms []state.Terminal, out *[]treeNode) {
+	for _, name := range c.liveNamedLayers(m.SocketName(), terms) {
+		from := len(*out)
+		_ = c.walkLayer(c.layer(state.ChildSocket(m.SocketName(), name)), prefix+name+"/", depth, true, out)
+		for i := from; i < len(*out); i++ {
+			if (*out)[i].Depth == depth {
+				(*out)[i].Layer = name
+			}
+		}
+	}
+	// Siblings now end with the last layer's last terminal.
+	last := true
+	for i := len(*out) - 1; i >= 0 && (*out)[i].Depth >= depth; i-- {
+		if (*out)[i].Depth == depth {
+			(*out)[i].Last, last = last, false
+		}
+	}
+}
+
+// liveNamedLayers returns the named layers of socket that are running, without
+// those a terminal of the same name among terms already stands for.
+func (c *Ctx) liveNamedLayers(socket string, terms []state.Terminal) []string {
+	var live []string
+	for _, name := range state.NamedLayers(c.StateDir, c.Mux.Backend(), socket) {
+		driven := slices.ContainsFunc(terms, func(t state.Terminal) bool { return t.Name == name })
+		if !driven && c.liveChildLayerOf(socket, name) != "" {
+			live = append(live, name)
+		}
+	}
+	return live
 }
 
 // row renders a node as an ls row; withPath adds the path (ls --tree).

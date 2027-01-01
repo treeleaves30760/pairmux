@@ -232,3 +232,7 @@ manual form, which also works on v1.7.0 and older.
 arguments `["mcp", "serve"]`; the surrounding key varies by client. `pairmux skill install` installs the agent skill that
 teaches an agent when and how to use all of this, including how to supervise sub-agents. See
 [Agent Skills](./skills.md).
+
+Add `--layer NAME` (v1.19.0+) to give a client terminals of its own, apart from yours: see
+[An agent outside pairmux](./guides/agent-hierarchy.md#an-agent-outside-pairmux). For
+KohakuTerrarium creatures there is a [separate guide](./guides/kohakuterrarium.md).

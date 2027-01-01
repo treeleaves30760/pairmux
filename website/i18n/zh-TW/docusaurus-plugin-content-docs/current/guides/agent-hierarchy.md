@@ -59,6 +59,32 @@ pairmux kill api/tests
 `api/tests`，照著做就不會跑錯層。每次執行 `wait`、`tell` 或 `ask`，都可以指定**同一層**的多個終端機，
 例如 `wait api/tests,api/lint --done --all`。不同層的終端機要分開下指令。
 
+## 在 pairmux 外面執行的 agent {#an-agent-outside-pairmux}
+
+不在 pairmux 終端機裡執行的 agent 沒有範圍限制，所以用 `pairmux mcp serve` 接上的 MCP 用戶端，
+操作的是你自己的那一層。用 `--layer` 給它專屬的一層（v1.19.0+）：
+
+```json
+{"command": "pairmux", "args": ["mcp", "serve", "--layer", "trainer"]}
+```
+
+它的位置就等於在名為 `trainer` 的終端機裡執行的 agent：可以操作自己開的終端機和更下層的終端機，
+碰不到你的，也碰不到其他層的。兩個名稱不同的用戶端可以各有一個叫 `job` 的終端機。你用
+`trainer/job` 指定它：
+
+```bash
+pairmux ls --tree              # trainer/job 會和你自己的終端機一起列出
+pairmux attach trainer/job     # 進去看、接手、再交還
+pairmux kill trainer           # 結束這一層和裡面的所有東西
+```
+
+用戶端結束後，這一層還會留著。用同一個名稱重新啟動的用戶端，會看到終端機保持原樣。想共用終端機的
+用戶端，就用同一個名稱。
+
+有些用戶端會結束 MCP 伺服器啟動的所有程式，這一層也包括在內，
+[KohakuTerrarium](./kohakuterrarium.md#jobs-that-run-for-hours) 就是如此。先用
+`pairmux new --name trainer/home` 自己開好這一層，裡面的終端機就會留著。
+
 ## 和 worker 對話 {#talking-to-a-worker}
 
 在 v1.12.0+，等 worker 顯示輸入提示後，試著執行 `pairmux ask api "Which tests cover GET /users?"`。

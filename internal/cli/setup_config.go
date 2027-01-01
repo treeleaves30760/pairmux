@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -61,15 +62,13 @@ func isPairmuxServe(command string, args []string) bool {
 	// Either separator: a config may hold a Windows path read on any OS.
 	base := strings.ToLower(command[strings.LastIndexAny(command, `/\`)+1:])
 	base = strings.TrimSuffix(base, ".exe")
-	if base != "pairmux" || len(args) != len(mcpServeArgs) {
+	if base != "pairmux" || len(args) < len(mcpServeArgs) {
 		return false
 	}
-	for i := range args {
-		if args[i] != mcpServeArgs[i] {
-			return false
-		}
-	}
-	return true
+	// A person may have added --layer NAME.
+	rest := args[len(mcpServeArgs):]
+	layered := len(rest) == 1 && strings.HasPrefix(rest[0], "--layer=") || len(rest) == 2 && rest[0] == "--layer"
+	return slices.Equal(args[:len(mcpServeArgs)], mcpServeArgs) && (len(rest) == 0 || layered)
 }
 
 // stripJSONC turns JSON-with-comments into JSON for READING only: it drops //

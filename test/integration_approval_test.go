@@ -3,7 +3,6 @@
 package integration
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,7 +16,6 @@ import (
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
-	"github.com/treeleaves30760/pairmux/internal/mcpserver"
 	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/pty"
 )
@@ -287,43 +285,7 @@ func TestApprovalAppliesThroughMCP(t *testing.T) {
 	withApprovalPolicy(t)
 	pmx(t, e, "new", "--name", "t1")
 
-	cmd := exec.Command(binPath, "mcp", "serve")
-	cmd.Env = append(os.Environ(), "PAIRMUX_STATE_DIR="+e.state, "PAIRMUX_SOCKET="+e.socket, "HOME="+e.home,
-		"PAIRMUX_BACKEND="+itBackend)
-	if e.tmuxTmp != "" {
-		cmd.Env = append(cmd.Env, runtimeRootEnv(e)...)
-	}
-	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = stdin.Close(); _ = cmd.Wait() }()
-	send := func(msg map[string]any) {
-		b, _ := json.Marshal(msg)
-		fmt.Fprintf(stdin, "%s\n", b)
-	}
-	lines := bufio.NewScanner(stdout)
-	lines.Buffer(make([]byte, 1<<20), 1<<20)
-	readID := func(id int) map[string]any {
-		deadline := time.Now().Add(30 * time.Second)
-		for time.Now().Before(deadline) && lines.Scan() {
-			var m map[string]any
-			if json.Unmarshal(lines.Bytes(), &m) == nil && m["id"] == float64(id) {
-				return m
-			}
-		}
-		t.Fatalf("no MCP response %d", id)
-		return nil
-	}
-	send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{
-		"protocolVersion": mcpserver.ProtocolVersion, "capabilities": map[string]any{},
-		"clientInfo": map[string]any{"name": "it", "version": "1"}}})
-	readID(1)
-	send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}})
-	send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{
-		"name": "pairmux_run", "arguments": map[string]any{"terminal": "t1", "command": "echo approve-me via-mcp"}}})
-	resp := readID(2)
+	resp := startMCP(t, e).call("pairmux_run", map[string]any{"terminal": "t1", "command": "echo approve-me via-mcp"})
 	result, _ := resp["result"].(map[string]any)
 	sc, _ := result["structuredContent"].(map[string]any)
 	if sc["status"] != "pending-approval" {
