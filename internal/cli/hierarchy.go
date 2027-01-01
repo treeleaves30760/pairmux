@@ -170,6 +170,20 @@ func (c *Ctx) unnamedLayerRuns(socket, name string) bool {
 		!c.sharedLayer(socket, name) && c.layer(child).HasSession()
 }
 
+// clientMark is how KohakuTerrarium knows the programs it has to end along with
+// an MCP server it started: each of them inherits this variable.
+const clientMark = "KT_STARTED_AS"
+
+// leaveClientMark keeps the mark out of a new terminal in a layer that runs
+// already. Whoever opened the layer decides how long its terminals live. When it
+// was not this client, its end must not reach into them. When it was, the
+// multiplexer server has the mark and ends with the client, terminals included.
+func (c *Ctx) leaveClientMark() {
+	if os.Getenv(layerEnv) != "" && os.Getenv(clientMark) != "" && c.layer(c.baseSocket()).HasSession() {
+		_ = os.Unsetenv(clientMark)
+	}
+}
+
 func (c *Ctx) openLayers() error {
 	if c.opening == nil {
 		return nil

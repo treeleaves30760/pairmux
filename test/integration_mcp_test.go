@@ -3,9 +3,40 @@
 package integration
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
+
+// TestMCPLayerLeavesClientMark: a client that ends what carries its mark does
+// not reach into a layer that was open before it, and does into its own.
+func TestMCPLayerLeavesClientMark(t *testing.T) {
+	t.Setenv("KT_STARTED_AS", "the-client")
+	e := newEnv(t, bashShell)
+	opened := startMCP(t, e, "--layer", "own")
+	defer pmx(t, e, "kill", "own")
+	marked := func(m *mcpClient, name string) bool {
+		t.Helper()
+		m.envelope("pairmux_new", map[string]any{"name": name})
+		out := m.envelope("pairmux_run", map[string]any{"terminal": name, "command": "echo \"<$KT_STARTED_AS>\""})
+		if !strings.Contains(out, `"done"`) {
+			t.Fatalf("run: %s", out)
+		}
+		return strings.Contains(out, "<the-client>") || strings.Contains(out, `\u003cthe-client`)
+	}
+	if !marked(opened, "first") {
+		t.Error("the terminal that opened the layer lost the client's mark")
+	}
+	if err := os.Unsetenv("KT_STARTED_AS"); err != nil {
+		t.Fatal(err)
+	}
+	pmx1(t, e, "new", "--name", "given/home")
+	defer pmx(t, e, "kill", "given")
+	t.Setenv("KT_STARTED_AS", "the-client")
+	if marked(startMCP(t, e, "--layer", "given"), "job") {
+		t.Error("a terminal in a layer that a person opened has the client's mark")
+	}
+}
 
 // TestMCPServeLayer: two MCP clients with a layer each cannot reach the
 // person's terminals or each other's, keep theirs over a restart of the

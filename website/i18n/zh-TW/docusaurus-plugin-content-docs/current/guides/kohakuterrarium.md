@@ -74,7 +74,8 @@ creature 會收到一則訊息。`pattern` 和 `still_minutes` 可以不填。�
 `pairmux kill trainer`。電腦重新開機後，工作不會留下來。
 
 不用這個 plugin 的話，請在 creature 使用之前自己開好這一層，重新開機後也要再做一次：
-`pairmux new --name trainer/home`。
+`pairmux new --name trainer/home`。v1.19.0 只做這一步還不夠，KT 仍會結束大部分的工作，
+包括不是 macOS 內建的 Python。
 
 如果 KT 回報這一層「was opened with tmux, which is not on this program's PATH」（從 Dock 啟動 KT 時可能
 發生），表示它找不到 tmux。請在這個伺服器的設定加上

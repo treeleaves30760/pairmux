@@ -76,7 +76,8 @@ first terminal, `home`, from outside of the server. The jobs are then yours to e
 `pairmux kill trainer`. They do not survive a reboot.
 
 Without the plugin, open the layer yourself before the creature uses it, and again after a reboot:
-`pairmux new --name trainer/home`.
+`pairmux new --name trainer/home`. In v1.19.0 this was not enough: KT still ended most jobs, among
+them a Python that does not come with macOS.
 
 If KT reports that the layer "was opened with tmux, which is not on this program's PATH", as can
 happen when KT was started from the Dock, give the server tmux's folder: add

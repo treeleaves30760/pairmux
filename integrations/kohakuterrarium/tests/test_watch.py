@@ -373,7 +373,9 @@ def test_a_new_watch_takes_the_place_of_the_old_one(place):
 def test_who_opens_the_layer_decides(place, kept):
     """The jobs of a creature end with KT, unless the plugin opened their layer."""
     place.write(plugins=[{"name": "pairmux_keep", "type": "package"}] if kept else [])
-    job = place.until("never")
+    # Not a program of the system: macOS hides the environment of those, and KT finds
+    # what it has to end by a variable in it.
+    job = f"{sys.executable} -c 'import time; time.sleep(600)'"
 
     def call(tool, **args):
         return ScriptEntry(
