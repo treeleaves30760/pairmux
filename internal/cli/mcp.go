@@ -89,8 +89,12 @@ func mcpCommand(args []string) error {
 	if len(args) == 0 {
 		return errors.New("name a pairmux command after --")
 	}
+	flags := args
+	if at := slices.Index(args, "--"); at >= 0 {
+		flags = args[:at]
+	}
 	switch cmd := args[0]; {
-	case cmd == "events" && !slices.Contains(args, "--wait"):
+	case cmd == "events" && !slices.Contains(flags, "--wait"):
 		return errors.New("events needs --wait here, for one reply")
 	case !slices.Contains([]string{"new", "run", "peek", "wait", "send", "ask", "tell", "log", "ls", "events", "kill", "note", "report", "doctor"}, cmd):
 		return fmt.Errorf("%q is not a command of an MCP client", cmd)

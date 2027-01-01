@@ -52,12 +52,13 @@ class PairmuxKeep(BasePlugin):
 
 async def _open(pairmux: Pairmux) -> None:
     """Open the first terminal, or wait for the one that somebody is opening."""
-    for _ in range(40):
+    for attempt in range(40):
         there = (await pairmux.ask("ls")).get("terminals") or []
         if any(one.get("status") != "dead" for one in there):
             return
         try:
-            await pairmux.ask("new", "--name", HOME)
+            # When it does not come up, the name is something else's, such as a layer's.
+            await pairmux.ask("new", "--name", HOME if attempt < 12 else f"{HOME}-2")
         except PairmuxError as exc:
             if exc.code != "E_EXISTS":
                 raise
@@ -65,7 +66,7 @@ async def _open(pairmux: Pairmux) -> None:
         else:
             logger.info("First pairmux terminal opened")
             return
-    raise PairmuxError(f"the terminal {HOME!r} exists but does not run")
+    raise PairmuxError(f"the names {HOME} and {HOME}-2 are taken")
 
 
 __all__ = ["PairmuxKeep"]

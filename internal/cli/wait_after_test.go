@@ -134,6 +134,7 @@ func TestPatternWatchReportsEachLineOnce(t *testing.T) {
 	}{
 		{"an escape without an end", `^ERR`, []string{"\x1b]junk\nERR 1\nERR 2\nERR 3\n" + strings.Repeat("fill\n", 1200), "ERR 4\n"}, "ERR 1|ERR 2|ERR 3|ERR 4"},
 		{"an escape without an end, after a match", `ERR`, []string{"ERR 1 \x1b]junk\nERR 2\nERR 3\n", strings.Repeat("fill\n", 1200), "ERR 4\n"}, "ERR 1 |ERR 2|ERR 3|ERR 4"},
+		{"a title of two lines", `ERR`, []string{"\x1b]0;a\nERR title\aERR 1", " more\nfine\n"}, "ERR 1"},
 		{"a padded progress bar", `epoch|ERR`, []string{"epoch 3 45%          \rERR loss\nfine\n"}, "epoch 3 45|ERR loss"},
 		{"written in two", `error|failed`, []string{"error: build", " failed\n", "error 2\n"}, "error: build|error 2"},
 		{"no new start of line", `^ok|^ERR`, []string{"ok ", "ERR x\n"}, "ok "},

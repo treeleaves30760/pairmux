@@ -490,7 +490,10 @@ def test_who_opens_the_layer_decides(place, kept, name):
         assert len(names) == 3, names
 
 
-def test_keep_without_a_layer(place):
+@pytest.mark.parametrize("taken", [False, True])
+def test_keep_without_a_layer(place, taken):
+    if taken:  # by a layer: no terminal can have the name
+        place.pairmux("new", "--name", "home/x")
     place.serve()
     place.write(plugins=[{"name": "pairmux_keep", "type": "package"}])
 
@@ -506,7 +509,8 @@ def test_keep_without_a_layer(place):
     asyncio.run(run())
     time.sleep(5)  # KT ends what is left behind a moment later
     there = {one["name"]: one["status"] for one in place.pairmux("ls")["terminals"]}
-    assert set(there) == {"home", "train"} and "dead" not in there.values()
+    assert set(there) == {"home-2" if taken else "home", "train"}
+    assert "dead" not in there.values()
 
 
 def test_keep_two_at_once(place):

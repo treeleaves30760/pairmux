@@ -75,8 +75,9 @@ func (s *Stream) Pending() int { return len(s.buf) }
 // Held is how many of the Pending bytes follow the end of a line that an escape
 // sequence without an end yet may have swallowed, that end included.
 func (s *Stream) Held() int {
-	if at := bytes.IndexByte(s.buf, '\n'); at >= 0 {
-		return len(s.buf) - at
+	open := s.buf[s.scan:] // step stops where such a sequence begins
+	if at := bytes.IndexByte(open, '\n'); at >= 0 {
+		return len(open) - at
 	}
 	return 0
 }

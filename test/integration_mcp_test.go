@@ -167,7 +167,7 @@ func TestMCPServeOneCommand(t *testing.T) {
 		if out := as("peek", "mine"); !strings.Contains(out, "E_NO_TERMINAL") {
 			t.Errorf("%v: peek at a terminal above: %s", layer, out)
 		}
-		for _, args := range [][]string{{"--socket", "other", "ls"}, {"approve", "job"}, {"mcp", "serve"}, {"attach", "job"}, {"events"}, {"--", "mcp", "serve"}, {"--", "attach", "job"}, {"help"}, {"ls", "--help"}, {"version"}, {}} {
+		for _, args := range [][]string{{"--socket", "other", "ls"}, {"approve", "job"}, {"mcp", "serve"}, {"attach", "job"}, {"events"}, {"events", "--", "--wait"}, {"--", "mcp", "serve"}, {"--", "attach", "job"}, {"help"}, {"ls", "--help"}, {"version"}, {}} {
 			if out := as(args...); !strings.Contains(out, `"ok":false`) {
 				t.Errorf("%v: %v: %s", layer, args, out)
 			}
