@@ -13,6 +13,7 @@ import (
 	"github.com/treeleaves30760/pairmux/internal/backend"
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/detect"
+	"github.com/treeleaves30760/pairmux/internal/journal"
 	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/muxd"
 	"github.com/treeleaves30760/pairmux/internal/output"
@@ -552,6 +553,28 @@ func trimTrailingBlank(s string) string {
 		end--
 	}
 	return strings.Join(lines[:end], "\n")
+}
+
+// shapedRange cleans raw.log bytes [from, to) without reading them into memory
+// whole, echo of cmd dropped, and keeps the first head and last tail lines.
+func shapedRange(j *journal.Journal, from, to int64, cmd string, head, tail int) (string, int) {
+	r, err := j.OpenRange(from, to)
+	if err != nil {
+		return "", 0
+	}
+	defer r.Close()
+	return shape.RenderFrom(r, cmd, head, tail)
+}
+
+// shapedTail cleans raw.log bytes [from, to) the same way, keeps the last n
+// lines and reports how many it left out.
+func shapedTail(j *journal.Journal, from, to int64, cmd string, n int) (string, int) {
+	r, err := j.OpenRange(from, to)
+	if err != nil {
+		return "", 0
+	}
+	defer r.Close()
+	return shape.TailFrom(r, cmd, n)
 }
 
 // lastLines keeps the final n lines of s and reports how many were dropped.

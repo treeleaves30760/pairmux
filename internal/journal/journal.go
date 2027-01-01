@@ -79,42 +79,62 @@ func (j *Journal) Size() int64 {
 // ReadRange returns raw.log bytes in [from, to). to == -1 (or any negative)
 // means EOF. Offsets are clamped to the current file size and this never errors
 // on a shrunk/missing file — the byte stream is written by another process, so
-// best effort is the contract.
+// best effort is the contract. The whole range is held in memory: read a range
+// that can be a command's entire output with OpenRange.
 func (j *Journal) ReadRange(from, to int64) ([]byte, error) {
-	f, err := os.Open(j.RawPath())
+	r, err := j.OpenRange(from, to)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return []byte{}, nil
-		}
-		return nil, fmt.Errorf("journal: open raw.log: %w", err)
+		return nil, err
 	}
-	defer f.Close()
-
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("journal: stat raw.log: %w", err)
-	}
-	size := fi.Size()
-
-	if from < 0 {
-		from = 0
-	}
-	if to < 0 || to > size {
-		to = size
-	}
-	if from > size {
-		from = size
-	}
-	if from >= to {
-		return []byte{}, nil
-	}
+	defer r.Close()
 
 	// Best effort: the writer may truncate/rotate between stat and read, so a
 	// short read (io.EOF or a transient error) yields whatever we got rather
 	// than surfacing an error.
-	buf := make([]byte, to-from)
-	n, _ := f.ReadAt(buf, from)
+	buf := make([]byte, r.Len())
+	n, _ := io.ReadFull(r, buf)
 	return buf[:n], nil
+}
+
+// Range is an open stretch of raw.log, read from start to end.
+type Range struct {
+	*io.SectionReader
+	f *os.File // nil when raw.log does not exist
+}
+
+// Len is the number of bytes in the range when it was opened.
+func (r *Range) Len() int64 { return r.Size() }
+
+// Close releases the file.
+func (r *Range) Close() error {
+	if r.f == nil {
+		return nil
+	}
+	return r.f.Close()
+}
+
+// OpenRange opens raw.log bytes [from, to) for reading piece by piece, with
+// ReadRange's rules: negative to means EOF, offsets are clamped to the file as
+// it is now, and a missing file is an empty range.
+func (j *Journal) OpenRange(from, to int64) (*Range, error) {
+	f, err := os.Open(j.RawPath())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return &Range{SectionReader: io.NewSectionReader(strings.NewReader(""), 0, 0)}, nil
+		}
+		return nil, fmt.Errorf("journal: open raw.log: %w", err)
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("journal: stat raw.log: %w", err)
+	}
+	size := fi.Size()
+	from = min(max(from, 0), size)
+	if to < 0 || to > size {
+		to = size
+	}
+	return &Range{SectionReader: io.NewSectionReader(f, from, max(to-from, 0)), f: f}, nil
 }
 
 // TailBytes returns up to the last max bytes of raw.log and the absolute offset

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A long job's log no longer slows pairmux down.** While a command ran, every status check
+  (`ls`, `peek`, `events`, `wait`, the TUI) read its whole output again, and a reply about a
+  finished command held that output in memory about three times over. Output is now read in
+  pieces, and a progress line that is redrawn for hours is held once. Measured on macOS with
+  200 MB of progress output: `ls` while the command runs went from 0.54 s and 204 MB to 0.03 s and
+  19 MB, `wait --done` from 397 MB to 20 MB, and `log --grep` from 4.3 s and 587 MB to 1.3 s and
+  23 MB. `wait --pattern` also read everything since the wait began on every poll; it now reads
+  each byte once. Replies are the same as before, except that `run --head 0 --tail 0` of a command
+  with no output no longer reports a line left out, and `log --grep` of an empty log matches nothing.
+- The long-running commands guide has a section on jobs that run for hours: one `wait` that ends
+  when the job finishes, prints an error or goes still.
+
 ## [1.18.0] - 2026-12-31
 
 For anyone who lets `run` time out and reads the result later: every command has an id you can

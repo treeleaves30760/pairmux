@@ -117,6 +117,38 @@ the waiter before the action that emits the line. After a wait timeout, search t
 pairmux --json kill web
 ```
 
+## Jobs that run for hours
+
+A training run or a data job needs one question answered: has anything happened that I should act
+on? Arm every condition in a single `wait`. The first one to come true ends it:
+
+```bash
+pairmux --json new --name train
+pairmux --json run train "python train.py" --timeout 30s
+pairmux --json wait train --done --pattern 'Traceback|out of memory|loss=nan' --stable 600000 --timeout 12h
+```
+
+| `status` | What happened | What to do |
+| --- | --- | --- |
+| `done` | The command finished. | Check `exit_code`; `output` holds the last 20 lines. |
+| `pattern-found` | A line matched. The command may still be running. | Read `output`, then decide whether to stop it. |
+| `stable` | The screen has not changed for 10 minutes (`600000` ms). | The job may be stuck: `pairmux peek train`. |
+| `dead` | The terminal is gone. | `pairmux log train --grep 'Traceback'` still reads its history. |
+| `timeout` | Nothing happened in 12 hours. | Wait again with the command in `next`. |
+
+Choose a `--stable` window longer than the job's quietest healthy stretch, such as an evaluation that
+prints nothing. A progress bar or a clock that keeps moving counts as a change.
+
+`--pattern` sees only output written after that wait began. When you start a new wait, also search
+what came before it: `pairmux log train --grep 'Traceback|out of memory|loss=nan'`.
+
+The job belongs to the terminal, not to the agent that started it. It goes on when the agent
+restarts, and any later session can take up the same wait. It does not survive a reboot, so let the
+program save checkpoints.
+
+Progress bars that redraw one line do not slow pairmux down: memory use does not grow with the log.
+The log itself does grow on disk, by the bytes the program prints, for as long as the terminal is kept.
+
 ## Finding one line in a huge log
 
 When output is truncated, the reply tells you how to get the rest — you never have to re-run the command:

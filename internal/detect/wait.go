@@ -162,46 +162,43 @@ func NewCompletionWatcher(from int64, mode core.Mode, bounded bool) *CompletionW
 // the completion once it is established. done stays false while the command is
 // still running, including while a C-less D sits in its grace window.
 func (w *CompletionWatcher) Poll(j *journal.Journal) (res RunResult, done bool, err error) {
-	if size := j.Size(); size > w.off {
-		data, err := j.ReadRange(w.off, size)
-		if err != nil {
-			return RunResult{}, false, fmt.Errorf("detect: completion watcher: %w", err)
+	_, err = feedNew(j, w.sc, &w.off, func(m Mark) bool {
+		if m.Start < w.from {
+			return false
 		}
-		if len(data) > 0 {
-			w.off += int64(len(data))
-			for _, m := range w.sc.Feed(data) {
-				if m.Start < w.from {
-					continue
-				}
-				if w.bounded != nil {
-					if res, ok := w.bounded.observe(m); ok {
-						return res, true, nil
-					}
-					continue
-				}
-				if !w.requireC {
-					if m.Kind == w.want {
-						return doneResult(m), true, nil
-					}
-					continue
-				}
-				switch m.Kind {
-				case MarkC:
-					if !w.seenC {
-						w.seenC = true
-						w.heldD = nil // a D before our C belonged to someone else
-					}
-				case MarkD:
-					if w.seenC {
-						return doneResult(m), true, nil
-					}
-					if w.heldD == nil {
-						d := m
-						w.heldD, w.graceEnd = &d, time.Now().Add(graceNoC)
-					}
-				}
+		if w.bounded != nil {
+			res, done = w.bounded.observe(m)
+			return done
+		}
+		if !w.requireC {
+			if m.Kind == w.want {
+				res, done = doneResult(m), true
+			}
+			return done
+		}
+		switch m.Kind {
+		case MarkC:
+			if !w.seenC {
+				w.seenC = true
+				w.heldD = nil // a D before our C belonged to someone else
+			}
+		case MarkD:
+			if w.seenC {
+				res, done = doneResult(m), true
+				return true
+			}
+			if w.heldD == nil {
+				d := m
+				w.heldD, w.graceEnd = &d, time.Now().Add(graceNoC)
 			}
 		}
+		return false
+	})
+	if err != nil {
+		return RunResult{}, false, fmt.Errorf("detect: completion watcher: %w", err)
+	}
+	if done {
+		return res, true, nil
 	}
 	if w.heldD != nil && !time.Now().Before(w.graceEnd) {
 		return doneResult(*w.heldD), true, nil
@@ -279,28 +276,27 @@ func waitCompletion(j *journal.Journal, from int64, mode core.Mode, bounded bool
 	sc := NewScanner(from)
 	off := from
 	for {
-		if size := j.Size(); size > off {
-			data, err := j.ReadRange(off, size)
-			if err != nil {
-				return RunResult{}, fmt.Errorf("detect: wait completion: %w", err)
+		var res RunResult
+		done, err := feedNew(j, sc, &off, func(m Mark) bool {
+			if m.Start < from {
+				return false
 			}
-			if len(data) > 0 {
-				off += int64(len(data))
-				for _, m := range sc.Feed(data) {
-					if m.Start < from {
-						continue
-					}
-					if bs != nil {
-						if res, ok := bs.observe(m); ok {
-							return res, nil
-						}
-						continue
-					}
-					if m.Kind == want {
-						return doneResult(m), nil
-					}
-				}
+			if bs != nil {
+				var ok bool
+				res, ok = bs.observe(m)
+				return ok
 			}
+			if m.Kind == want {
+				res = doneResult(m)
+				return true
+			}
+			return false
+		})
+		if err != nil {
+			return RunResult{}, fmt.Errorf("detect: wait completion: %w", err)
+		}
+		if done {
+			return res, nil
 		}
 		now := time.Now()
 		pastDeadline := !now.Before(deadline)
@@ -475,20 +471,4 @@ func DeriveStatus(j *journal.Journal, alive bool, mode core.Mode) core.Status {
 		}
 	}
 	return core.StatusIdle
-}
-
-// scanForMark reports whether a mark of kind want appears in raw.log at or
-// after offset from. It is read-only.
-func scanForMark(j *journal.Journal, from int64, want MarkKind) bool {
-	data, err := j.ReadRange(from, -1)
-	if err != nil {
-		return false
-	}
-	sc := NewScanner(from)
-	for _, m := range sc.Feed(data) {
-		if m.Kind == want && m.Start >= from {
-			return true
-		}
-	}
-	return false
 }

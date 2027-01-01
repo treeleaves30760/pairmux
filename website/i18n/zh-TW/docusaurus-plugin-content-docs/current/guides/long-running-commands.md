@@ -112,6 +112,37 @@ pairmux --json log web --grep "listening on 127"
 pairmux --json kill web
 ```
 
+## 跑好幾個小時的工作 {#jobs-that-run-for-hours}
+
+訓練模型或產生資料時，你只需要知道一件事：有沒有發生該處理的狀況？把所有條件放進同一個 `wait`，
+最先成立的那一個就會結束等待：
+
+```bash
+pairmux --json new --name train
+pairmux --json run train "python train.py" --timeout 30s
+pairmux --json wait train --done --pattern 'Traceback|out of memory|loss=nan' --stable 600000 --timeout 12h
+```
+
+| `status` | 發生了什麼 | 該做什麼 |
+| --- | --- | --- |
+| `done` | 指令結束了。 | 看 `exit_code`；`output` 是最後 20 行。 |
+| `pattern-found` | 有一行符合字樣，指令可能還在跑。 | 讀 `output`，再決定要不要停掉。 |
+| `stable` | 畫面已經 10 分鐘（`600000` 毫秒）沒有變化。 | 工作可能卡住了：`pairmux peek train`。 |
+| `dead` | 終端機已經不在了。 | `pairmux log train --grep 'Traceback'` 仍然讀得到歷史輸出。 |
+| `timeout` | 12 小時內什麼都沒發生。 | 用 `next` 裡的指令再等一次。 |
+
+`--stable` 的時間要比這份工作正常情況下最安靜的一段還長，例如不印任何東西的評估階段。會動的進度條
+或時鐘都算有變化。
+
+`--pattern` 只看這次等待開始之後的輸出。重新等待時，也要搜尋先前的內容：
+`pairmux log train --grep 'Traceback|out of memory|loss=nan'`。
+
+工作屬於終端機，不屬於啟動它的 agent。agent 重新啟動時工作會繼續跑，之後任何一個 session 都能接著等。
+但重新開機後工作不會留下來，所以程式要自己存 checkpoint。
+
+重複改寫同一行的進度條不會拖慢 pairmux：記憶體用量不會隨著日誌變大。日誌檔本身會佔用磁碟空間，
+程式印多少就存多少，終端機保留多久就存多久。
+
 ## 從大量紀錄中找出一行 {#finding-one-line-in-a-huge-log}
 
 輸出被截短時，回應會告訴你怎麼取得剩餘內容，不必重跑指令。

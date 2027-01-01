@@ -488,7 +488,7 @@ func TestParseRangeSpec(t *testing.T) {
 	}
 }
 
-func TestShapedJournalReadsCompleteExplicitView(t *testing.T) {
+func TestShapedRangeReadsPastTheTailCap(t *testing.T) {
 	j, err := journal.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -497,13 +497,29 @@ func TestShapedJournalReadsCompleteExplicitView(t *testing.T) {
 	if err := os.WriteFile(j.RawPath(), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	got, omitted := shapedRange(j, 0, -1, "", 1, 1)
+	if !strings.HasPrefix(got, "early-match\n") || omitted != 0 {
+		t.Fatalf("explicit journal view omitted content before the implicit tail cap (%d lines)", omitted)
+	}
+}
 
-	got, err := shapedJournal(j)
+// shapedTail says how many lines it left out and does not quote a marker.
+func TestShapedTail(t *testing.T) {
+	j, err := journal.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(got, "early-match\n") {
-		t.Fatal("explicit journal view omitted content before the implicit tail cap")
+	if err := os.WriteFile(j.RawPath(), []byte("$ job\n1\n2\n10%\r20%\r\n4\n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		n       int
+		want    string
+		omitted int
+	}{{2, "20%\n4", 2}, {4, "1\n2\n20%\n4", 0}, {3, "2\n20%\n4", 1}} {
+		if got, omitted := shapedTail(j, 0, -1, "job", tt.n); got != tt.want || omitted != tt.omitted {
+			t.Fatalf("shapedTail(%d) = %q, %d, want %q, %d", tt.n, got, omitted, tt.want, tt.omitted)
+		}
 	}
 }
 

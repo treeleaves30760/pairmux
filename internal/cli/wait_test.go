@@ -100,7 +100,7 @@ func TestWaitBadPattern(t *testing.T) {
 	}
 }
 
-func TestMatchShapedPattern(t *testing.T) {
+func TestPatternWatch(t *testing.T) {
 	tests := []struct {
 		name    string
 		raw     string
@@ -119,12 +119,60 @@ func TestMatchShapedPattern(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, hit := matchShapedPattern([]byte(tt.raw), regexp.MustCompile(tt.re))
-			if hit != tt.wantHit || got != tt.want {
-				t.Fatalf("matchShapedPattern = (%q, %v), want (%q, %v)", got, hit, tt.want, tt.wantHit)
+			// Read in one poll, and with a poll after every byte written.
+			for _, step := range []int{len(tt.raw) + 1, 1} {
+				j := &journal.Journal{Dir: t.TempDir()}
+				re := regexp.MustCompile(tt.re)
+				w := patternWatch{}
+				got, hit := w.poll(j, re)
+				for at := 0; at < len(tt.raw) && !hit; at += step {
+					raw := tt.raw[:min(at+step, len(tt.raw))]
+					if err := os.WriteFile(j.RawPath(), []byte(raw), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					got, hit = w.poll(j, re)
+				}
+				// A line can match before it is complete.
+				if hit != tt.wantHit || (step == 1 && !strings.HasPrefix(tt.want, got)) || (step > 1 && got != tt.want) {
+					t.Fatalf("%d bytes a poll: (%q, %v), want (%q, %v)", step, got, hit, tt.want, tt.wantHit)
+				}
 			}
 		})
 	}
+}
+
+// raw.log can be replaced or removed between two looks at it.
+func TestPatternWatchSurvivesAMissingLog(t *testing.T) {
+	j := &journal.Journal{Dir: t.TempDir()}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = os.WriteFile(j.RawPath(), []byte("text"), 0o600)
+				_ = os.Remove(j.RawPath())
+			}
+		}
+	}()
+	re := regexp.MustCompile("never")
+	polled := make(chan struct{})
+	go func() {
+		defer close(polled)
+		for range 20000 {
+			w := patternWatch{}
+			w.poll(j, re)
+		}
+	}()
+	select {
+	case <-polled:
+	case <-time.After(30 * time.Second):
+		t.Error("a poll did not return")
+	}
+	close(stop)
+	<-done
 }
 
 func TestNewNote(t *testing.T) {
