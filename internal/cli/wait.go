@@ -304,12 +304,12 @@ func (c *Ctx) cmdWait(args []string) int {
 			// The command is known, so its output is searched from the first
 			// line: a match printed before this wait, or between two of them,
 			// is found like a later one.
-			t.pattern = patternWatch{off: t.completionFrom, echo: t.completionEcho, exact: true}
-			if at, ok := detect.OutputStart(t.j, t.completionFrom); ok && t.term.Mode == core.ModeHooks {
-				t.pattern = patternWatch{off: at, exact: true}
-			}
-			if after > t.completionFrom {
+			if at, ok := detect.OutputStart(t.j, t.completionFrom); after > t.completionFrom {
 				t.pattern = patternWatch{off: after, exact: true}
+			} else if ok && t.term.Mode == core.ModeHooks {
+				t.pattern = patternWatch{off: at, exact: true}
+			} else {
+				t.pattern = patternWatch{off: t.completionFrom, echo: t.completionEcho, exact: true}
 			}
 		}
 		if t.term.Meta.NoLog && (seen["pattern"] || waitIdle) {
@@ -342,8 +342,15 @@ func (c *Ctx) cmdWait(args []string) int {
 	var extraNext []string
 	var summoned *summons
 	finish := func(t *waitTarget, e output.Envelope) int {
-		if e.After > 0 {
+		if e.Status == "pattern-found" && e.After > 0 {
 			e.Next = append(e.Next, waitRetryHint(names, retryAfter(e.After), timeout)+"   # go on after this match")
+		} else if e.Status == "stable" || e.Status == "timeout" {
+			if wantCmd > 0 {
+				e.CmdID = wantCmd
+			}
+			if patternRE != nil {
+				e.After = t.pattern.searched()
+			}
 		}
 		// One of several agents answered: the wait for the rest is this
 		// one's name dropped, which is otherwise the caller's to work out
@@ -371,8 +378,14 @@ func (c *Ctx) cmdWait(args []string) int {
 	// it from the parsed flags: a hint that dropped --human turned the retry into
 	// a plain idle wait, which at the handoff prompt returns instantly and puts
 	// the agent straight back where it started.
-	retryHint := waitRetryHint(names, retryAfter(after), retryTimeout(timeout, human)) +
-		retryNote(human, notifyHuman)
+	retryHint := func() string {
+		from := after
+		if patternRE != nil {
+			from = max(from, targets[0].pattern.searched())
+		}
+		return waitRetryHint(names, retryAfter(from), retryTimeout(timeout, human)) +
+			retryNote(human, notifyHuman)
+	}
 
 	// A note the human already left and the driver has yet to answer
 	// satisfies the note condition immediately: the natural ordering is "the
@@ -460,11 +473,11 @@ func (c *Ctx) cmdWait(args []string) int {
 					}
 				}
 			}
-			next := []string{targets[0].peekHint, retryHint}
+			next := []string{targets[0].peekHint, retryHint()}
 			if human {
 				// A handoff that times out means the human has not come yet — the one
 				// thing the agent must not conclude is that it should act instead.
-				next = []string{"the human has not answered yet — do NOT type the secret", retryHint, targets[0].peekHint}
+				next = []string{"the human has not answered yet — do NOT type the secret", retryHint(), targets[0].peekHint}
 			} else if turnFlag {
 				// The same wait again is safe: a turn that ends in between
 				// is still there for it (see unansweredTurn).
@@ -477,11 +490,11 @@ func (c *Ctx) cmdWait(args []string) int {
 					}
 				}
 				if len(passedNotes) > 0 {
-					next = append(passedNotes, fmt.Sprintf("pairmux peek %s --screen", targets[0].name), retryHint)
+					next = append(passedNotes, fmt.Sprintf("pairmux peek %s --screen", targets[0].name), retryHint())
 				} else {
 					next = []string{
 						"no turn has ended yet: the agent is still working, or is stopped at something its CLI does not report",
-						fmt.Sprintf("pairmux peek %s --screen", targets[0].name), retryHint,
+						fmt.Sprintf("pairmux peek %s --screen", targets[0].name), retryHint(),
 					}
 				}
 			}
@@ -1506,10 +1519,19 @@ func (w *patternWatch) poll(j *journal.Journal, re *regexp.Regexp) (string, bool
 			break
 		}
 	}
-	if w.echo != "" && len(w.lead) == 0 {
+	if w.echo != "" && strings.TrimSpace(strings.Join(w.lead, "")) == "" {
 		return "", false // perhaps the command line, half written
 	}
 	return w.match(w.text.Rest(), re, false)
+}
+
+// searched is where another wait can go on with nothing missed, 0 when that is
+// not known: the start of the line being written, which may yet match.
+func (w *patternWatch) searched() int64 {
+	if !w.exact || w.echo != "" {
+		return 0
+	}
+	return w.off - int64(w.text.Pending())
 }
 
 // take reads one block. Where the place of a match matters, a block that has

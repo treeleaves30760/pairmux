@@ -11,9 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **One wait for a job that runs for hours, with nothing missed.** `wait NAME --done --cmd ID` now
   also takes `--pattern` and `--stable`. The pattern is searched in everything command `ID` has
-  printed, before the wait too, but not in the command line itself. A `pattern-found` reply has
-  `after`; `--after N` goes on from there, so each match is reported once. Over MCP, `pairmux_wait`
-  has `command_id` and `after`.
+  printed, before the wait too, but not in the command line itself. The reply has `after`, and
+  `--after N` goes on from there: each match is reported once, and a long log is not read again. Over
+  MCP, `pairmux_wait` has `command_id` and `after`.
+
+### Fixed
+
+- In a shell without an output-start mark (bash before 4.4, such as macOS `/bin/sh`), the end of a
+  command line wider than the terminal no longer shows up as the first line of the command's output.
 
 ## [1.19.0] - 2027-01-01
 

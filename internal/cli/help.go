@@ -133,7 +133,7 @@ var commandHelp = map[string]*cmdHelp{
 			hf("human", "", "hand-off: a note or a decision on a held command, the prompt answered,\nor the command done"),
 			hf("done", "", "the running (or next) command finishes; returns its exit code and cmd_id"),
 			hf("cmd", "ID", "with --done: wait for command ID (the cmd_id of a run reply). One that has\nalready ended returns its recorded exit code and output at once and leaves\nany other pending command alone. An id this terminal never had is an error.\nWith --pattern the whole output of command ID is searched, also what it printed\nbefore this wait"),
-			hf("after", "N", "with --cmd and --pattern: search only what follows N, the after of an\nearlier pattern-found reply"),
+			hf("after", "N", "with --cmd and --pattern: search only what follows N, the after of an\nearlier reply"),
 			hf("notify", "", "summon the human: a desktop notification plus `pairmux notify` targets"),
 			hf("timeout", "D", "overall deadline (Go duration; default 300s)"),
 		}},

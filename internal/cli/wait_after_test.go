@@ -69,6 +69,36 @@ func TestPatternWatchGoesOnAfterAMatch(t *testing.T) {
 	}
 }
 
+// A wait that found nothing says where the next can begin: no line is lost,
+// and one that was being written is read whole.
+func TestPatternWatchGoesOnWhereItSearched(t *testing.T) {
+	re := regexp.MustCompile(`^ERR \d+ end$`)
+	raw := []byte("one\r\n\x1b[2mtwo\x1b[0m\r\nstep 1\rstep 2\rERR 7 end\r\nlast\r\n")
+	for cut := range len(raw) {
+		dir := t.TempDir()
+		j := &journal.Journal{Dir: dir}
+		write := func(b []byte) {
+			if err := os.WriteFile(filepath.Join(dir, "raw.log"), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(raw[:cut])
+		w := patternWatch{exact: true}
+		if _, ok := w.poll(j, re); ok {
+			continue
+		}
+		from := w.searched()
+		if from > int64(cut) {
+			t.Fatalf("cut %d: searched %d", cut, from)
+		}
+		write(raw)
+		w = patternWatch{off: from, exact: true}
+		if hit, ok := w.poll(j, re); !ok || !strings.HasSuffix(hit, "ERR 7 end") {
+			t.Fatalf("cut %d, on from %d: %q %v", cut, from, hit, ok)
+		}
+	}
+}
+
 func TestPatternWatchLeavesTheCommandLineOut(t *testing.T) {
 	re := regexp.MustCompile(`ERR`)
 	long := "python train.py --on-failure 'print ERR' --name " + strings.Repeat("abcdefghij", 12)

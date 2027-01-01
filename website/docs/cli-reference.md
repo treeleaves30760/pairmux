@@ -62,7 +62,7 @@ Check its `status` and look for `error` to identify a failure on that terminal.
 | `mode` | string | Stored completion-detection mode: `hooks` or `sentinel`. `hooks-no-C` is a `doctor` diagnostic tier, not an envelope mode. |
 | `exit_code` | int | The command's exit code (`run` and `wait --done`, on `done`; v1.18.0+ `log --cmd`, once the command's end is recorded). |
 | `cmd_id` | int | v1.18.0+: the command's number on that terminal, on `run` (`done`, `running`, `awaiting-input`), `wait --done` and `log --cmd`; on `E_BUSY` it is the command that holds the terminal. See [After a timeout](#after-a-timeout-whose-output-is-it). |
-| `after` | int | v1.20.0+: on `pattern-found` from `wait --done --cmd ID --pattern RE`, the position for `--after`, to go on after this match. |
+| `after` | int | v1.20.0+: on `pattern-found`, `stable` and `timeout` from `wait --done --cmd ID --pattern RE`, how far the output has been searched; `--after` goes on from there. |
 | `duration_ms` | int | Command duration on `done`, or turn duration when the agent CLI reported its start (v1.12.0+). |
 | `until` | string | v1.14.0+: `"matched"` or `"unmatched"` on a `turn-end` reply or gather row when `--until` was given; omitted otherwise. |
 | `agent` | object | v1.12.0+. On recognised programs, `new`, `tell` and `ls` rows identify the `tool`, `hooks` and optional `state`. See [Agent hooks](#agent-hooks). |
@@ -789,8 +789,8 @@ pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--sta
   the command has ended the reply is `done`, whether a line matched or not. A `pattern-found` reply
   has `after`, and `next` has the wait that goes on from there.
 - `--after N` — v1.20.0+, with `--cmd` and `--pattern`: search only what follows position `N`, the
-  `after` of an earlier `pattern-found` reply. Each match is then reported once, and none is missed
-  between two waits. For a line that was still being written, the next wait sees the rest of it.
+  `after` of an earlier reply (`pattern-found`, `stable` or `timeout`). Each match is then reported
+  once, none is missed between two waits, and a long log is not read again. For a matched line that was still being written, the next wait sees the rest of it.
 - `--done` — resolve with `status: done` and the `exit_code` (and, v1.18.0+, `cmd_id` when the command had
   started before the wait) when the running command finishes, or
   when the next one does if the terminal is idle. v1.8.0+: a command that `run` reported as `running`

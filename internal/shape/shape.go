@@ -230,6 +230,10 @@ func StripBoundary(s string) string {
 // span. At ~220 columns that admits commands over a thousand characters long.
 const maxEchoWrapLines = 6
 
+// minRedrawnEcho is the shortest command whose last part alone is taken for its
+// echo. Shorter ones fit beside the prompt in any terminal one works in.
+const minRedrawnEcho = 60
+
 // DropEchoedCommand removes the echoed command line. If the first non-empty line
 // ends with cmd (any prompt prefix is tolerated), that line — and any blank lines
 // before it — are dropped. Terminals hard-wrap input longer than the pane width,
@@ -239,6 +243,9 @@ const maxEchoWrapLines = 6
 // right-trimmed (tmux may pad captured lines with trailing spaces). If a join
 // ends with cmd, all its lines plus the leading blanks are dropped. If nothing
 // matches, the text is returned unchanged. An empty cmd is a no-op.
+//
+// A line editor that wraps by itself (bash's) goes back with \r instead of a
+// newline, and CollapseCR leaves the last part of the command line alone.
 func DropEchoedCommand(text, cmd string) string {
 	if cmd == "" {
 		return text
@@ -252,6 +259,9 @@ func DropEchoedCommand(text, cmd string) string {
 		return text // all blank
 	}
 	if strings.HasSuffix(strings.TrimRight(lines[i], " \t"), cmd) {
+		return strings.Join(lines[i+1:], "\n")
+	}
+	if tail := strings.TrimRight(lines[i], " \t"); len(cmd) >= minRedrawnEcho && tail != "" && strings.HasSuffix(cmd, tail) {
 		return strings.Join(lines[i+1:], "\n")
 	}
 	for k := 2; k <= maxEchoWrapLines && i+k <= len(lines); k++ {

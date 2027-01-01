@@ -112,7 +112,7 @@ func tools() []tool {
 					"human":       booleanProperty("Hand off to a human: wait for a note, or for the prompt the handoff was about to be answered. Also wakes on a human's decision about a command the approval policy held back. Withholds output, so a secret typed into the pane is never quoted back."),
 					"done":        booleanProperty("Wait for the running command to finish, or for the next one when the terminal is idle. Reports its exit code. Shell terminals only."),
 					"command_id":  integerProperty("With done=true and one terminal: the cmd_id of a run reply, to wait for that command. If it has ended, its recorded result comes at once. With pattern, its whole output is searched, also what it printed before this wait.", 1),
-					"after":       integerProperty("With command_id and pattern: search only what follows this position, the after of an earlier pattern-found reply.", 1),
+					"after":       integerProperty("With command_id and pattern: search only what follows this position, the after of an earlier reply.", 1),
 					"notify":      booleanProperty("Summon the human, best-effort: a desktop notification plus the off-desk targets they configured (phone/chat push or a command). Sends only the terminal name, its project (the basename of the directory it was created in), the host name and the attach command. The result's notified field reports each delivery."),
 					"timeout":     stringProperty("Overall deadline as a Go duration, for example 300s."),
 				}, "terminal"),

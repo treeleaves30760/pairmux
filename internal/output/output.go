@@ -242,8 +242,8 @@ type Envelope struct {
 	// --cmd, and the E_BUSY refusal naming the command that holds the
 	// terminal). Numbers start at 1 and are per terminal.
 	CmdID int `json:"cmd_id,omitempty"`
-	// After is where in the terminal's output a wait --cmd --pattern stopped
-	// reading: wait --after takes it to go on from there.
+	// After is how far a wait --cmd --pattern has searched the terminal's
+	// output: wait --after takes it to go on from there.
 	After      int64         `json:"after,omitempty"`
 	DurationMS *int64        `json:"duration_ms,omitempty"`
 	Output     string        `json:"output,omitempty"`

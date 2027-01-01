@@ -50,12 +50,17 @@ func TestWaitCmdPattern(t *testing.T) {
 			next("ALERT 2")
 
 			quiet, _ := pmx(t, e, append(append([]string{}, base...), "20s", "--after", fmt.Sprint(after), "--stable", "700")...)
-			if quiet.Status != "stable" {
-				t.Fatalf("with nothing new: %+v, want stable", quiet)
+			if quiet.Status != "stable" || quiet.After < after || quiet.CmdID != run.CmdID {
+				t.Fatalf("with nothing new: %+v, want stable and after %d or more", quiet, after)
 			}
 			late, _ := pmx(t, e, append(append([]string{}, base...), "1s", "--after", fmt.Sprint(after))...)
 			if late.Status != "timeout" || !nextContains(late.Next, fmt.Sprintf("--after %d", after)) {
 				t.Fatalf("timeout: %+v, want a retry that keeps --after", late)
+			}
+
+			bare, _ := pmx(t, e, "wait", "t1", "--done", "--cmd", id, "--timeout", "300ms")
+			if bare.Status != "timeout" || bare.After != 0 || nextContains(bare.Next, "--after") {
+				t.Fatalf("without a pattern: %+v", bare)
 			}
 
 			// Printed while no wait runs, and still found.
@@ -79,6 +84,29 @@ func TestWaitCmdPattern(t *testing.T) {
 			}
 			t.Fatal("the end of the command was never reported")
 		})
+	}
+}
+
+// TestRunLongCommandEcho: a shell without an output-start mark (bash before
+// 4.4) redraws a command line wider than the terminal. Its end is not output.
+func TestRunLongCommandEcho(t *testing.T) {
+	for _, sh := range []string{bashShell, "/bin/sh", "/bin/zsh", "/opt/homebrew/bin/fish", "/usr/bin/fish", "/bin/dash"} {
+		if _, err := os.Stat(sh); err != nil {
+			continue
+		}
+		e := newEnv(t, sh)
+		pmx(t, e, "new", "--name", "t1")
+		for _, pad := range []int{150, 190, 230, 480} {
+			cmd := "echo " + strings.Repeat("x", 3) + "; true " + strings.Repeat("a", pad) + "; echo 'the last words'"
+			if env, _ := pmx(t, e, "run", "t1", cmd, "--timeout", "30s"); env.Output != "xxx\nthe last words" {
+				t.Errorf("%s, %d wide: output %q", sh, len(cmd), env.Output)
+			}
+			// Output that reads like the end of the command line stays.
+			cmd = "true " + strings.Repeat("a", pad) + "; echo hello"
+			if env, _ := pmx(t, e, "run", "t1", cmd, "--timeout", "30s"); env.Output != "hello" {
+				t.Errorf("%s, %d wide: output %q, want hello", sh, len(cmd), env.Output)
+			}
+		}
 	}
 }
 

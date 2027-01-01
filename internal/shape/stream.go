@@ -64,6 +64,10 @@ func (s *Stream) Add(chunk []byte) []string {
 // is usually one line; more output can still change it.
 func (s *Stream) Rest() []string { return splitShaped(s.buf) }
 
+// Pending is how many of the last bytes added belong to a line that is not
+// complete; a new Stream can go on from where they begin.
+func (s *Stream) Pending() int { return len(s.buf) }
+
 // Clone returns a copy that takes further output on its own.
 func (s *Stream) Clone() Stream {
 	c := *s
