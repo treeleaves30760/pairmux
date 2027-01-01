@@ -64,6 +64,9 @@ func (c *Ctx) pruneOne(name string, olderThan time.Duration, dryRun bool) int {
 	term, err := state.ResolveAt(c.Mux, c.StateDir, name)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
+			if state.IsNamedLayer(c.StateDir, c.Mux.Backend(), c.Mux.SocketName(), name) {
+				return c.pruneNamedLayer(name, olderThan, dryRun)
+			}
 			return c.noTerminal(name)
 		}
 		return c.muxErr(err)
@@ -77,8 +80,7 @@ func (c *Ctx) pruneOne(name string, olderThan time.Duration, dryRun bool) int {
 			fmt.Sprintf("pairmux kill %s first, or run pairmux prune without a name to sweep dead terminals", name))
 	}
 	if !term.Alive && isDir(term.Dir) {
-		cands = append(cands, pruneCandidate{name: name, dir: term.Dir})
-		cands = append(cands, c.orphanLayers(c.Mux.SocketName(), name, name+"/", 0)...)
+		cands = append(cands, c.deadTerminal(*term)...)
 	}
 	return c.finishPrune(filterPruneCandidates(cands, olderThan), dryRun)
 }
@@ -105,17 +107,17 @@ func (c *Ctx) pruneSweep(olderThan time.Duration, dryRun bool) int {
 			add(t.Name+".prev", prev, false)
 		}
 		if !t.Alive && isDir(t.Dir) {
-			add(t.Name, t.Dir, false)
-			for _, l := range c.orphanLayers(c.Mux.SocketName(), t.Name, t.Name+"/", 0) {
-				add(l.name, l.dir, l.layer)
+			for _, l := range c.deadTerminal(t) {
+				if !seen[l.dir] {
+					seen[l.dir] = true
+					cands = append(cands, l)
+				}
 			}
 		}
 	}
 	for _, name := range state.NamedLayers(c.StateDir, c.Mux.Backend(), c.Mux.SocketName()) {
-		if slices.ContainsFunc(terms, func(t state.Terminal) bool { return t.Alive && t.Name == name }) {
-			continue // the history of a live terminal's sub-agents
-		}
-		for _, l := range c.orphanLayers(c.Mux.SocketName(), name, name+"/", 0) {
+		layers, _ := c.orphanLayers(c.Mux.SocketName(), name, name+"/", 0)
+		for _, l := range layers {
 			add(l.name, l.dir, l.layer)
 		}
 	}
@@ -129,25 +131,64 @@ func (c *Ctx) pruneSweep(olderThan time.Duration, dryRun bool) int {
 	return c.finishPrune(filterPruneCandidates(cands, olderThan), dryRun)
 }
 
-// orphanLayers returns the retained state of the layers a dead terminal used
-// to drive, deepest first: once their servers are gone (kill tears them down)
+// pruneNamedLayer reclaims a layer that no terminal drives and frees its name.
+// The sweep keeps the name: a client may be connected that has not opened a
+// terminal yet, and what it opens later must still be found.
+func (c *Ctx) pruneNamedLayer(name string, olderThan time.Duration, dryRun bool) int {
+	layers, running := c.orphanLayers(c.Mux.SocketName(), name, name+"/", 0)
+	if running {
+		return c.fail(output.CodeBusy, fmt.Sprintf("layer %q is running", name), fmt.Sprintf("pairmux kill %s first", name))
+	}
+	cands := filterPruneCandidates(layers, olderThan)
+	kept := slices.ContainsFunc(cands, func(p pruneCandidate) bool { return p.skip != "" })
+	if !dryRun && !kept {
+		if err := state.ForgetLayer(c.StateDir, c.Mux.Backend(), c.Mux.SocketName(), name); err != nil {
+			return c.fail(output.CodeInternal, "free the layer name: "+err.Error(), "")
+		}
+		if len(cands) == 0 {
+			return c.emit(output.Envelope{Status: "pruned", Output: fmt.Sprintf("the name %s is free; its layer held nothing", name), Next: []string{"pairmux ls"}})
+		}
+	}
+	return c.finishPrune(cands, dryRun)
+}
+
+// deadTerminal is what prune reclaims of a dead terminal: its journal and the
+// layers it drove. While one of those runs, all of it stays: the terminal's
+// entry is what listings and kill find the layer by.
+func (c *Ctx) deadTerminal(t state.Terminal) []pruneCandidate {
+	layers, running := c.orphanLayers(c.Mux.SocketName(), t.Name, t.Name+"/", 0)
+	own := pruneCandidate{name: t.Name, dir: t.Dir}
+	if running {
+		own.skip = "a layer below it is running"
+	}
+	return append([]pruneCandidate{own}, layers...)
+}
+
+// orphanLayers returns the retained state of the layer called name and of those
+// below it, deepest first: once their servers are gone (kill tears them down)
 // nothing lists them any more, so without this their journals would outlive
-// every view that could reclaim them. A layer that still runs, or leads to one
-// that does, is left alone — its sub-agents are alive, and only kill may end them.
-func (c *Ctx) orphanLayers(socket, name, prefix string, depth int) []pruneCandidate {
+// every view that could reclaim them. When any of them still runs it returns
+// none and says so: its sub-agents are alive, and only kill may end them.
+func (c *Ctx) orphanLayers(socket, name, prefix string, depth int) (layers []pruneCandidate, running bool) {
 	if depth >= maxLayerDepth {
-		return nil
+		return nil, false
 	}
-	child := state.ChildSocket(socket, name)
+	child := state.LayerSocket(c.StateDir, c.Mux.Backend(), socket, name)
 	dir := state.SocketDirFor(c.StateDir, c.Mux.Backend(), child)
-	if !isDir(dir) || c.layerRuns(child, 0) {
-		return nil
+	if !isDir(dir) {
+		return nil, false
 	}
-	var out []pruneCandidate
+	if c.layer(child).HasSession() {
+		return nil, true
+	}
 	for _, n := range state.LayerNames(c.StateDir, c.Mux.Backend(), child) {
-		out = append(out, c.orphanLayers(child, n, prefix+n+"/", depth+1)...)
+		below, running := c.orphanLayers(child, n, prefix+n+"/", depth+1)
+		if running {
+			return nil, true
+		}
+		layers = append(layers, below...)
 	}
-	return append(out, pruneCandidate{name: prefix + "* (layer " + child + ")", dir: dir, layer: true})
+	return append(layers, pruneCandidate{name: prefix + "* (layer " + child + ")", dir: dir, layer: true}), false
 }
 
 // pruneCandidate is one directory prune considered. A non-empty skip is the
@@ -169,6 +210,10 @@ func filterPruneCandidates(cands []pruneCandidate, olderThan time.Duration) []pr
 	out := make([]pruneCandidate, 0, len(cands))
 	for _, cand := range cands {
 		cand.size = dirSize(cand.dir)
+		if cand.skip != "" {
+			out = append(out, cand)
+			continue
+		}
 		pid := lockHolderPID(cand.dir)
 		if cand.layer && pid == 0 {
 			pid = nestedLockHolderPID(cand.dir)

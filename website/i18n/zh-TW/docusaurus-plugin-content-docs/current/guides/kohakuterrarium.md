@@ -43,19 +43,24 @@ creature 的 MCP 伺服器停止時，KT 會結束那個伺服器啟動的所有
 開的，終端機和裡面的工作也會一起被結束。由你先開，這一層就屬於你，KT 停止、重新啟動或關閉 session 時，
 工作都會繼續跑。請讓 `home` 一直開著；電腦重新開機後要再做一次。
 
+如果 KT 接著回報這一層「was opened with tmux, which is not on this program's PATH」（從 Dock 啟動 KT 時可能
+發生），表示它找不到 tmux。請在這個伺服器的設定加上
+`env: {PATH: "/opt/homebrew/bin:/usr/bin:/bin"}`，資料夾以 `which tmux` 顯示的為準。
+
 呼叫 pairmux 工具時，要等指令有結果才會返回，這段時間 creature 不能做別的事。所以啟動工作時只給很短的
 `timeout`，再用 KT 的背景執行功能來等待。
 
-1. 用 `pairmux_run` 工具啟動：`{"terminal": "train", "command": "python train.py", "timeout": "30s"}`。
+1. 用 `pairmux_new` 工具開終端機：`{"name": "train"}`，再用 `pairmux_run` 啟動工作：
+   `{"terminal": "train", "command": "python train.py", "timeout": "30s"}`。
    回覆 `running` 表示工作還在繼續跑。
 2. 用 KT 的 `bash` 工具等待，並設定 `run_in_background: true`：
 
 ```bash
-pairmux --socket pairmux-trainer --json wait train --done \
+pairmux --json wait trainer/train --done \
   --pattern 'Traceback|out of memory|loss=nan' --stable 600000 --timeout 12h
 ```
 
-端點名稱是 `pairmux-` 加上層級名稱。接著 creature 就可以結束這一回合。當工作完成、印出上面任何一段字樣，
+`trainer` 是層的名稱。接著 creature 就可以結束這一回合。當工作完成、印出上面任何一段字樣，
 或畫面連續 10 分鐘沒有變化時，KT 會帶著結果叫醒它。各種結果的意思請看
 [長時間執行的指令](./long-running-commands.md)。把這兩個步驟寫進 creature 的 system prompt，它才會這樣做。
 

@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -74,10 +77,16 @@ func (c *Ctx) enterNamedLayer(name string) error {
 	if !mux.ValidSocketName(parent) {
 		return fmt.Errorf("invalid socket name %q", parent)
 	}
-	if err := state.NameLayer(c.StateDir, c.Mux.Backend(), parent, name); err != nil {
+	if err := c.followNamedLayer(parent, name); err != nil {
 		return err
 	}
-	child := state.ChildSocket(parent, name)
+	if err := state.NameLayer(c.StateDir, c.Mux.Backend(), parent, name); err != nil {
+		if errors.Is(err, state.ErrLayerTaken) {
+			return fmt.Errorf("--layer %s: %w; choose another name, or free it with pairmux prune %s once that terminal is dead", name, err, name)
+		}
+		return err
+	}
+	child := state.LayerSocket(c.StateDir, c.Mux.Backend(), parent, name)
 	// The backend too: each tool call would otherwise choose one for itself, and
 	// could open the layer where the parent does not look.
 	for _, kv := range [][2]string{{"PAIRMUX_SOCKET", child}, {ScopeEnv, child}, {backend.Env, c.Mux.Backend()}} {
@@ -92,5 +101,32 @@ func (c *Ctx) enterNamedLayer(name string) error {
 		}
 	}
 	c.Mux = c.layer(child)
+	return nil
+}
+
+// followNamedLayer moves this invocation to the other backend when the layer was
+// opened there and not here. A framework started from a desktop often has no
+// tmux on its PATH and would pick the built-in one, where the person who opened
+// the layer with tmux does not see it.
+func (c *Ctx) followNamedLayer(parent, name string) error {
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv(backend.Env))); v != "" && v != "auto" {
+		return nil
+	}
+	here, other := c.Mux.Backend(), mux.BackendTmux
+	if here == other {
+		other = mux.BackendBuiltin
+	}
+	if state.IsNamedLayer(c.StateDir, here, parent, name) || !state.IsNamedLayer(c.StateDir, other, parent, name) {
+		return nil
+	}
+	if other == mux.BackendTmux {
+		if _, err := exec.LookPath("tmux"); err != nil {
+			return fmt.Errorf("layer %q was opened with tmux, which is not on this program's PATH; add tmux's folder to PATH, or set %s=builtin to use the built-in multiplexer instead", name, backend.Env)
+		}
+	}
+	there := &Ctx{StateDir: c.StateDir, Mux: backend.OpenKind(other, parent)}
+	if there.liveChildLayerOf(parent, name) != "" {
+		c.Mux = there.Mux
+	}
 	return nil
 }

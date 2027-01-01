@@ -17,8 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the TUI show these terminals as `NAME/<terminal>`, `kill NAME` ends the layer, and `prune`
   reclaims it. `kill --all` leaves such layers running and names them. Without `--layer` nothing
   changes.
-- A name is refused (`E_EXISTS`) when its layer would be one that is already in use: the terminal
-  `data` below the layer `team` and a layer `team-data` beside it share one endpoint name.
+- A name is a terminal's or a layer's, not both. `new --name NAME` refuses a layer's name
+  (`E_EXISTS`), `mcp serve --layer` a terminal's, and `prune NAME` frees that of a layer that is no
+  longer used.
+- `prune` keeps a dead terminal while anything still runs below it. Before, pruning a terminal that
+  had ended by itself left its sub-agents running where no listing showed them.
 - `pairmux new --name NAME/TERMINAL` opens such a layer from above, and `ls --tree` now lists it.
   Before, a terminal created under a name that no terminal had was left out of every listing.
 - A guide to [using pairmux with KohakuTerrarium](https://pairmux-docs.treeleaves30760.com/guides/kohakuterrarium).

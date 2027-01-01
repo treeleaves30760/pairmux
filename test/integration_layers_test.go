@@ -5,6 +5,8 @@ package integration
 import (
 	"strings"
 	"testing"
+
+	"github.com/treeleaves30760/pairmux/internal/output"
 )
 
 func treePaths(t *testing.T, e tenv) string {
@@ -57,57 +59,108 @@ func TestLayersNoTerminalDrives(t *testing.T) {
 	// A dead terminal of the same name does not hide the layer.
 	expect("killed", "term=dead")
 	pmx1(t, e, "new", "--name", "term/job")
+	pmx1(t, e, "new", "--name", "lay/job")
 	pmx1(t, e, "prune")
-	expect("over a dead terminal", "term/job=idle")
+	expect("over a dead terminal", "term=dead term/job=idle lay/job=idle")
 
 	// kill --all leaves the layers no terminal drives, and says so.
 	pmx1(t, e, "new", "--name", "top")
-	if got := next("kill", "--all", "--server"); !strings.Contains(got, "still running: the layer(s) term") {
+	if got := next("kill", "--all", "--server"); !strings.Contains(got, "still running: the layer(s) lay") {
 		t.Errorf("kill --all --server: %s", got)
 	}
 	pmx1(t, e, "kill", "term")
+	pmx1(t, e, "kill", "lay")
 }
 
-// TestPruneKeepsWhatALiveTerminalDrove: that its name was once a layer without
-// a terminal does not make a live terminal's sub-agents orphans.
-func TestPruneKeepsWhatALiveTerminalDrove(t *testing.T) {
+// TestANameIsATerminalsOrALayers: the two are addressed alike, so neither may
+// take a name the other has until it is pruned.
+func TestANameIsATerminalsOrALayers(t *testing.T) {
 	e := newEnv(t, bashShell)
-	startMCP(t, e, "--layer", "marked").close()
-	pmx1(t, e, "new", "--name", "marked")
-	pmx1(t, e, "new", "--name", "marked/w")
-	pmx1(t, e, "run", "marked/w", "echo to-keep")
-	sub := e
-	sub.socket += "-marked"
-	pmx1(t, sub, "kill", "--all", "--server")
-	pmx1(t, e, "prune")
-	if got := pmx1(t, e, "log", "marked/w").Output; !strings.Contains(got, "to-keep") {
-		t.Errorf("the history is gone: %q", got)
+	refused := func(env output.Envelope, code string) {
+		t.Helper()
+		if env.Error == nil || env.Error.Code != code {
+			t.Errorf("want %s, got %+v", code, env)
+		}
+	}
+	startMCP(t, e, "--layer", "svc").close()
+	refused(pmx1(t, e, "new", "--name", "svc"), "E_EXISTS")
+	pmx1(t, e, "new", "--name", "svc/job")
+	refused(pmx1(t, e, "prune", "svc"), "E_BUSY")
+	pmx1(t, e, "kill", "svc")
+	pmx1(t, e, "prune") // the sweep keeps the name for a client still connected
+	refused(pmx1(t, e, "new", "--name", "svc"), "E_EXISTS")
+	if env := pmx1(t, e, "prune", "svc"); env.Status != "pruned" {
+		t.Errorf("prune svc: %+v", env)
+	}
+	if env := pmx1(t, e, "new", "--name", "svc"); env.Status != "created" {
+		t.Errorf("the name is not free: %+v", env)
+	}
+	cmd := mcpCommand(e, "--layer", "svc")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "a terminal has this name") {
+		t.Errorf("a layer took a terminal's name: %v %s", err, out)
 	}
 }
 
-// TestLayersThatWouldBeOne: endpoint names join with "-", so the terminal
-// "data" below the layer "team" and the layer "team-data" are one endpoint.
-// Neither may come into being while the other exists, and no path leads across.
-func TestLayersThatWouldBeOne(t *testing.T) {
+// TestLayersWithNamesThatJoin: endpoint names join with "-", so for terminals
+// "data" below "team" and what "team-data" drives are one endpoint. A named
+// layer shares one with nobody, whoever comes first.
+func TestLayersWithNamesThatJoin(t *testing.T) {
 	e := newEnv(t, bashShell)
-	team, data := startMCP(t, e, "--layer", "team"), startMCP(t, e, "--layer", "team-data")
 	defer pmx(t, e, "kill", "team")
 	defer pmx(t, e, "kill", "team-data")
-	data.envelope("pairmux_new", map[string]any{"name": "job"})
-	if got := team.envelope("pairmux_peek", map[string]any{"terminal": "data/job"}); !strings.Contains(got, "E_NO_TERMINAL") {
-		t.Errorf("one client reads the other's terminal: %s", got)
+	defer pmx(t, e, "kill", "team-t1")
+	pmx1(t, e, "new", "--name", "team-real")
+	pmx1(t, e, "new", "--name", "team-real/job")
+	team := startMCP(t, e, "--layer", "team")
+	for _, l := range []string{"team-data", "team-t1"} {
+		startMCP(t, e, "--layer", l).envelope("pairmux_new", map[string]any{"name": "job"})
 	}
-	if got := team.envelope("pairmux_new", map[string]any{"name": "data"}); !strings.Contains(got, "E_EXISTS") {
-		t.Errorf("a terminal took over the other client's layer: %s", got)
+	for _, other := range []string{"data", "t1", "real"} {
+		if got := team.envelope("pairmux_peek", map[string]any{"terminal": other + "/job"}); !strings.Contains(got, "E_NO_TERMINAL") {
+			t.Errorf("a client reads %s/job of another layer: %s", other, got)
+		}
 	}
-	if got := team.envelope("pairmux_new", map[string]any{"name": "other"}); !strings.Contains(got, `"created"`) {
-		t.Errorf("a name of its own: %s", got)
+	for _, args := range []map[string]any{{"name": "data"}, {"name": "real"}, {}} { // {}: an automatic t1
+		if got := team.envelope("pairmux_new", args); !strings.Contains(got, `"created"`) {
+			t.Errorf("new %v: %s", args, got)
+		}
 	}
-	if got := treePaths(t, e); got != "team/other=idle team-data/job=idle" {
+	team.envelope("pairmux_kill", map[string]any{"all": true, "server": true})
+	if got := treePaths(t, e); got != "team-real=idle team-real/job=idle team-data/job=idle team-t1/job=idle" {
+		t.Errorf("after the client killed all of its own: %q", got)
+	}
+}
+
+// TestKillStaysOffAnotherTerminalsLayer: the dead terminal q below p joins to
+// the endpoint that the live p-q drives.
+func TestKillStaysOffAnotherTerminalsLayer(t *testing.T) {
+	e := newEnv(t, bashShell)
+	for _, args := range [][]string{{"new", "--name", "p"}, {"new", "--name", "p/q"}, {"kill", "p/q"},
+		{"new", "--name", "p-q"}, {"new", "--name", "p-q/job"}, {"kill", "p"}} {
+		pmx1(t, e, args...)
+	}
+	if got := treePaths(t, e); !strings.Contains(got, "p-q/job=idle") {
+		t.Errorf("kill p ended what p-q drives: %q", got)
+	}
+}
+
+// TestPruneKeepsTheWayToARunningLayer: a terminal that ended by itself leaves
+// its layer running, and its entry is how the layer is found.
+func TestPruneKeepsTheWayToARunningLayer(t *testing.T) {
+	e := newEnv(t, bashShell)
+	pmx1(t, e, "new", "--name", "ex")
+	pmx1(t, e, "new", "--name", "ex/job")
+	pmx1(t, e, "send", "ex", "--text", "exit", "--enter")
+	waitDead(t, e, "ex")
+	if env := pmx1(t, e, "prune"); !strings.Contains(env.Output, "kept (a layer below it is running)") {
+		t.Errorf("prune: %+v", env)
+	}
+	if got := treePaths(t, e); got != "ex=dead ex/job=idle" {
 		t.Errorf("ls --tree = %q", got)
 	}
-	// The other way round: the terminal is there first.
-	if env := pmx1(t, e, "new", "--name", "team-other/job"); env.Error == nil || env.Error.Code != "E_EXISTS" {
-		t.Errorf("a layer took over that of a terminal: %+v", env)
+	pmx1(t, e, "kill", "ex")
+	pmx1(t, e, "prune")
+	if got := treePaths(t, e); got != "" {
+		t.Errorf("left after kill and prune: %q", got)
 	}
 }

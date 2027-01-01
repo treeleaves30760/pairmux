@@ -96,11 +96,26 @@ func TestNamedLayers(t *testing.T) {
 	if got := stateDirsAt(SocketDirFor(root, "tmux", "top"), "top"); len(got) != 0 {
 		t.Fatalf("named layers were read as terminals: %v", got)
 	}
-	trainer := ChildSocket("top", "trainer")
+	trainer := LayerSocket(root, "tmux", "top", "trainer")
+	if want := "top.trainer.layer"; trainer != want {
+		t.Errorf("the layer's endpoint is %q, want %q", trainer, want)
+	}
+	// What a terminal drives never shares an endpoint with a named layer.
+	if err := NameLayer(root, "tmux", "top", "team-data"); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []string{ChildSocket("top", "team"), LayerSocket(root, "tmux", "top", "data")} {
+		if got := LayerSocket(root, "tmux", at, "data"); got == LayerSocket(root, "tmux", "top", "team-data") {
+			t.Errorf("data below %s is the layer team-data", at)
+		}
+	}
+	if err := ForgetLayer(root, "tmux", "top", "team-data"); err != nil || IsNamedLayer(root, "tmux", "top", "team-data") {
+		t.Errorf("the name is still a layer's: %v", err)
+	}
 	if !IsDescendantLayer(root, "tmux", "top", trainer) {
 		t.Error("a named layer is not below its endpoint")
 	}
-	if IsDescendantLayer(root, "tmux", trainer, "top") || IsDescendantLayer(root, "tmux", trainer, ChildSocket("top", "data")) {
+	if IsDescendantLayer(root, "tmux", trainer, "top") || IsDescendantLayer(root, "tmux", trainer, LayerSocket(root, "tmux", "top", "data")) {
 		t.Error("a named layer reaches its parent or its sibling")
 	}
 }

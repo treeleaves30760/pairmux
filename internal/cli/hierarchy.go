@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/output"
@@ -116,11 +117,7 @@ func (c *Ctx) resolveTarget(name *string) (int, bool) {
 	}
 	socket := c.baseSocket()
 	for _, s := range segs[:len(segs)-1] {
-		if at, other, taken := state.NamedLayerAlias(c.StateDir, c.Mux.Backend(), socket, s); taken {
-			return c.fail(output.CodeNoTerminal, fmt.Sprintf("no terminal %q: that layer is %q on endpoint %q", ref, other, at),
-				"pairmux ls --tree"), true
-		}
-		socket = state.ChildSocket(socket, s)
+		socket = state.LayerSocket(c.StateDir, c.Mux.Backend(), socket, s)
 	}
 	leaf := segs[len(segs)-1]
 	if c.Mux.SocketName() != socket {
@@ -141,18 +138,21 @@ func (c *Ctx) resolveTarget(name *string) (int, bool) {
 
 // nameUndrivenLayers records every layer on the way to ref that no terminal
 // stands for, so that listings show what `new --name layer/terminal` is about
-// to put there.
+// to put there, and the path leads to them. An invalid path is left for
+// resolveTarget to refuse.
 func (c *Ctx) nameUndrivenLayers(ref string) error {
 	segs := strings.Split(ref, "/")
+	if slices.ContainsFunc(segs, func(s string) bool { return !state.ValidName(s) }) {
+		return nil
+	}
 	socket := c.baseSocket()
 	for _, name := range segs[:len(segs)-1] {
-		t, err := state.ResolveAt(c.layer(socket), c.StateDir, name)
-		if err != nil || !t.Alive {
+		if !state.Known(c.StateDir, c.Mux.Backend(), socket, name) {
 			if err := state.NameLayer(c.StateDir, c.Mux.Backend(), socket, name); err != nil {
 				return err
 			}
 		}
-		socket = state.ChildSocket(socket, name)
+		socket = state.LayerSocket(c.StateDir, c.Mux.Backend(), socket, name)
 	}
 	return nil
 }

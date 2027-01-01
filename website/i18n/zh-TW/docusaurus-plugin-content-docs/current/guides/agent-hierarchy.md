@@ -80,7 +80,7 @@ pairmux kill trainer           # 結束這一層和裡面的所有東西
 
 用戶端結束後，這一層還會留著。用同一個名稱重新啟動的用戶端，會看到終端機保持原樣。想共用終端機的
 用戶端，就用同一個名稱。`pairmux kill trainer` 會結束這一層和底下的所有終端機；`pairmux kill --all`
-會讓它繼續執行，並告訴你。
+會讓它繼續執行，並告訴你。層和終端機不能同名；不再使用的層，用 `pairmux prune trainer` 釋放名稱。
 
 有些用戶端會結束 MCP 伺服器啟動的所有程式，這一層也包括在內，
 [KohakuTerrarium](./kohakuterrarium.md#jobs-that-run-for-hours) 就是如此。先用

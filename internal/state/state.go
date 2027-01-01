@@ -451,7 +451,10 @@ func ChildSocket(parent, name string) string {
 	if parent == "" {
 		parent = core.DefaultSocket
 	}
-	full := parent + "-" + name
+	return fitSocket(parent + "-" + name)
+}
+
+func fitSocket(full string) string {
 	if len(full) <= maxSocketName && mux.ValidSocketName(full) {
 		return full
 	}
@@ -490,19 +493,17 @@ func LayerNames(root, backend, socket string) []string {
 // keeps it from ever being a terminal's directory (ValidName).
 const namedLayersDir = ".layers"
 
-// NameLayer records that the layer ChildSocket(socket, name) is in use without
-// a terminal called name on socket: an MCP client that runs outside pairmux has
-// no terminal of its own, and this is what lets listings find its layer.
+// NameLayer records name as a layer of socket that no terminal drives: an MCP
+// client that runs outside pairmux has no terminal of its own, and this is what
+// lets paths and listings find its layer. A name is a terminal's or a layer's,
+// never both (ErrLayerTaken; `new` refuses the other way round).
 func NameLayer(root, backend, socket, name string) error {
 	if !ValidName(name) {
 		return fmt.Errorf("state: invalid layer name %q", name)
 	}
 	dir := filepath.Join(SocketDirFor(root, backend, socket), namedLayersDir)
-	if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-		return nil
-	}
-	if at, other, taken := layerAlias(root, backend, socket, name, LayerNames); taken {
-		return fmt.Errorf("%w: %q would share the layer of %q on endpoint %q", ErrLayerTaken, name, other, at)
+	if Known(root, backend, socket, name) {
+		return fmt.Errorf("%w: %q", ErrLayerTaken, name)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("state: name layer: %w", err)
@@ -514,32 +515,44 @@ func NameLayer(root, backend, socket, name string) error {
 	return f.Close()
 }
 
-// ErrLayerTaken is a name whose layer another terminal or named layer already
-// has: ChildSocket joins with "-", which names may contain too, so "data" below
-// the layer "team" and "team-data" beside it are one endpoint.
-var ErrLayerTaken = errors.New("layer name is taken")
+// ErrLayerTaken is a layer name that a terminal of the same endpoint has: a path
+// through it would mean two layers.
+var ErrLayerTaken = errors.New("a terminal has this name")
 
-// NamedLayerAlias reports whether the layer of name on socket is a named layer
-// somewhere else in the tree, and where.
-func NamedLayerAlias(root, backend, socket, name string) (at, other string, taken bool) {
-	return layerAlias(root, backend, socket, name, NamedLayers)
+// ForgetLayer undoes NameLayer. The layer's own state is the caller's business.
+func ForgetLayer(root, backend, socket, name string) error {
+	return os.Remove(namedLayerFile(root, backend, socket, name))
 }
 
-// layerAlias looks for another endpoint and name, among those names lists, that
-// ChildSocket joins to the same endpoint as socket and name.
-func layerAlias(root, backend, socket, name string, names func(root, backend, socket string) []string) (at, other string, found bool) {
-	socket = normalizedSocket(socket)
-	full := socket + "-" + name
-	for i := range len(full) {
-		if full[i] != '-' || i == len(socket) {
-			continue
-		}
-		at, other = full[:i], full[i+1:]
-		if ValidName(other) && mux.ValidSocketName(at) && slices.Contains(names(root, backend, at), other) {
-			return at, other, true
-		}
+func namedLayerFile(root, backend, socket, name string) string {
+	return filepath.Join(SocketDirFor(root, backend, socket), namedLayersDir, name)
+}
+
+// IsNamedLayer reports whether name is a layer of socket that no terminal drives.
+func IsNamedLayer(root, backend, socket, name string) bool {
+	if !ValidName(name) {
+		return false
 	}
-	return "", "", false
+	fi, err := os.Stat(namedLayerFile(root, backend, socket, name))
+	return err == nil && !fi.IsDir()
+}
+
+// LayerSocket is the endpoint a path through name leads to from socket: the
+// named layer, or else what the terminal of that name drives or would drive.
+func LayerSocket(root, backend, socket, name string) string {
+	if IsNamedLayer(root, backend, socket, name) {
+		return namedLayerSocket(socket, name)
+	}
+	return ChildSocket(socket, name)
+}
+
+// namedLayerSocket is a named layer's endpoint. Terminal names have no dot, so
+// it is never one that ChildSocket makes: ChildSocket joins with "-", which
+// names may contain, and "data" below a terminal "team" shares an endpoint with
+// what a terminal "team-data" drives. Clients that were promised a layer of
+// their own must not meet that way.
+func namedLayerSocket(parent, name string) string {
+	return fitSocket(normalizedSocket(parent) + "." + name + ".layer")
 }
 
 // NamedLayers returns the names NameLayer recorded on an endpoint, sorted. The
@@ -560,7 +573,7 @@ func NamedLayers(root, backend, socket string) []string {
 
 // IsDescendantLayer reports whether target is ancestor itself or an endpoint
 // below it: the layer of one of ancestor's terminals, of one of theirs, and so
-// on. Lineage is structural — ChildSocket(layer, name) for every terminal a
+// on. Lineage is structural — LayerSocket(layer, name) for every terminal a
 // layer has had — so it needs no parent pointers on disk and cannot be forged by
 // writing one. A layer that has never had a terminal is still recognised one
 // level down, so a coordinator may create the first terminal in a worker's
@@ -575,7 +588,7 @@ func IsDescendantLayer(root, backend, ancestor, target string) bool {
 		var next []string
 		for _, layer := range frontier {
 			for _, name := range LayerNames(root, backend, layer) {
-				child := ChildSocket(layer, name)
+				child := LayerSocket(root, backend, layer, name)
 				if child == target {
 					return true
 				}

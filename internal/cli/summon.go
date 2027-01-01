@@ -175,7 +175,7 @@ func layerChain(root, backend, top, layer string) ([]string, bool) {
 		var next []node
 		for _, n := range frontier {
 			for _, name := range state.LayerNames(root, backend, n.socket) {
-				child := state.ChildSocket(n.socket, name)
+				child := state.LayerSocket(root, backend, n.socket, name)
 				chain := append(append([]string{}, n.chain...), name)
 				if child == layer {
 					return chain, true

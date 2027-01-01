@@ -44,19 +44,24 @@ the first terminal of the layer, that includes the terminals and the job in them
 the layer is yours, and its jobs go on when KT stops, restarts or closes the session. Keep `home`
 open, and do this again after a reboot.
 
+If KT then reports that the layer "was opened with tmux, which is not on this program's PATH", as can
+happen when KT was started from the Dock, give the server tmux's folder: add
+`env: {PATH: "/opt/homebrew/bin:/usr/bin:/bin"}` to its entry, with the folder that `which tmux` names.
+
 A pairmux tool call lasts as long as the command it waits for, and the creature cannot do anything
 else meanwhile. So start the job with a short `timeout`, then wait in KT's background.
 
-1. Start it with the `pairmux_run` tool: `{"terminal": "train", "command": "python train.py", "timeout": "30s"}`.
+1. Open a terminal with the `pairmux_new` tool, `{"name": "train"}`, then start the job with
+   `pairmux_run`: `{"terminal": "train", "command": "python train.py", "timeout": "30s"}`.
    The reply `running` means the job goes on.
 2. Wait with KT's `bash` tool and `run_in_background: true`:
 
 ```bash
-pairmux --socket pairmux-trainer --json wait train --done \
+pairmux --json wait trainer/train --done \
   --pattern 'Traceback|out of memory|loss=nan' --stable 600000 --timeout 12h
 ```
 
-The endpoint is `pairmux-` and the layer name. The creature can end its turn. KT wakes it with the
+`trainer` is the layer name. The creature can end its turn. KT wakes it with the
 reply when the job finishes, prints one of those texts, or leaves the screen unchanged for 10
 minutes. [Long-running commands](./long-running-commands.md) explains each outcome. Put these two
 steps in the creature's system prompt so that it uses them.

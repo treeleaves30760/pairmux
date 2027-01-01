@@ -83,7 +83,7 @@ func TestNamedLayerEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k, want := range map[string]string{
-		"PAIRMUX_SOCKET": "top-lead-kt", ScopeEnv: "top-lead-kt", backend.Env: mux.BackendBuiltin,
+		"PAIRMUX_SOCKET": "top-lead.kt.layer", ScopeEnv: "top-lead.kt.layer", backend.Env: mux.BackendBuiltin,
 		OwnerSocketEnv: "", NameEnv: "",
 	} {
 		if got := os.Getenv(k); got != want {

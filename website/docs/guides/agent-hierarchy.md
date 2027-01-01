@@ -83,7 +83,9 @@ pairmux kill trainer           # end the layer and everything in it
 
 The layer outlives the client. A client started again with the same name finds its terminals as it
 left them. Clients that should share terminals use the same name. `pairmux kill trainer` ends the
-layer and everything below it; `pairmux kill --all` leaves it running and says so.
+layer and everything below it; `pairmux kill --all` leaves it running and says so. A layer and a
+terminal cannot have the same name; `pairmux prune trainer` frees the name of a layer you no longer
+use.
 
 Some clients end every program their MCP server started, this layer included.
 [KohakuTerrarium](./kohakuterrarium.md#jobs-that-run-for-hours) is one. Open the layer yourself first,

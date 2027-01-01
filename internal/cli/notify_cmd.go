@@ -113,7 +113,7 @@ func (c *Ctx) terminalExists(ref string) bool {
 	}
 	socket := c.Mux.SocketName()
 	for _, s := range segs[:len(segs)-1] {
-		socket = state.ChildSocket(socket, s)
+		socket = state.LayerSocket(c.StateDir, c.Mux.Backend(), socket, s)
 	}
 	return state.Known(c.StateDir, c.Mux.Backend(), socket, segs[len(segs)-1])
 }

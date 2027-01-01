@@ -73,7 +73,7 @@ func (a *tuiApp) layerSocket(path string) (string, error) {
 		if !state.ValidName(seg) {
 			return "", fmt.Errorf("invalid layer path %q", path)
 		}
-		socket = state.ChildSocket(socket, seg)
+		socket = state.LayerSocket(a.c.StateDir, a.c.Mux.Backend(), socket, seg)
 	}
 	return socket, nil
 }

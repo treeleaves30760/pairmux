@@ -23,14 +23,19 @@ type mcpClient struct {
 	close func()
 }
 
-func startMCP(t *testing.T, e tenv, args ...string) *mcpClient {
-	t.Helper()
+func mcpCommand(e tenv, args ...string) *exec.Cmd {
 	cmd := exec.Command(binPath, append([]string{"mcp", "serve"}, args...)...)
 	cmd.Env = append(os.Environ(), "PAIRMUX_STATE_DIR="+e.state, "PAIRMUX_SOCKET="+e.socket, "HOME="+e.home,
 		"PAIRMUX_BACKEND="+itBackend)
 	if e.tmuxTmp != "" {
 		cmd.Env = append(cmd.Env, runtimeRootEnv(e)...)
 	}
+	return cmd
+}
+
+func startMCP(t *testing.T, e tenv, args ...string) *mcpClient {
+	t.Helper()
+	cmd := mcpCommand(e, args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
