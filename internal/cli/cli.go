@@ -37,6 +37,7 @@ type Ctx struct {
 	// resolveTarget). origSocket is the endpoint before a path moved Mux.
 	aliases    map[string]string
 	origSocket string
+	above      []string // the endpoints a path led through, its own last
 	// opening, while `new` resolves its path, collects the layers that it is to
 	// open on the way (see layerOn). nil otherwise.
 	opening *[]state.LayerRef

@@ -33,41 +33,55 @@ pairmux attach trainer/train
 
 ## Jobs that run for hours
 
-**Open the layer yourself before the creature uses it**, from your own terminal:
+The package `pairmux-terrarium` lets a creature start a job, end its turn and be woken when something
+happens. It costs no tokens while the job runs. It needs pairmux v1.20.0 or newer:
 
 ```bash
-pairmux new --name trainer/home
+git clone --depth 1 https://github.com/treeleaves30760/pairmux
+kt install ./pairmux/integrations/kohakuterrarium
 ```
 
-When a creature's MCP server stops, KT ends every program that server started. If the creature opened
-the first terminal of the layer, that includes the terminals and the job in them. If you opened it,
-the layer is yours, and its jobs go on when KT stops, restarts or closes the session. Keep `home`
-open, and do this again after a reboot.
+Try the creature that comes with it, and tell it what to run:
 
-If KT then reports that the layer "was opened with tmux, which is not on this program's PATH", as can
+```bash
+kt ui @pairmux-terrarium/creatures/long-jobs
+```
+
+For a creature of your own, add both parts to its `config.yaml`, next to the MCP server above:
+
+```yaml
+tools:
+  - name: pairmux_watch
+    type: package
+plugins:
+  - name: pairmux_keep
+    type: package
+```
+
+**`pairmux_watch` wakes the creature once.** After `pairmux_run` has answered `running`, the creature
+calls it with the terminal and the `cmd_id` of that reply:
+
+```json
+{"terminal": "train", "command_id": 1, "pattern": "Traceback|out of memory|loss=nan", "still_minutes": 10}
+```
+
+A message comes when the command ends, a line matches the pattern, the screen has not changed for
+`still_minutes`, or the terminal is gone. `pattern` and `still_minutes` are optional. The watch is
+kept in the KT session. When KT was closed, updated or killed, resume the session: the creature is told
+what happened meanwhile, and a job that still runs is watched on.
+
+**`pairmux_keep` lets jobs go on when KT ends.** KT ends every program that an MCP server of it
+started, and that includes the first terminal of a layer with all the jobs in it. The plugin opens that
+first terminal, `home`, from outside of the server. The jobs are then yours to end:
+`pairmux kill trainer`. They do not survive a reboot.
+
+Without the plugin, open the layer yourself before the creature uses it, and again after a reboot:
+`pairmux new --name trainer/home`. In v1.19.0 this was not enough: KT still ended most jobs, among
+them a Python that does not come with macOS.
+
+If KT reports that the layer "was opened with tmux, which is not on this program's PATH", as can
 happen when KT was started from the Dock, give the server tmux's folder: add
 `env: {PATH: "/opt/homebrew/bin:/usr/bin:/bin"}` to its entry, with the folder that `which tmux` names.
-
-A pairmux tool call lasts as long as the command it waits for, and the creature cannot do anything
-else meanwhile. So start the job with a short `timeout`, then wait in KT's background.
-
-1. Open a terminal with the `pairmux_new` tool, `{"name": "train"}`, then start the job with
-   `pairmux_run`: `{"terminal": "train", "command": "python train.py", "timeout": "30s"}`.
-   The reply `running` means the job goes on.
-2. Wait with KT's `bash` tool and `run_in_background: true`:
-
-```bash
-pairmux --json wait trainer/train --done \
-  --pattern 'Traceback|out of memory|loss=nan' --stable 600000 --timeout 12h
-```
-
-`trainer` is the layer name. The creature can end its turn. KT wakes it with the
-reply when the job finishes, prints one of those texts, or leaves the screen unchanged for 10
-minutes. [Long-running commands](./long-running-commands.md) explains each outcome. Put these two
-steps in the creature's system prompt so that it uses them.
-
-The background wait does belong to KT: after a restart, tell the creature to check the job and wait
-again.
 
 ## What to know about safety
 

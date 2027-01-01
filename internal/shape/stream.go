@@ -27,6 +27,10 @@ type Stream struct {
 	cr      int  // just past a \r with no text after it yet, or 0
 	trailer bool // what follows that \r may still be part of a PROMPT_SP trailer
 	keep    bool // this line has a cut-off escape, so none of it is given up early
+
+	text    bool // the line being written has had text
+	past    bool // a line with text is complete
+	redrawn bool // see Redrawn
 }
 
 // Add takes the next piece of output and returns the lines it completed.
@@ -63,6 +67,30 @@ func (s *Stream) Add(chunk []byte) []string {
 // Rest returns what the output after the last completed line reads as now. It
 // is usually one line; more output can still change it.
 func (s *Stream) Rest() []string { return splitShaped(s.buf) }
+
+// Pending is how many of the last bytes added belong to a line that is not
+// complete; a new Stream can go on from where they begin.
+func (s *Stream) Pending() int { return len(s.buf) }
+
+// Held is how many of the Pending bytes follow the end of a line that an escape
+// sequence without an end yet may have swallowed, that end included.
+func (s *Stream) Held() int {
+	open := s.buf[s.scan:] // step stops where such a sequence begins
+	if at := bytes.IndexByte(open, '\n'); at >= 0 {
+		return len(open) - at
+	}
+	return 0
+}
+
+// Redrawn reports whether the first line with text was written over after a \r.
+func (s *Stream) Redrawn() bool { return s.redrawn }
+
+// Clone returns a copy that takes further output on its own.
+func (s *Stream) Clone() Stream {
+	c := *s
+	c.buf = slices.Clone(s.buf)
+	return c
+}
 
 func splitShaped(raw []byte) []string {
 	return strings.Split(string(StripANSI(CollapseCR(raw))), "\n")
@@ -111,18 +139,22 @@ func (s *Stream) step() {
 		case '\n':
 			s.scan++
 			s.lineEnd, s.redraw, s.cr, s.keep = s.scan, 0, 0, false
+			s.past, s.text = s.past || s.text, false
 		case '\r':
 			s.scan++
 			s.cr, s.trailer = s.scan, endsPromptSP(b[:i])
+			s.past = s.past || s.text && s.trailer // it ends the line
 		default:
 			if s.cr > 0 && c == '%' {
 				s.trailer = true // perhaps the start of one
 			} else if s.cr > 0 && (c != ' ' || !s.trailer) {
+				s.redrawn = s.redrawn || s.text && !s.past
 				if !s.keep {
 					s.redraw = s.cr
 				}
 				s.cr = 0
 			}
+			s.text = s.text || c > ' '
 			s.scan++
 		}
 	}
@@ -175,7 +207,7 @@ func Lines(r io.Reader, cmd string) iter.Seq[string] {
 			if text == 0 {
 				return true // nothing but blank lines, and no more to come
 			}
-			rest := DropEchoedCommand(strings.Join(lead, "\n"), cmd)
+			rest := dropEcho(strings.Join(lead, "\n"), cmd, s.Redrawn())
 			last := lead[len(lead)-1]
 			lead = nil
 			if rest == "" && last != "" {

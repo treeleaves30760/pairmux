@@ -482,6 +482,8 @@ func (s *Server) handle(req request) response {
 		return response{OK: true, Version: version.Version, Pid: os.Getpid()}
 	case "kill-server":
 		return response{OK: true}
+	case opServerEnv:
+		return response{OK: true, Text: os.Getenv(req.Name)}
 	case "new-window":
 		return s.newWindow(req, false)
 	case opNewWindowHeld:

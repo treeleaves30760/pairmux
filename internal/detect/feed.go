@@ -84,3 +84,22 @@ func scanForMark(j *journal.Journal, from int64, want MarkKind) bool {
 	}
 	return s.found
 }
+
+// outputStartSpan is how far after a command was typed its output can begin:
+// the command line as the shell echoes it, redraws included.
+const outputStartSpan = 64 << 10
+
+// OutputStart returns where the output begins of the command typed at from, as
+// the shell's own mark says; ok is false when there is no mark (yet).
+func OutputStart(j *journal.Journal, from int64) (at int64, ok bool) {
+	data, err := j.ReadRange(from, min(j.Size(), from+outputStartSpan))
+	if err != nil {
+		return 0, false
+	}
+	for _, m := range NewScanner(from).Feed(data) {
+		if m.Kind == MarkC {
+			return m.End, true
+		}
+	}
+	return 0, false
+}

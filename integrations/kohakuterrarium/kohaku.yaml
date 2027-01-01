@@ -1,0 +1,26 @@
+name: pairmux-terrarium
+version: 0.1.0
+description: Long jobs in pairmux terminals. The creature sleeps while one runs and is woken when it ends, prints a text you named or goes still, also after KT was restarted.
+
+tools:
+  - name: pairmux_watch
+    module: pairmux_terrarium.watch
+    class: PairmuxWatchTool
+    description: Wake up when a command in a pairmux terminal ends, prints a text or goes still.
+
+plugins:
+  - name: pairmux_keep
+    module: pairmux_terrarium.keep
+    class: PairmuxKeep
+    description: Jobs in the pairmux terminals of a creature go on when KT ends.
+
+triggers:
+  - name: pairmux_watch
+    module: pairmux_terrarium.watch
+    class: PairmuxWatch
+    description: The running half of the tool pairmux_watch, which sets it. Not for a config.
+
+creatures:
+  - name: long-jobs
+    path: creatures/long-jobs
+    description: Runs training and data jobs that take hours in pairmux terminals.

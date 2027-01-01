@@ -272,6 +272,25 @@ func DropEchoedCommand(text, cmd string) string {
 	return text
 }
 
+// IsRedrawnEcho reports whether line, the first with text, is what is left of the
+// echo of cmd. A line editor that wraps by itself (bash's) goes back with \r
+// instead of a newline, and CollapseCR then leaves the last part alone. redrawn
+// says that there was such a \r (Stream.Redrawn): without one, a line that reads
+// like the end of the command is its output, as with echo sentence.
+func IsRedrawnEcho(line, cmd string, redrawn bool) bool {
+	tail := strings.TrimRight(line, " \t")
+	return redrawn && tail != "" && strings.HasSuffix(cmd, tail)
+}
+
+// dropEcho is DropEchoedCommand that also knows a redrawn echo.
+func dropEcho(text, cmd string, redrawn bool) string {
+	body := strings.TrimLeft(text, " \t\n")
+	if line, rest, _ := strings.Cut(body, "\n"); IsRedrawnEcho(line, strings.TrimLeft(cmd, " \t"), redrawn) {
+		return rest
+	}
+	return DropEchoedCommand(text, cmd)
+}
+
 // wrapJoinEndsWith reports whether the candidate wrapped-echo lines end with cmd
 // under either join a wrap can produce: raw concatenation, or concatenation with
 // each line right-trimmed of the padding tmux may add.
@@ -328,7 +347,9 @@ func Render(raw []byte, cmd string, head, tail int) (string, int) {
 	b := CollapseCR(raw)
 	b = StripANSI(b)
 	text := trimTrailingBlankLines(string(b))
-	text = DropEchoedCommand(text, cmd)
+	var s Stream
+	s.Add(raw)
+	text = dropEcho(text, cmd, s.Redrawn())
 	text = trimLeadingBlankLines(text)
 	return Truncate(text, head, tail)
 }

@@ -1,0 +1,56 @@
+name: KohakuTerrarium package
+
+# The package in integrations/kohakuterrarium uses parts of KohakuTerrarium that
+# may change. A pull request is tested with the version it was written for; once
+# a week the newest one is tried.
+on:
+  pull_request:
+    paths: ["integrations/kohakuterrarium/**", "internal/**", "cmd/**", "go.mod", ".github/workflows/kohakuterrarium.yml"]
+  schedule:
+    - cron: "40 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: 0.11.16
+          enable-cache: false
+      - name: Install KohakuTerrarium
+        env:
+          WANTED: ${{ github.event_name == 'pull_request' && '==3.0.7' || '' }}
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/kt"
+          uv pip install --python "$RUNNER_TEMP/kt/bin/python" "kohakuterrarium$WANTED" pytest
+      - name: Validate the package
+        env:
+          KT_CONFIG_DIR: ${{ runner.temp }}/kt-config
+        run: |
+          "$RUNNER_TEMP/kt/bin/kt" --version
+          "$RUNNER_TEMP/kt/bin/kt" validate integrations/kohakuterrarium
+      - name: Install tmux
+        run: |
+          if command -v tmux; then exit 0; fi
+          if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update && sudo apt-get install -y tmux; fi
+      - name: Test it with this pairmux, on both backends
+        run: |
+          go build -o "$RUNNER_TEMP/pairmux" ./cmd/pairmux
+          cd integrations/kohakuterrarium
+          for backend in tmux builtin; do
+            PAIRMUX_BACKEND=$backend PAIRMUX_BIN="$RUNNER_TEMP/pairmux" \
+              "$RUNNER_TEMP/kt/bin/python" -m pytest -q --show-capture=no tests
+          done

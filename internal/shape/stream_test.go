@@ -14,7 +14,9 @@ import (
 
 // whole is the in-memory pipeline Lines must agree with.
 func whole(raw, cmd string) string {
-	return DropEchoedCommand(trimTrailingBlankLines(string(StripANSI(CollapseCR([]byte(raw))))), cmd)
+	var s Stream
+	s.Add([]byte(raw))
+	return dropEcho(trimTrailingBlankLines(string(StripANSI(CollapseCR([]byte(raw))))), cmd, s.Redrawn())
 }
 
 func streamPieces() []string {
@@ -179,6 +181,26 @@ func TestStreamAfterAnUnterminatedTitle(t *testing.T) {
 		}
 		if text := strings.Join(append(got, s.Rest()...), "\n"); text != string(StripANSI(CollapseCR([]byte(raw)))) {
 			t.Fatalf("%d bytes at a time: %.80q", n, text)
+		}
+	}
+}
+
+// The command line is dropped when a line editor redrew it, also in parts, and
+// output that reads like the end of the command is not.
+func TestRenderRedrawnEcho(t *testing.T) {
+	const long = "echo a sentence that is too long for one line of this terminal"
+	for _, tt := range []struct{ name, raw, cmd, want string }{
+		{"redrawn", "echo a sentence that is too long \r for one line of this terminal\r\nout\r\n", long, "out"},
+		{"redrawn, short", "echo ab \rb cd; true\r\nout\r\n", "echo ab cd; true", "out"},
+		{"no echo", "a sentence that is too long for one line of this terminal\r\n", long, "a sentence that is too long for one line of this terminal"},
+		{"no echo, after a blank line", "\r\na sentence that is too long for one line of this terminal\r\n", long, "a sentence that is too long for one line of this terminal"},
+		{"no echo, a \\r before it", "\r\x1b[Kthis terminal\r\n", long, "this terminal"},
+		{"no echo, a later redraw", "this terminal\r\n10%\r20%\r\n", long, "this terminal\n20%"},
+		{"no echo, no newline", "this terminal\x1b[7m%\x1b[27m" + strings.Repeat(" ", 40) + "\r \r$ ", long, "this terminal\n$ "},
+	} {
+		got, _ := RenderFrom(strings.NewReader(tt.raw), tt.cmd, 100, 0)
+		if whole, _ := Render([]byte(tt.raw), tt.cmd, 100, 0); got != tt.want || whole != tt.want {
+			t.Errorf("%s: %q, in memory %q, want %q", tt.name, got, whole, tt.want)
 		}
 	}
 }

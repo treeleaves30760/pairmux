@@ -155,6 +155,16 @@ func (c *Client) EnsureSession() error {
 	return createErr
 }
 
+// ServerEnv reads the global environment, which is the one the server started with.
+func (c *Client) ServerEnv(name string) string {
+	out, err := c.run("show-environment", "-g", name)
+	if err != nil {
+		return ""
+	}
+	value, _ := strings.CutPrefix(strings.TrimRight(out, "\r\n"), name+"=")
+	return value
+}
+
 // NewWindowReq describes a window (one terminal) to create; see mux.NewWindowReq.
 // Journal is ignored here (AtomicJournal is false).
 type NewWindowReq = mux.NewWindowReq

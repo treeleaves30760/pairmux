@@ -19,6 +19,7 @@ func (f *fakeBuiltin) SocketName() string                         { return "pmx-
 func (f *fakeBuiltin) Version() (string, error)                   { return "test", nil }
 func (f *fakeBuiltin) AtomicJournal() bool                        { return true }
 func (f *fakeBuiltin) EnsureSession() error                       { return nil }
+func (f *fakeBuiltin) ServerEnv(string) string                    { return "" }
 func (f *fakeBuiltin) NewWindow(mux.NewWindowReq) (string, error) { return "", nil }
 func (f *fakeBuiltin) PipePaneAppend(string, string) error        { return nil }
 func (f *fakeBuiltin) SendLiteral(string, string) error           { return nil }

@@ -219,6 +219,7 @@ func TestDropEchoedCommand(t *testing.T) {
 		{"trailing space on echo tolerated", "$ echo hi  \nhi", "echo hi", "hi"},
 		{"first line not the command untouched", "output only\nmore", "echo hi", "output only\nmore"},
 		{"command only leaves empty", "$ echo hi", "echo hi", ""},
+		{"end of the command is output", "bye\nmore", "echo bye", "bye\nmore"},
 		{"only a substring in middle not dropped", "run echo hi now\nout", "echo hi", "run echo hi now\nout"},
 	}
 	for _, tc := range tests {

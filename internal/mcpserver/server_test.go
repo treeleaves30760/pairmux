@@ -176,6 +176,7 @@ func TestToolCallsBuildExactArgv(t *testing.T) {
 		{"pairmux_send", map[string]any{"terminal": "build", "hex": "023aFF"}, []string{"send", "build", "--hex", "023aFF"}},
 		{"pairmux_wait", map[string]any{"terminal": "worker,review", "turn": true, "timeout": "10m"}, []string{"wait", "worker,review", "--turn", "--timeout", "10m"}},
 		{"pairmux_wait", map[string]any{"terminal": "a,b", "turn": true, "all": true, "until": "(?m)^STATUS:", "timeout": "5s"}, []string{"wait", "a,b", "--turn", "--all", "--until", "(?m)^STATUS:", "--timeout", "5s"}},
+		{"pairmux_wait", map[string]any{"terminal": "train", "done": true, "command_id": 3, "pattern": "nan", "after": 812}, []string{"wait", "train", "--pattern", "nan", "--done", "--cmd", "3", "--after", "812"}},
 		{"pairmux_wait", map[string]any{"terminal": "a,b", "done": true, "all": true}, []string{"wait", "a,b", "--done", "--all"}},
 		{"pairmux_ask", map[string]any{"terminal": "a,b", "message": "--review", "no_brief": true}, []string{"ask", "a,b", "--no-brief", "--", "--review"}},
 		{"pairmux_ask", map[string]any{"terminal": "a,b", "message": "fix it", "wait": false, "steer": true, "no_brief": true}, []string{"tell", "a,b", "--steer", "--no-brief", "--", "fix it"}},

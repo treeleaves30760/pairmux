@@ -217,6 +217,15 @@ func (c *Client) ServerPID() (int, error) {
 	return resp.Pid, nil
 }
 
+// ServerEnv asks the server; one from an older pairmux does not know the question.
+func (c *Client) ServerEnv(name string) string {
+	resp, err := c.call(request{Op: opServerEnv, Name: name})
+	if err != nil {
+		return ""
+	}
+	return resp.Text
+}
+
 // EnsureSession starts the endpoint's server unless one is already running.
 //
 // Starting is serialized among clients by the start lock (startlock.go): only

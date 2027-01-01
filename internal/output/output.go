@@ -241,7 +241,10 @@ type Envelope struct {
 	// CmdID is the command number a reply is about (run, wait --done, log
 	// --cmd, and the E_BUSY refusal naming the command that holds the
 	// terminal). Numbers start at 1 and are per terminal.
-	CmdID      int           `json:"cmd_id,omitempty"`
+	CmdID int `json:"cmd_id,omitempty"`
+	// After is how far a wait --cmd --pattern has searched the terminal's
+	// output: wait --after takes it to go on from there.
+	After      int64         `json:"after,omitempty"`
 	DurationMS *int64        `json:"duration_ms,omitempty"`
 	Output     string        `json:"output,omitempty"`
 	Truncated  *TruncInfo    `json:"truncated,omitempty"`

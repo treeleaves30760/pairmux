@@ -229,6 +229,10 @@ func (w *CompletionWatcher) Held() (until time.Time, held bool) {
 	return time.Time{}, false
 }
 
+// ReadTo is how far Poll has read. No end of the command lies before it while
+// Poll and Held report none.
+func (w *CompletionWatcher) ReadTo() int64 { return w.off }
+
 // Flush accepts a held completion now, without waiting out its grace: the
 // caller's deadline has come, and a completion observed beats a timeout (the
 // rule WaitCompletionCorrelated and bounded sentinels already follow).

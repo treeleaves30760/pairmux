@@ -19,7 +19,7 @@ import (
 const (
 	newUsage     = `pairmux new [--name N] [--cwd D] [--size COLSxROWS] [--env-stdin] [--bare] [--no-log] [--hold-output] [--no-agent-hooks | --agent-hooks] [--cmd "..." | -- <program> [args...]]`
 	runUsage     = `pairmux run <name> "<cmd>" [--timeout 60s] [--head 50] [--tail 200]`
-	waitUsage    = `pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done [--cmd ID]] [--notify] [--timeout 300s]`
+	waitUsage    = `pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--human] [--done [--cmd ID [--after N]]] [--notify] [--timeout 300s]`
 	sendUsage    = "pairmux send <name> [--text S] [--key K ...] [--enter] | --hex HEX..."
 	logUsage     = "pairmux log <name> [--cmd N | --grep RE | --range A:B|A:end]"
 	lsUsage      = "pairmux ls [--tree] [--plain]"
@@ -36,7 +36,7 @@ const (
 	doctorUsage  = "pairmux doctor"
 	updateUsage  = "pairmux update"
 	skillUsage   = "pairmux skill install [--target T|all] [--dry-run] (-t is an alias for --target)"
-	mcpUsage     = "pairmux mcp serve [--layer NAME]"
+	mcpUsage     = "pairmux mcp serve [--layer NAME] [-- COMMAND ARGS...]"
 	versionUsage = "pairmux version"
 	helpUsage    = "pairmux help [command]"
 )
@@ -132,7 +132,8 @@ var commandHelp = map[string]*cmdHelp{
 			hf("note", "", "a note arrives (another agent's report, or a human's note)"),
 			hf("human", "", "hand-off: a note or a decision on a held command, the prompt answered,\nor the command done"),
 			hf("done", "", "the running (or next) command finishes; returns its exit code and cmd_id"),
-			hf("cmd", "ID", "with --done: wait for command ID (the cmd_id of a run reply). One that has\nalready ended returns its recorded exit code and output at once and leaves\nany other pending command alone. An id this terminal never had is an error"),
+			hf("cmd", "ID", "with --done: wait for command ID (the cmd_id of a run reply). One that has\nalready ended returns its recorded exit code and output at once and leaves\nany other pending command alone. An id this terminal never had is an error.\nWith --pattern the whole output of command ID is searched, also what it printed\nbefore this wait"),
+			hf("after", "N", "with --cmd and --pattern: search only what follows N, the after of an\nearlier reply"),
 			hf("notify", "", "summon the human: a desktop notification plus `pairmux notify` targets"),
 			hf("timeout", "D", "overall deadline (Go duration; default 300s)"),
 		}},
@@ -245,7 +246,7 @@ var commandHelp = map[string]*cmdHelp{
 			hf("yes,y", "", ""), hf("dry-run", "", ""),
 		}},
 	"mcp": {usage: mcpUsage, word: true,
-		about: "Serve the pairmux tools over MCP (newline-delimited JSON-RPC on stdio) until the client\nhangs up. Configure the client to run: pairmux mcp serve",
+		about: "Serve the pairmux tools over MCP (newline-delimited JSON-RPC on stdio) until the client\nhangs up. Configure the client to run: pairmux mcp serve\nWith a pairmux command after --, run that one as the client would, print its JSON reply\nand exit: pairmux mcp serve --layer NAME -- ls",
 		flags: []helpFlag{hf("layer", "NAME", "give this client a layer of its own: it drives only the terminals it opens there,\nand you address them as NAME/<terminal>")}},
 	"export": {usage: exportUsage, text: exportHelp,
 		flags: []helpFlag{

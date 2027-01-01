@@ -240,7 +240,7 @@ func (c *Ctx) cmdNew(args []string) int {
 		}
 		return c.fail(output.CodeInternal, err.Error(), "check free space and permissions of the state directory")
 	}
-	if err := c.Mux.EnsureSession(); err != nil {
+	if err := c.ensureSession(); err != nil {
 		return c.muxErr(err)
 	}
 	var argv []string
