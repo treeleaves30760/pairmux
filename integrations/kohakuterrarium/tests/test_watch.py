@@ -130,7 +130,8 @@ class Place:
 
     def close(self) -> None:
         self.pairmux("kill", "--all", "--server")
-        self.pairmux("kill", "trainer")
+        for layer in ("trainer", "home"):
+            self.pairmux("kill", layer)
         shutil.rmtree(self.short, ignore_errors=True)
 
 

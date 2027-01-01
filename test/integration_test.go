@@ -117,9 +117,13 @@ func newEnv(t *testing.T, shell string) tenv {
 		t.Skipf("shell %s not available", shell)
 	}
 	n := atomic.AddInt32(&sockSeq, 1)
+	socket := fmt.Sprintf("pmx-it-%d-%d", os.Getpid(), n)
+	// Registered before the temporary directories, so it runs after they are gone:
+	// a shell that ends writes no history into one that is being removed.
+	t.Cleanup(func() { endLayersOf(socket) })
 	e := tenv{
 		state:   t.TempDir(),
-		socket:  fmt.Sprintf("pmx-it-%d-%d", os.Getpid(), n),
+		socket:  socket,
 		home:    t.TempDir(),
 		shell:   shell,
 		writers: &cleanupTracker{},
