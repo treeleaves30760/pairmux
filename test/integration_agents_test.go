@@ -292,6 +292,16 @@ func TestReportFromAFile(t *testing.T) {
 	if code != 0 || env.Status != "note" || env.Output != answer {
 		t.Fatalf("wait --note: code=%d status=%s output=%.80q", code, env.Status, env.Output)
 	}
+	// --until passes over the notes of others, those there and those to come.
+	if env, _ := pmx(t, e, "wait", "w", "--note", "--until", "^OTHER", "--timeout", "1s"); env.Status != "timeout" || !strings.Contains(strings.Join(env.Next, " "), "--until") {
+		t.Errorf("wait --note --until without a match: %+v", env)
+	}
+	waiting := pmxAsync(t, e, "wait", "w", "--note", "--until", "^OTHER", "--timeout", "30s")
+	pmx(t, e, "note", "w", "no OTHER one")
+	pmx(t, e, "note", "w", "OTHER one")
+	if env, _ := waiting(); env.Output != "OTHER one" {
+		t.Errorf("wait --note --until: %+v", env)
+	}
 	empty := filepath.Join(t.TempDir(), "empty")
 	_ = os.WriteFile(empty, []byte(" \n"), 0o600)
 	for _, args := range [][]string{{"--file", empty}, {"--file", file, "more"}, {"--file", file + ".none"}} {

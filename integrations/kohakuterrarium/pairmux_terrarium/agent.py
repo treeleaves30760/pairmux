@@ -10,9 +10,13 @@ was. Every other agent is told to hand in its answer with ``pairmux report``.
 """
 
 import asyncio
+import contextlib
+import hashlib
 import re
 import secrets
+import shlex
 import shutil
+from pathlib import Path
 from typing import Any, ClassVar
 
 from kohakuterrarium.external import ExternalCreature
@@ -30,6 +34,7 @@ from pairmux_terrarium.options import AgentOptions, parse_options
 logger = get_logger(__name__)
 
 WAIT_SECONDS = 3600
+_LIMIT = ("--timeout", f"{WAIT_SECONDS}s")
 # The screen of a program that has started and waits for input stands still this long.
 _SETTLED_MS = 1500
 _START_SECONDS = 60
@@ -37,6 +42,11 @@ _READY_SECONDS = 20
 _GONE = frozenset({"E_DEAD", "E_NO_TERMINAL"})
 # How long nobody has to answer a question before the turn goes on without.
 _CARD_SECONDS = 600
+# What pairmux leaves as a note when somebody has decided on a held message.
+_DECISION = r"\A(approved|denied|withdrawn)\b"
+# No text matches: what people write to each other ends no wait of ours.
+_NO_NOTE = r"\b\B"
+_WHOLE_ANSWER = "read the file "
 
 _ANSWER = """\
 [When you are done, hand in your answer. Nobody reads your screen, so this is the only way \
@@ -65,7 +75,6 @@ class PairmuxAgent(ExternalCreature):
         {
             "converse",
             "system_prompt",
-            "steer",
             "interrupt",
             "resume",
             "approvals",
@@ -79,11 +88,13 @@ class PairmuxAgent(ExternalCreature):
         self._terminal = ""
         # Whether pairmux hears from the agent itself when a turn ends.
         self._reports = False
-        # The agent has read the prompt of the creature in this conversation.
-        self._introduced = False
+        # Which prompt of the creature the agent has read in this conversation.
+        self._told = ""
         self._stop = asyncio.Event()
-        # A message may stand in the agent, it has one, and it got another meanwhile.
-        self._at_work = self._has_message = self._steered = False
+        # The agent has a message of this turn, and the turn is known to have begun.
+        self._at_work = self._has_message = False
+        # The message of this turn that pairmux holds until the user allows it.
+        self._held = ""
         super().__init__(config, **kwargs)
 
     # ── the terminal ────────────────────────────────────────────
@@ -110,7 +121,7 @@ class PairmuxAgent(ExternalCreature):
             self._terminal = ""
 
     def harness_state(self) -> dict[str, Any]:
-        return {"terminal": self._terminal, "introduced": self._introduced}
+        return {"terminal": self._terminal, "told": self._told}
 
     async def restore_harness(self, state: dict[str, Any]) -> None:
         name = str(state.get("terminal") or "")
@@ -119,7 +130,7 @@ class PairmuxAgent(ExternalCreature):
         row = await self._row(name)
         if row is None or row.get("status") == "dead":
             raise AgentGone(f"the terminal {self._path(name)} has ended")
-        self._terminal, self._introduced = name, bool(state.get("introduced"))
+        self._terminal, self._told = name, str(state.get("told") or "")
         self._reports = _hooked(row)
 
     def _path(self, name: str = "") -> str:
@@ -137,14 +148,45 @@ class PairmuxAgent(ExternalCreature):
         # A name of its own for each conversation: the same creature may be in several.
         name = f"{slug[:24] or 'agent'}-{secrets.token_hex(3)}"
         args = ["new", "--name", name, "--cwd", folder, "--size", self._options.size]
-        reply = await self._pairmux.ask(*args, "--", *self._options.program)
-        self._terminal, self._introduced = name, False
-        self._reports = _hooked(reply)
-        async with asyncio.timeout(_START_SECONDS):
-            while True:
-                await self._ask("wait", name, "--stable", str(_SETTLED_MS))
-                if await self._screen():
-                    return
+        self._terminal, self._told = name, ""
+        opening = asyncio.create_task(
+            self._pairmux.ask(*args, "--", *self._options.program)
+        )
+        try:
+            self._reports = _hooked(await asyncio.shield(opening))
+            async with asyncio.timeout(_START_SECONDS):
+                while True:
+                    await self._ask("wait", name, "--stable", str(_SETTLED_MS))
+                    if await self._screen():
+                        break
+        except AgentGone:
+            self._terminal = ""
+            raise
+        except TimeoutError:
+            said = await self._screen()
+            await self._never_mind(opening)
+            raise PairmuxError(
+                f"{self._options.program[0]} was not ready after {_START_SECONDS} "
+                f"seconds; its screen:\n{said[-1000:]}"
+            ) from None
+        except BaseException:
+            await self._never_mind(opening)
+            raise
+        await self._remember()
+
+    async def _never_mind(self, opening: asyncio.Task) -> None:
+        """End an agent that was not ready yet and has been told nothing."""
+        name, self._terminal = self._terminal, ""
+        await asyncio.wait({opening}, timeout=30)
+        if opening.done() and opening.exception() is None:
+            with contextlib.suppress(PairmuxError):
+                await self._pairmux.ask("kill", name)
+
+    async def _remember(self) -> None:
+        """Save which terminal it is now: KT does so only when a turn has ended, and
+        one that is killed before would start a second agent."""
+        if (save := getattr(self, "_save_harness_state", None)) is not None:
+            await save(turn_ended=False)
 
     async def _ask(self, *args: str, stdin: str | None = None) -> dict[str, Any]:
         """Ask pairmux something about the terminal, which may have ended."""
@@ -177,7 +219,8 @@ class PairmuxAgent(ExternalCreature):
 
     async def run_turn(self, inputs: list[ExternalInput]) -> None:
         self._stop.clear()
-        self._at_work = self._has_message = self._steered = False
+        self._at_work = self._has_message = False
+        self._held = ""
         call = {"id": secrets.token_hex(4), "name": "pairmux"}
         work = asyncio.create_task(self._work(inputs, call))
         stop = asyncio.create_task(self._stop.wait())
@@ -230,18 +273,23 @@ class PairmuxAgent(ExternalCreature):
             call["shown"] = True
         token = f"ANSWER-{secrets.token_hex(4)}"
         parts = [said]
-        if not self._introduced and (prompt := self.host.system_prompt().strip()):
+        prompt = self.host.system_prompt().strip()
+        told = hashlib.sha256(prompt.encode()).hexdigest() if prompt else ""
+        if told and told != self._told:
+            if self._told:
+                prompt = f"Your instructions are new. From now on:\n\n{prompt}"
             parts.insert(0, prompt)
         if not self._reports:
             own = self._options.pairmux
-            program = "pairmux" if self._pairmux.finds("pairmux") else own
+            program = "pairmux" if self._pairmux.finds("pairmux") else shlex.quote(own)
             parts.append(_ANSWER.format(pairmux=program, token=token))
-            if self._introduced:
+            if self._told:
                 # It hands in its answer a moment before it is ready for more.
                 limit = ("--timeout", f"{_READY_SECONDS}s")
                 await self._ask("wait", self._terminal, "--stable", "1000", *limit)
         await self._deliver("\n\n".join(parts))
-        self._introduced = self._has_message = True
+        self._told, self._has_message = told, True
+        await self._remember()
         if self._reports:
             return await self._last_message()
         return await self._handed_in(token)
@@ -257,48 +305,79 @@ class PairmuxAgent(ExternalCreature):
             except PairmuxError as exc:
                 if exc.code != "E_BUSY":
                     raise
-                # Somebody at the terminal gave it work, or it asks something.
-                self._at_work = False
-                await self._turn_ends()
+                await self._makes_room()
                 continue
-            match reply.get("status"):
-                case "delivered" | "sent":
-                    return
-                case "pending-approval":
-                    # Typed by pairmux once the user has approved it there.
-                    await self._user_looks(reply)
-                    return
+            if reply.get("status") == "pending-approval":
+                # Typed by pairmux once the user has approved it there.
+                reply = await self._user_looks(reply)
+                self._held = ""
+                said = str(reply.get("output") or "")
+                if reply.get("status") in ("denied", "withdrawn"):
+                    raise PairmuxError(f"the message was not allowed: {said}")
+                self._at_work = "NOT submitted" not in said
+            if self._at_work:
+                return
             # A dialog has the keyboard, such as "Do you trust this folder?".
-            again = await self._card(
+            done = await self._card(
                 f"{self.config.name} takes no message now",
                 "Its terminal probably shows a question, such as whether it may work in "
-                f"this folder. Answer it there, then send the message.\n\n{self._attach()}",
-                [("again", "Send the message"), ("stop", "Stop")],
+                "this folder. Answer it there, then send the message. If the message "
+                "already stands there, press Enter there instead."
+                f"\n\n{self._attach()}",
+                [
+                    ("again", "Send the message"),
+                    ("sent", "I pressed Enter there"),
+                    ("stop", "Stop"),
+                ],
                 default="stop",
             )
-            if again != "again":
+            if done == "sent":
+                self._at_work = True
+                return
+            if done != "again":
                 raise PairmuxError(
                     f"{self.config.name} took no message: look at its terminal with "
-                    f"`{self._attach()}`, answer what it asks, and send it again"
+                    f"`{self._attach()}`, answer what it asks, clear its input box if "
+                    "the message stands there, and send it again"
                 )
 
-    async def _typed(self, text: str, *more: str) -> dict[str, Any]:
+    async def _makes_room(self) -> None:
+        """Until the agent is done with what somebody at the terminal gave it, or what
+        KT did before it was killed."""
+        row = await self._row(self._terminal) or {}
+        if held := row.get("approval"):
+            what = str(held.get("input") or held.get("command") or "")
+            await self._user_looks(
+                {"status": "pending-approval", "approval": held, "output": what}
+            )
+        else:
+            await self._turn_ends()
+        await asyncio.sleep(1)
+
+    async def _typed(self, text: str) -> dict[str, Any]:
         """Type one message. Once begun it is not broken off: half a message would
         stand in front of the next one."""
-        args = ("tell", self._terminal, "--no-brief", *more, "--file", "-")
-        self._at_work = True
-        typing = asyncio.create_task(self._ask(*args, stdin=text))
+        typing = asyncio.create_task(self._type(text))
         try:
             return await asyncio.shield(typing)
         except asyncio.CancelledError:
-            await asyncio.wait({typing}, timeout=10)
+            await asyncio.wait({typing}, timeout=30)
+            if typing.done():
+                typing.exception()
             raise
+
+    async def _type(self, text: str) -> dict[str, Any]:
+        args = ("tell", self._terminal, "--no-brief", "--file", "-")
+        reply = await self._ask(*args, stdin=text)
+        self._at_work = reply.get("status") in ("delivered", "sent")
+        if reply.get("status") == "pending-approval":
+            self._held = str((reply.get("approval") or {}).get("id") or "")
+        return reply
 
     async def _turn_ends(self) -> dict[str, Any]:
         """Wait for the end of a turn; what the agent asks meanwhile goes to the user."""
-        name, limit = self._terminal, f"{WAIT_SECONDS}s"
         while True:
-            reply = await self._ask("wait", name, "--turn", "--timeout", limit)
+            reply = await self._ask("wait", self._terminal, "--turn", *_LIMIT)
             if reply.get("status") in ("blocked", "pending-approval"):
                 await self._user_looks(reply)
             elif reply.get("status") != "timeout":
@@ -306,43 +385,30 @@ class PairmuxAgent(ExternalCreature):
 
     async def _last_message(self) -> str:
         """The last message of an agent that pairmux hears from."""
-        answers: list[str] = []
-        while True:
-            reply = await self._turn_ends()
-            said = str(reply.get("output") or "").strip()
-            match reply.get("status"):
-                case "turn-end":
-                    answers.append(said)
-                case "turn-failed":
-                    raise PairmuxError(f"its turn failed: {said or 'no reason given'}")
-                case _:
-                    answers.append(self._seen(said or await self._screen()))
-            if not await self._goes_on():
-                return "\n\n".join(answer for answer in answers if answer)
-
-    async def _goes_on(self) -> bool:
-        """Whether a message that came during the turn has begun one of its own."""
-        if not self._steered:
-            return False
-        self._steered = False
-        await asyncio.sleep(1)
-        row = await self._row(self._terminal)
-        return ((row or {}).get("agent") or {}).get("state") in ("working", "blocked")
+        reply = await self._turn_ends()
+        said = str(reply.get("output") or "").strip()
+        match reply.get("status"):
+            case "turn-end":
+                return await asyncio.to_thread(_whole, reply, said)
+            case "turn-failed":
+                raise PairmuxError(f"its turn failed: {said or 'no reason given'}")
+        return self._seen(said or await self._screen())
 
     async def _handed_in(self, token: str) -> str:
         """What an agent hands in with ``pairmux report``."""
-        args = ["wait", self._terminal, "--note", "--timeout", f"{WAIT_SECONDS}s"]
+        until = rf"\A\W*{token}"
+        args = ["wait", self._terminal, "--note", "--until", until, *_LIMIT]
         still = ["--stable", str(self._options.still_seconds * 1000)]
         while True:
             reply = await self._ask(*args, *still)
+            if reply.get("status") == "note":
+                return _answer_in(reply, token)
             if reply.get("status") == "stable":
                 # It asks something, has forgotten the command, or works in silence.
                 answer = await self._ask_about_silence(args, token)
                 if answer is not None:
                     return answer
                 still = []
-            elif (answer := _answer_in(reply, token)) is not None:
-                return answer
 
     async def _ask_about_silence(self, args: list[str], token: str) -> str | None:
         screen = await self._screen()
@@ -377,9 +443,9 @@ class PairmuxAgent(ExternalCreature):
             await _ended(asking, answering)
 
     async def _answered(self, args: list[str], token: str) -> str:
-        while True:
-            if (answer := _answer_in(await self._ask(*args), token)) is not None:
-                return answer
+        while (reply := await self._ask(*args)).get("status") != "note":
+            pass
+        return _answer_in(reply, token)
 
     def _seen(self, screen: str) -> str:
         return (
@@ -389,13 +455,18 @@ class PairmuxAgent(ExternalCreature):
 
     # ── the user ────────────────────────────────────────────────
 
-    async def _user_looks(self, reply: dict[str, Any]) -> None:
-        """Until the user has decided, in the terminal, what the agent asks there."""
+    async def _user_looks(self, reply: dict[str, Any]) -> dict[str, Any]:
+        """Until the user has decided, in the terminal, what the agent or pairmux asks
+        there. Returns the decision on a held message."""
         what = str(reply.get("output") or "").strip()
-        if reply.get("status") == "pending-approval":
+        held = reply.get("status") == "pending-approval"
+        if held:
             where = f"pairmux approve {self._path()}"
+            request = str((reply.get("approval") or {}).get("id") or "")
+            deciding = self._decided(request)
         else:
             where = self._attach()
+            deciding = self._answered_there()
         asking = asyncio.create_task(
             self._card(
                 f"{self.config.name} waits for your decision in its terminal",
@@ -405,22 +476,28 @@ class PairmuxAgent(ExternalCreature):
                 seconds=None,
             )
         )
-        answered = asyncio.create_task(self._decided())
+        decided = asyncio.create_task(deciding)
         try:
-            await asyncio.wait({asking, answered}, return_when=asyncio.FIRST_COMPLETED)
-            if not answered.done() and asking.result() == "stop":
+            await asyncio.wait({asking, decided}, return_when=asyncio.FIRST_COMPLETED)
+            if not decided.done() and asking.result() == "stop":
                 await self._press_stop()
                 raise TurnStopped
-            decision = await answered
+            return await decided
         finally:
-            await _ended(asking, answered)
-        if decision.get("status") in ("denied", "withdrawn"):
-            why = str(decision.get("output") or "no reason given")
-            raise PairmuxError(f"the message was not allowed: {why}")
+            await _ended(asking, decided)
 
-    async def _decided(self) -> dict[str, Any]:
-        limit = f"{WAIT_SECONDS}s"
-        args = ("wait", self._terminal, "--human", "--timeout", limit)
+    async def _decided(self, request: str) -> dict[str, Any]:
+        """The decision on one request. An older one may still lie there unread."""
+        args = ("wait", self._terminal, "--note", "--until", _DECISION, *_LIMIT)
+        while True:
+            reply = await self._ask(*args)
+            if (reply.get("approval") or {}).get("id") == request:
+                return reply
+            if reply.get("status") != "timeout":
+                await asyncio.sleep(0.5)
+
+    async def _answered_there(self) -> dict[str, Any]:
+        args = ("wait", self._terminal, "--human", "--until", _NO_NOTE, *_LIMIT)
         while (reply := await self._ask(*args)).get("status") == "timeout":
             pass
         await asyncio.sleep(0.2)
@@ -440,25 +517,21 @@ class PairmuxAgent(ExternalCreature):
             title, details, choices, default=default, timeout_s=seconds
         )
 
-    # ── during a turn ───────────────────────────────────────────
-
-    async def steer(self, inputs: list[ExternalInput]) -> None:
-        if not (self._reports and self._has_message):
-            raise PairmuxError("it takes this with the next turn")
-        row = await self._row(self._terminal)
-        if ((row or {}).get("agent") or {}).get("state") != "working":
-            raise PairmuxError("it takes this with the next turn")
-        text = "\n\n".join(item.text for item in inputs)
-        reply = await self._typed(text, "--steer")
-        if reply.get("status") not in ("delivered", "sent"):
-            raise PairmuxError("its terminal took no message")
-        self._steered = True
+    # ── a stop ──────────────────────────────────────────────────
 
     async def interrupt_turn(self) -> None:
         self._stop.set()
 
     async def _press_stop(self) -> None:
-        """Press the keys with which the agent is interrupted."""
+        """Take back a message that waits for approval, or interrupt the agent."""
+        if self._held:
+            request, self._held = self._held, ""
+            try:
+                await self._ask("deny", self._terminal, "--id", request, "stopped")
+                return
+            except PairmuxError:
+                # Decided a moment ago: the agent may be at it.
+                self._at_work = True
         if not self._at_work:
             return
         for key in self._options.interrupt_keys:
@@ -470,10 +543,18 @@ def _hooked(reply: dict[str, Any]) -> bool:
     return (reply.get("agent") or {}).get("hooks") == "active"
 
 
-def _answer_in(reply: dict[str, Any], token: str) -> str | None:
-    """The answer in a note; None for a note of somebody else, or of a turn before."""
-    first, _, rest = str(reply.get("output") or "").strip().partition("\n")
-    return rest.strip() if token in first else None
+def _answer_in(reply: dict[str, Any], token: str) -> str:
+    """The answer in the note that begins with the token."""
+    return str(reply.get("output") or "").partition(token)[2].strip()
+
+
+def _whole(reply: dict[str, Any], said: str) -> str:
+    """A last message in full: pairmux cuts a long one and names the file that has it."""
+    where = str((reply.get("truncated") or {}).get("get_full") or "")
+    if where.startswith(_WHOLE_ANSWER):
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            return Path(where.removeprefix(_WHOLE_ANSWER)).read_text("utf-8").strip()
+    return said
 
 
 async def _ended(*tasks: asyncio.Task) -> None:

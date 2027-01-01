@@ -137,6 +137,9 @@ conversation. An agent you no longer need is ended with `pairmux kill kt/checker
 | `pass_env` | Names of variables with a key or token. KT keeps those from every program unless they are named here. |
 | `layer` | The pairmux [layer](./agent-hierarchy.md#an-agent-outside-pairmux) of its terminal. Default `kt`. |
 
+A message that comes while the agent works waits for its next turn. To change its course at once, stop the
+turn, or write in its terminal.
+
 KT's tools, channels and model switch do not reach such an agent: others can write to it, and its answer goes
 where the wiring says. KT's own rules, such as the `sandbox` plugin, do not apply to it either. For Claude
 Code and agy, KT's packages `kt-claude-code` and `kt-agy` offer those.

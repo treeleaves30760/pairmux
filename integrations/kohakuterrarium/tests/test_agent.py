@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -20,6 +21,8 @@ from pathlib import Path
 import pytest
 from kohakuterrarium.modules.output.event import UIReply
 from kohakuterrarium.terrarium import Terrarium
+
+from pairmux_terrarium.client import Pairmux
 
 PAIRMUX = os.environ.get("PAIRMUX_BIN", "")
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -318,9 +321,7 @@ def test_silence_goes_to_the_user(team):
 @pytest.mark.parametrize("program", ["claude", "opencode"])
 def test_a_message_that_needs_approval(team, program, monkeypatch):
     team.write(program)
-    policy = team.folder / "policy"
-    policy.write_text("ask \\bdeploy\\b\n")
-    monkeypatch.setenv("PAIRMUX_POLICY", str(policy))
+    with_policy(team, monkeypatch)
 
     async def steps(engine):
         await say(engine, "FINAL one")
@@ -386,18 +387,26 @@ import test_agent as t
 async def main():
     engine = t.Terrarium(pwd=sys.argv[2])
     await engine.add_creature(sys.argv[2] + "/helper", session=sys.argv[3], io="headless")
-    await t.say(engine, "FINAL one")
+    first = asyncio.create_task(t.say(engine, sys.argv[4]))
+    if "SLOW" in sys.argv[4]:
+        await t.eventually(lambda: t.agent_of(engine)._has_message)
+        await asyncio.sleep(0.3)
+    else:
+        await first
     os.kill(os.getpid(), signal.SIGKILL)
 asyncio.run(main())
 """
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no SIGKILL")
-def test_lasts_when_kt_is_killed(team):
-    team.write("opencode")
+@pytest.mark.parametrize(
+    "program, said", [("opencode", "FINAL one"), ("claude", "SLOW SLOW FINAL one")]
+)
+def test_lasts_when_kt_is_killed(team, program, said):
+    team.write(program)
     here = str(Path(__file__).parent)
     child = subprocess.run(
-        [sys.executable, "-c", _KILLED, here, str(team.folder), team.session],
+        [sys.executable, "-c", _KILLED, here, str(team.folder), team.session, said],
         capture_output=True,
         text=True,
     )
@@ -457,7 +466,7 @@ def test_two_agents_work_as_a_team(team):
     asyncio.run(run())
 
 
-def test_a_message_during_the_turn(team):
+def test_a_message_during_the_turn_is_the_next_one(team):
     team.write("claude")
 
     async def steps(engine):
@@ -465,12 +474,168 @@ def test_a_message_during_the_turn(team):
         turn = asyncio.create_task(say(engine, "SLOW FINAL one"))
         await eventually(lambda: agent_of(engine)._has_message)
         await creature.inject_input("FINAL more", source="user")
+        assert await turn == "DONE: SLOW FINAL one"
+        await eventually(lambda: "DONE: FINAL more" in screen_of(team))
+
+    session(team, steps)
+
+
+def with_policy(team, monkeypatch):
+    """The user wants to see every message that speaks of a deploy."""
+    policy = team.folder / "policy"
+    policy.write_text("ask \\bdeploy\\b\n")
+    monkeypatch.setenv("PAIRMUX_POLICY", str(policy))
+
+
+def screen_of(team) -> str:
+    return team.pairmux("peek", team.terminals()[0], "--screen")["output"]
+
+
+def test_an_approved_message_is_no_answer(team, monkeypatch):
+    """The note of the approval quotes the message, with the word that an answer
+    begins with."""
+    team.write("opencode")
+    with_policy(team, monkeypatch)
+
+    async def steps(engine):
+        await say(engine, "FINAL one")
+        turn = asyncio.create_task(say(engine, "SLOW deploy FINAL two"))
+        await eventually(lambda: team.cards)
+        team.at_a_terminal("approve", team.terminals()[0])
+        assert await turn == "DONE: SLOW deploy FINAL two"
+
+    session(team, steps)
+
+
+@pytest.mark.parametrize("how", ["card", "interrupt"])
+def test_a_stopped_message_is_taken_back(team, monkeypatch, how):
+    team.write("claude")
+    with_policy(team, monkeypatch)
+
+    async def steps(engine):
+        await say(engine, "FINAL one")
+        turn = asyncio.create_task(say(engine, "deploy FINAL two"))
+        card = (await eventually(lambda: team.cards))[0]
+        if how == "card":
+            press(engine, card, "stop")
+        else:
+            agent_of(engine).interrupt()
         await turn
-        name = team.terminals()[0]
-        await eventually(
-            lambda: "DONE: FINAL more"
-            in team.pairmux("peek", name, "--screen")["output"]
-        )
+        rows = team.pairmux("ls", "--tree")["terminals"]
+        assert "approval" not in json.dumps(rows)
+        assert await say(engine, "FINAL three") == "DONE: FINAL three"
+        assert len(team.cards) == 1
+        assert "DONE: deploy FINAL two" not in screen_of(team)
+
+    session(team, steps)
+
+
+def test_a_request_of_somebody_else_is_shown(team, monkeypatch):
+    team.write("claude")
+    with_policy(team, monkeypatch)
+
+    async def steps(engine):
+        await say(engine, "FINAL one")
+        [name] = team.terminals()
+        team.pairmux("tell", name, "--no-brief", "deploy FINAL mine")
+        turn = asyncio.create_task(say(engine, "FINAL two"))
+        card = (await eventually(lambda: team.cards))[0]
+        assert "deploy FINAL mine" in card.payload["detail"]
+        team.at_a_terminal("deny", name, "no")
+        assert await turn == "DONE: FINAL two"
+
+    session(team, steps)
+
+
+def test_a_long_last_message_is_whole(team):
+    team.write("claude")
+    long = "FINAL " + "".join(f"{i:05d} " for i in range(8000)).strip()
+    assert session(team, lambda engine: say(engine, long)) == f"DONE: {long}"
+
+
+def test_notes_of_others_end_no_wait(team, monkeypatch):
+    team.write("opencode", still_seconds=2)
+    asked = []
+    ask = Pairmux.ask
+
+    async def counted(self, *args, **more):
+        asked.append(args)
+        return await ask(self, *args, **more)
+
+    monkeypatch.setattr(Pairmux, "ask", counted)
+
+    async def steps(engine):
+        turn = asyncio.create_task(say(engine, "MUTE FINAL one"))
+        await eventually(lambda: team.terminals() and "DONE: MUTE" in screen_of(team))
+        [name] = team.terminals()
+        team.pairmux("note", name, "I am looking at it")
+        card = (await eventually(lambda: team.cards))[0]
+        before = len(asked)
+        await asyncio.sleep(2)
+        assert len(asked) - before < 3 and len(team.cards) == 1
+        token = re.search("ANSWER-[0-9a-f]{8}", screen_of(team)).group()
+        team.pairmux("note", name, f"{token} All 12 pass\nand more")
+        assert await turn == "All 12 pass\nand more"
+        reply = UIReply(card.id, "screen", {}, time.time())
+        assert not agent_of(engine).output_router.submit_reply(reply)
+
+    session(team, steps)
+
+
+def test_a_note_answers_no_question_of_the_agent(team):
+    team.write("claude")
+
+    async def steps(engine):
+        turn = asyncio.create_task(say(engine, "NEEDS-PERMISSION FINAL"))
+        await eventually(lambda: team.cards)
+        [name] = team.terminals()
+        team.pairmux("note", name, "I am looking at it")
+        await asyncio.sleep(2)
+        assert len(team.cards) == 1 and not turn.done()
+        team.pairmux("send", name, "--text", "y")
+        assert "DONE: NEEDS-PERMISSION FINAL" in await turn
+
+    session(team, steps)
+
+
+def test_a_new_prompt_reaches_it(team):
+    team.write("claude")
+
+    async def steps(engine):
+        await say(engine, "FINAL one")
+        agent_of(engine).update_system_prompt("NEW-RULES hold", replace=True)
+        await say(engine, "FINAL two")
+        await say(engine, "FINAL three")
+        assert screen_of(team).count("NEW-RULES hold") == 1
+
+    session(team, steps)
+
+
+def test_a_stop_presses_nothing_into_a_dialog(team):
+    team.write("claude", "--dialog", interrupt_keys=["Enter"])
+
+    async def steps(engine):
+        turn = asyncio.create_task(say(engine, "FINAL one"))
+        await eventually(lambda: team.cards)
+        agent_of(engine).interrupt()
+        await turn
+        await asyncio.sleep(0.5)
+        assert "DIALOG-ACCEPTED" not in screen_of(team)
+
+    session(team, steps)
+
+
+@pytest.mark.parametrize("after", [0.1, 0.4, 1.5])
+def test_a_stop_while_it_starts_leaves_nothing_behind(team, after):
+    team.write("sh", "-c", "sleep 3; exec opencode")
+
+    async def steps(engine):
+        turn = asyncio.create_task(say(engine, "FINAL one"))
+        await asyncio.sleep(after)
+        agent_of(engine).interrupt()
+        await turn
+        assert team.terminals() == []
+        assert await say(engine, "FINAL two") == "DONE: FINAL two"
 
     session(team, steps)
 

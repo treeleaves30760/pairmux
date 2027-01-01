@@ -598,7 +598,7 @@ asks it to begin with `DONE`, `BLOCKED` or `QUESTION` and describe its changes a
 
 An agent can treat `send --text … --enter` as a burst of pasted keys and leave the message
 unsent. When the program enables bracketed paste, pairmux sends one paste and checks the
-screen for up to three seconds for newly visible text or a new `[Pasted …]` marker before
+screen for up to six seconds (three before v1.21.0) for newly visible text or a new `[Pasted …]` marker before
 pressing Enter. The built-in backend uses `send-paste`. On tmux, `paste-buffer -p` is used
 when `#{bracket_paste_flag}` is `1`. If the program did not request bracketed paste or the
 backend cannot provide it, pairmux types the text without the screen check.
@@ -693,7 +693,7 @@ hooks keep the event without the message, prompt text or file.
 Block until the terminal satisfies a condition. It takes no lock and (v1.8.0+) records only the end of a command whose completion it reports, so a human and an agent can both wait on the same terminal. Name several terminals in one layer with spaces or commas. By default the first to satisfy a condition ends the wait and the reply names it.
 
 ```text
-pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note] [--done [--cmd ID [--after N]]] [--human] [--notify] [--timeout 300s]
+pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--note [--until RE]] [--done [--cmd ID [--after N]]] [--human] [--notify] [--timeout 300s]
 ```
 
 - `--all` — v1.13.0+. Gather at least two distinct terminals under one deadline.
@@ -747,7 +747,7 @@ pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--sta
     `tell` or `ask` is accepted normally, a repeated `wait --turn` returns the same `stable` reply
     until a new message is sent (or a late `turn_end` arrives), and [`ask`](#ask) puts the settled
     screen in `output`.
-- `--until RE` — v1.14.0+ (requires `--turn`; bad regex or missing `--turn` returns `E_BAD_ARGS`).
+- `--until RE` — v1.14.0+ (requires `--turn`, or a note condition; a bad regex or neither returns `E_BAD_ARGS`).
   Match `RE` (Go RE2 syntax) against the **whole** final message of each normal `turn_end` (not
   the clipped `output`). A matching end returns immediately with `until: "matched"`. A
   non-matching end is passed over while the wait continues for a later turn. Non-normal outcomes
@@ -760,6 +760,8 @@ pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--sta
   screen alone decides and `next` says so. On `timeout`, `next` reports how many turn ends arrived
   without matching (and names any live child process holding the wait, or notes when a newer turn
   is open). Terminals without turn hooks do not apply `--until` and say so in `next`.
+  v1.21.0+: with `--note` or `--human` and no `--turn`, `RE` chooses among notes. A note that does not
+  match is passed over and stays unread.
 - `--idle MS` — after `MS` milliseconds of output silence (default 800ms), refresh state and resolve
   only when the shell is truly `idle`; quiet running commands keep waiting, while prompts and dead
   panes return their real status.
@@ -1897,6 +1899,7 @@ server would, in the same layer and with the same limits, prints the JSON reply 
 integration adds it to the command line its client is configured with, and needs no rules of its own:
 `pairmux mcp serve --layer trainer -- wait train --done --cmd 1`. Only the
 commands that the server's tools run are accepted (`events` with `--wait`), so each call gives one reply.
+v1.21.0+: with `--layer`, `deny` too, with which an agent takes back its own held input.
 
 `--layer NAME` (v1.19.0+) gives the client a [layer](guides/agent-hierarchy.md#an-agent-outside-pairmux)
 of its own below the endpoint it is started on. It can drive the terminals it opens there and

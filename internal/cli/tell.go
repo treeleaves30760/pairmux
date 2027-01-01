@@ -45,7 +45,7 @@ const (
 const (
 	// pasteShowTimeout is how long tell waits for a paste to appear in the
 	// program's input box before it gives up on pressing Enter.
-	pasteShowTimeout = 3 * time.Second
+	pasteShowTimeout = 6 * time.Second
 	pastePoll        = 60 * time.Millisecond
 	// pasteSettle is the pause between the paste being visible and Enter.
 	pasteSettle = 150 * time.Millisecond
@@ -462,7 +462,7 @@ func (c *Ctx) pasteVisible(paneID, before, text string) (shown, folded bool) {
 	for {
 		time.Sleep(pastePoll)
 		if after, err := c.Mux.CapturePane(paneID, 0); err == nil && pasteShown(before, after, text) {
-			return true, pasteFolded(before, after)
+			return true, pasteFolded(before, after, text)
 		}
 		if !time.Now().Before(deadline) {
 			return false, false
@@ -497,9 +497,18 @@ const pasteNeedle = 12
 // on any screen already, in a clock or a counter that moves by itself.
 const pasteNeedleMin = 6
 
-// pasteFolded reports whether a placeholder has appeared between two captures.
-func pasteFolded(before, after string) bool {
-	return len(pastePlaceholder.FindAllString(after, -1)) > len(pastePlaceholder.FindAllString(before, -1))
+// pasteFolded reports whether a placeholder has appeared between two captures
+// for a paste of text. Words of the text that look like one are not one.
+func pasteFolded(before, after, text string) bool {
+	count := func(screen string) (n int) {
+		for _, found := range pastePlaceholder.FindAllString(screen, -1) {
+			if !strings.Contains(text, found) {
+				n++
+			}
+		}
+		return n
+	}
+	return count(after) > count(before)
 }
 
 // pasteShown reports whether a paste of text became visible between two
@@ -507,7 +516,7 @@ func pasteFolded(before, after string) bool {
 // text is on screen more often than it was. Only "more often" counts,
 // because the same words may already be there from an earlier message.
 func pasteShown(before, after, text string) bool {
-	if pasteFolded(before, after) {
+	if pasteFolded(before, after, text) {
 		return true
 	}
 	needles := pasteNeedles(text)

@@ -389,7 +389,7 @@ so the next message can be sent normally; in a gather
 that row settles without interrupting the other workers.
 With
 .B "\-\-until \fIRE\fR"
-(v1.14.0+, requires
+(v1.14.0+, with
 .BR \-\-turn ),
 normal turn ends whose full final message does not match the Go regular
 expression
@@ -431,6 +431,16 @@ Terminals without turn hooks do not apply
 .B \-\-until
 and say so in
 .IR next .
+With
+.B \-\-note
+or
+.B \-\-human
+and no
+.B \-\-turn
+(v1.21.0+),
+.I RE
+chooses among notes: one whose text does not match is passed over and stays
+unread.
 The stable condition samples the rendered screen and returns
 .I stable
 once its text has been identical for
@@ -1151,7 +1161,11 @@ to gather several results in a wait.
 server is started on.
 .B "\-\- \fICOMMAND ARGS\fR..."
 (v1.20.0+) serves nothing: it runs one pairmux command as the client of that
-server would, prints the JSON reply and exits.
+server would, prints the JSON reply and exits. With
+.B \-\-layer
+it also takes
+.B deny
+(v1.21.0+), with which an agent takes back its own held input.
 .TP
 .B version
 Print the pairmux version.

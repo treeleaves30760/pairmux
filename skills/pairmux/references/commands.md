@@ -356,6 +356,7 @@ counts once. By default the first outcome wins and `terminal` says which worker 
   too, but not in the command line. `pattern-found`, `stable` and `timeout` replies carry `after`;
   `--after N` goes on from there, so each matching line is reported once and none is missed between two
   waits. Follow `next`, which has it. Before v1.20.0 `--cmd` takes `--timeout` only. Over MCP: `command_id` and `after` on `pairmux_wait`.
+- `--note --until RE` — v1.21.0+: pass over notes whose text does not match; they stay unread.
 - `--note` — resolve on the next note (or an unseen note already waiting); unrelated completion or
   idle does not satisfy it. Use it for a worker's unsolicited `pairmux report` or a human's note.
   See [the recipe](collaboration.md#reporting-from-inside-a-pane).

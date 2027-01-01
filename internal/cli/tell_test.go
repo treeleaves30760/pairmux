@@ -49,6 +49,26 @@ func TestPasteShown(t *testing.T) {
 	}
 }
 
+// The own words of a message are no placeholder: a shell that got
+// "(The pasted text is my message…)" after its command would fail on it.
+func TestPasteFolded(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after, text string
+		want                      bool
+	}{
+		{"folded", "> \n", "> [Pasted text #1 +14 lines]\n", "a long\nbrief", true},
+		{"the message quotes one", "$ \n", "$ echo \"[pasted from docs]\"\n", `echo "[pasted from docs]"`, false},
+		{"folded, and the message quotes one", "> \n", "> [Pasted text #2 +14 lines]\n", "see [Pasted text #1 +3 lines]\nabove", true},
+		{"one was there before", "[Pasted text #1 +3 lines]\n> \n", "[Pasted text #1 +3 lines]\n> hello\n", "hello", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pasteFolded(tc.before, tc.after, tc.text); got != tc.want {
+				t.Errorf("pasteFolded = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPasteNeedles(t *testing.T) {
 	if got := pasteNeedles("  \n\t "); got != nil {
 		t.Errorf("blank text has needles: %q", got)

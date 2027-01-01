@@ -387,7 +387,7 @@ func (c *Ctx) cmdApprove(args []string) int {
 	info := requestInfo(req)
 	auth := core.Event{Type: core.EvAuthorization, Decision: "approved",
 		Text: fmt.Sprintf("approved by a human: %s %s (id %s)", req.Kind, info.Display(), req.ID)}
-	note := core.Event{Type: core.EvNote, Decision: "approved"}
+	note := core.Event{Type: core.EvNote, Decision: "approved", Request: req.ID}
 	var sentErr error
 	var extraNext []string
 	var extraNote string
@@ -671,6 +671,9 @@ func (c *Ctx) cmdDeny(args []string) int {
 		next = "recorded as withdrawn by an agent, not as a human's denial; the waiting agent is told so"
 	}
 	note := core.Event{Type: core.EvNote, Decision: decision, Text: text}
+	if req != nil {
+		note.Request = req.ID
+	}
 	if warning := decisionNoteWarning(j, name, note); warning != "" {
 		next = warning
 	}

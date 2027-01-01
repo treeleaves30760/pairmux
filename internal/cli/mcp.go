@@ -38,7 +38,7 @@ func (c *Ctx) cmdMCP(args []string) int {
 	if dash == 1 {
 		// A reply, not a session: always the envelope a tool call returns.
 		c.JSON = true
-		if err := mcpCommand(once); err != nil {
+		if err := mcpCommand(once, seen["layer"]); err != nil {
 			return c.usage(mcpUsage, err.Error())
 		}
 	}
@@ -84,8 +84,8 @@ func (c *Ctx) cmdMCP(args []string) int {
 }
 
 // mcpCommand refuses what is not a command that a tool of the server runs, each of
-// which gives one reply.
-func mcpCommand(args []string) error {
+// which gives one reply, or deny, with which an agent withdraws its own request.
+func mcpCommand(args []string, layered bool) error {
 	if len(args) == 0 {
 		return errors.New("name a pairmux command after --")
 	}
@@ -96,6 +96,12 @@ func mcpCommand(args []string) error {
 	switch cmd := args[0]; {
 	case cmd == "events" && !slices.Contains(flags, "--wait"):
 		return errors.New("events needs --wait here, for one reply")
+	case cmd == "deny":
+		// An agent takes back its own held input; the log never says that a person
+		// refused it. Without a mark of an agent it would.
+		if _, agent := agentContext(); !agent && !layered {
+			return errors.New("deny needs --layer here: it withdraws what an agent of that layer asked for")
+		}
 	case !slices.Contains([]string{"new", "run", "peek", "wait", "send", "ask", "tell", "log", "ls", "events", "kill", "note", "report", "doctor"}, cmd):
 		return fmt.Errorf("%q is not a command of an MCP client", cmd)
 	case isHelpRequest(args):

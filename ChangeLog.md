@@ -15,12 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a resumed session finds it in the same conversation. See the KohakuTerrarium guide.
 - `pairmux report --file F` takes the report from a file or stdin, so an agent can hand in an answer of many
   lines without a shell changing it.
+- `pairmux wait NAME --note --until RE` wakes on a note that matches and passes over the others. A note of an
+  approval decision now names its request (`approval.id`).
+- `pairmux mcp serve --layer NAME -- deny TERMINAL` lets an agent take back its own held input.
 
 ### Fixed
 
 - `tell` and `ask` say that a long message is a message. Newer agents (Qwen Code 0.36, Claude Code) tell
   their model that a folded-up paste is material the user handed over, so a model could read a brief and do
   nothing. pairmux now types one sentence beside it.
+- `tell` gives a slow screen six seconds to show the message, not three, before it withholds Enter.
 
 - In zsh, a long command line with Chinese or other wide characters no longer shows up at the start of
   the command's output, and neither does one that ends in a space, in any shell.

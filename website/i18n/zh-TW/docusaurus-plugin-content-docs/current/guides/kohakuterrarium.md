@@ -133,6 +133,9 @@ session 一起結束。
 | `pass_env` | 含有金鑰或 token 的環境變數名稱。沒有列在這裡的，KT 一律不會交給任何程式。 |
 | `layer` | 終端機所在的 pairmux [層級](./agent-hierarchy.md#an-agent-outside-pairmux)。預設 `kt`。 |
 
+agent 工作時收到的訊息，會等到下一回合才交給它。想立刻改變方向，可以中斷這一回合，或直接在它的終端機裡
+輸入。
+
 這類 agent 用不到 KT 的工具、頻道與模型切換：其他 creature 可以寫訊息給它，它的答案則依 wiring 的設定送出。
 KT 自己的規則（例如 `sandbox` plugin）也管不到它。如果 Claude Code 或 agy 需要這些功能，請用 KT 的
 `kt-claude-code` 和 `kt-agy` 套件。

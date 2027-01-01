@@ -486,7 +486,7 @@ func LockHolder(dir string) (pid int, ok bool) {
 // handful of tmux calls, so a holder that has not finished in this long is
 // wedged rather than busy, and reporting that beats blocking a caller forever.
 // A var so the contention test does not have to spend it.
-var sendLockWait = 2 * time.Second
+var sendLockWait = 8 * time.Second
 
 // sendLockPoll is the retry interval inside sendLockWait. flock has no timed
 // form, so the wait is a bounded retry of the non-blocking one.
