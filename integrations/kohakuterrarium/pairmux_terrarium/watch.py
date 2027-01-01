@@ -219,10 +219,10 @@ class PairmuxWatchTool(BaseTool):
             address = pairmux.address(asked["terminal"])
             reply = await pairmux.ask(*_wait_arguments(address, asked, 0))
         except PairmuxError as exc:
-            hint = ""
-            if "--cmd takes one terminal" in str(exc) or "unknown flag" in str(exc):
-                hint = ". This needs pairmux 1.20.0 or newer: run `pairmux update`"
-            return ToolResult(error=f"{exc}{hint}", exit_code=1)
+            said = str(exc)
+            if said.startswith("usage:"):  # it does not know these flags
+                said = "this needs pairmux 1.20.0 or newer: the user can run `pairmux update`"
+            return ToolResult(error=said, exit_code=1)
         if reply.get("status") != "timeout":
             return ToolResult(
                 output=f"No watch was set. {told(asked, reply, woken=False)}",
