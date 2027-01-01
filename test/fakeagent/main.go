@@ -12,6 +12,16 @@
 // prints nothing, with the screen left unchanged (--interim does INTERIM on
 // every message). Started with --dialog it first shows a dialog that takes
 // no text and is dismissed by Enter, as a trust prompt is.
+//
+// A paste of many lines is folded up behind a placeholder, and the turn shows
+// what was typed beside it. An Enter right after words that came at once is a
+// new line, as in Codex, which takes such words for a paste.
+//
+// Esc during a turn ends it, and no hook says so, as in Claude Code.
+//
+// Under any other name it reports no turns. When a message ends with a command
+// that hands in the answer, it runs that command as it was given, with its
+// reply in place of the dots, unless the message says MUTE.
 package main
 
 import (
@@ -22,12 +32,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 const (
 	pasteStart = "\x1b[200~"
 	pasteEnd   = "\x1b[201~"
+
+	foldedLines = 20
+	burst       = 250 * time.Millisecond
 )
 
 type agent struct {
@@ -38,10 +52,12 @@ type agent struct {
 	interim  bool
 	turns    int
 	composer strings.Builder
+	working  atomic.Bool
+	stop     chan struct{} // Esc was pressed
 }
 
 func main() {
-	a := &agent{tool: strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"), hooks: map[string][]string{}}
+	a := &agent{tool: strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"), hooks: map[string][]string{}, stop: make(chan struct{}, 1)}
 	args := os.Args[1:]
 	if len(args) == 2 && args[0] == "--sleep" {
 		if d, err := time.ParseDuration(args[1]); err == nil && d > 0 {
@@ -145,6 +161,7 @@ func (a *agent) loop() {
 	buf := make([]byte, 4096)
 	awaitingPermission := make(chan struct{}, 1)
 	var blocked bool
+	var typed time.Time
 	for {
 		n, err := os.Stdin.Read(buf)
 		if err != nil {
@@ -164,7 +181,14 @@ func (a *agent) loop() {
 					continue // a dialog takes no text
 				}
 				a.composer.WriteString(text)
+				if n := strings.Count(text, "\n"); n >= foldedLines {
+					fmt.Printf("[Pasted text #1 +%d lines]", n)
+					continue
+				}
 				fmt.Print(strings.ReplaceAll(text, "\n", "\r\n  "))
+			case len(in) == 1 && in[0] == 0x1b && a.working.Load():
+				in = in[1:]
+				a.stop <- struct{}{}
 			case in[0] == 0x1b && len(in) < len(pasteStart) && bytes.HasPrefix([]byte(pasteStart), in):
 				goto more // a marker split across reads
 			case in[0] == 0x03:
@@ -177,6 +201,9 @@ func (a *agent) loop() {
 					fmt.Print("DIALOG-ACCEPTED\r\n")
 					a.prompt()
 				case blocked:
+				case time.Since(typed) < burst:
+					a.composer.WriteByte('\n')
+					fmt.Print("\r\n  ")
 				case a.composer.Len() > 0:
 					text := a.composer.String()
 					a.composer.Reset()
@@ -195,6 +222,7 @@ func (a *agent) loop() {
 				if a.dialog {
 					continue
 				}
+				typed = time.Now()
 				a.composer.WriteByte(c)
 				_, _ = os.Stdout.Write([]byte{c})
 			}
@@ -203,9 +231,16 @@ func (a *agent) loop() {
 	}
 }
 
+func (a *agent) interrupted() {
+	fmt.Print("interrupted\r\n")
+	a.prompt()
+}
+
 // turn is one turn of the agent: the hooks a real CLI would run around it,
 // and a reply made of the message's last line.
 func (a *agent) turn(text string, permission <-chan struct{}, blocked *bool) {
+	a.working.Store(true)
+	defer a.working.Store(false)
 	a.turns++
 	fmt.Print("\r\n")
 	a.hook("UserPromptSubmit", map[string]any{"prompt": text})
@@ -216,7 +251,12 @@ func (a *agent) turn(text string, permission <-chan struct{}, blocked *bool) {
 	if strings.Contains(text, "SLOW") {
 		for i := 0; i < 15; i++ {
 			fmt.Print(".")
-			time.Sleep(100 * time.Millisecond)
+			select {
+			case <-a.stop:
+				a.interrupted()
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
 		}
 	}
 	if strings.Contains(text, "NEEDS-PERMISSION") {
@@ -225,8 +265,14 @@ func (a *agent) turn(text string, permission <-chan struct{}, blocked *bool) {
 		// notification (seconds later, there).
 		a.hook("PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "make deploy"}})
 		a.hook("Notification", map[string]any{"notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash"})
-		<-permission
-		*blocked = false
+		select {
+		case <-a.stop:
+			*blocked = false
+			a.interrupted()
+			return
+		case <-permission:
+			*blocked = false
+		}
 		fmt.Print("allowed\r\n")
 		a.hook("PostToolUse", map[string]any{"tool_name": "Bash"})
 	}
@@ -259,11 +305,37 @@ func (a *agent) turn(text string, permission <-chan struct{}, blocked *bool) {
 		a.hook("UserPromptSubmit", map[string]any{"prompt": ""})
 	}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
-	reply := "DONE: " + strings.TrimSpace(lines[len(lines)-1])
+	last := lines[len(lines)-1]
+	for _, line := range lines {
+		if strings.Contains(line, "FINAL") {
+			last = line
+		}
+	}
+	reply := "DONE: " + strings.TrimSpace(last)
 	fmt.Print(strings.ReplaceAll(reply, "\n", "\r\n"), "\r\n")
 	if !strings.Contains(text, "SILENT-END") {
 		a.hook("Stop", map[string]any{"last_assistant_message": reply, "stop_hook_active": false})
 		a.notifyTurn(text, reply)
 	}
+	if a.tool != "claude" && a.tool != "codex" && !strings.Contains(text, "MUTE") {
+		handIn(lines, reply)
+	}
 	a.prompt()
+}
+
+// handIn runs the here-document in the message, from the command to its end.
+func handIn(lines []string, reply string) {
+	from := -1
+	for i, line := range lines {
+		switch {
+		case strings.Contains(line, "<<'END_OF_ANSWER'"):
+			from = i
+		case from >= 0 && line == "END_OF_ANSWER":
+			script := strings.Replace(strings.Join(lines[from:i+1], "\n"), "\n...\n", "\n"+reply+"\n", 1)
+			if out, err := exec.Command("/bin/sh", "-c", script).CombinedOutput(); err != nil {
+				fmt.Printf("%v: %s\r\n", err, out)
+			}
+			return
+		}
+	}
 }

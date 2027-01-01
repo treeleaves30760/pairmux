@@ -261,7 +261,8 @@ and asks for a final answer starting with `DONE`, `BLOCKED` or `QUESTION`. `--no
 
 - With bracketed paste, pairmux waits for the message or a new `[Pasted …]` marker to appear
   before Enter. `pasted` means it withheld Enter. Check `peek NAME --screen` before doing anything
-  else. Without bracketed paste it types the text without that screen check.
+  else. Without bracketed paste it types the text without that screen check. v1.21.0+: when the box folds
+  the message up behind a marker, pairmux types one sentence beside it, saying it is the message.
 - Both commands record the paste before pressing Enter. A recording failure at this step
   returns `E_INTERNAL` and withholds Enter. Inspect `peek NAME --screen` first. Do not paste again.
 - `delivered` means a turn was confirmed. `sent` means Enter was pressed without confirmation,
@@ -551,8 +552,10 @@ Every command taking a terminal name accepts a path from where you stand: `worke
 
 ### report — tell your owner (inside a pane only)
 ```text
-pairmux report <text...>
+pairmux report <text...> | --file F
 ```
+`--file` (v1.21.0+) takes the report from a file, or stdin for `-`, up to 1 MiB: use it for many lines or
+for text with backticks and quotes, e.g. `pairmux report --file - <<'END'`.
 Leaves a note on your own terminal in the layer that owns it (`status:"reported"`); the owner sees it
 in `notes`, or wakes on it with `wait <name> --note`. The only command a pane may aim above its own
 layer. See [hierarchy.md](hierarchy.md).

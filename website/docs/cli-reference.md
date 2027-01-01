@@ -603,6 +603,10 @@ pressing Enter. The built-in backend uses `send-paste`. On tmux, `paste-buffer -
 when `#{bracket_paste_flag}` is `1`. If the program did not request bracketed paste or the
 backend cannot provide it, pairmux types the text without the screen check.
 
+Some agents tell their model that a pasted block asks for nothing by itself. When the input box folds the
+message up behind a `[Pasted …]` marker, pairmux (v1.21.0+) types one sentence beside it, which says that the
+pasted text is the message.
+
 Both `tell` and `ask` record the paste before pressing Enter. If recording fails at this step,
 pairmux withholds Enter and returns `E_INTERNAL`. Inspect `pairmux peek NAME --screen` first.
 Do not paste the message again. If Enter was already withheld because the paste was not visible,
@@ -1386,7 +1390,16 @@ For a task the owner assigns, use [`ask`](#ask) or [`tell`](#tell) with `wait --
 hooks active, the worker's final answer comes back automatically.
 
 ```text
-pairmux report <text...>
+pairmux report <text...> | --file F
+```
+
+`--file F` (v1.21.0+) takes the report from a file, `-` from stdin, up to 1 MiB. Use it for an answer of many
+lines, or with signs that a shell would change:
+
+```bash
+pairmux report --file - <<'END'
+DONE. `go test ./...` passes; I added 3 tests.
+END
 ```
 
 ```json

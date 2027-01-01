@@ -569,7 +569,11 @@ func (c *Ctx) replayTell(name string, term *state.Terminal, j *journal.Journal, 
 	if briefed {
 		parts = "tell+brief"
 	}
-	if bracketed && !c.pasteVisible(term.PaneID, before, text) {
+	shown, folded := true, false
+	if bracketed {
+		shown, folded = c.pasteVisible(term.PaneID, before, text)
+	}
+	if !shown {
 		sentErr = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts + "+unsubmitted"})
 		note.Text = "approved by a human, pasted but NOT submitted (did not appear in an input box): " + info.Display()
 		extraNote = "NOTE: the message was pasted but did not show up in an input box, so Enter was NOT pressed"
@@ -580,10 +584,7 @@ func (c *Ctx) replayTell(name string, term *state.Terminal, j *journal.Journal, 
 		return 0, false, sentErr, extraNote, extraNext
 	}
 	sentErr = j.AppendEvent(core.Event{Type: core.EvSent, Offset: j.Size(), Text: parts})
-	if bracketed {
-		time.Sleep(pasteSettle)
-	}
-	if err := c.Mux.SendKeys(term.PaneID, "Enter"); err != nil {
+	if err := c.submit(term.PaneID, bracketed, folded); err != nil {
 		return c.approvalDeliveryError(name, j, req, err), true, nil, "", nil
 	}
 	note.Text = "approved by a human: the message was sent: " + info.Display()

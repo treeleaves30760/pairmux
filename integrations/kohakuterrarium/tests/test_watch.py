@@ -16,27 +16,11 @@ import time
 from pathlib import Path
 
 import pytest
+from kohakuterrarium.terrarium import Terrarium
+from kohakuterrarium.testing.llm import ScriptedLLM, ScriptEntry
 
-PACKAGE = Path(__file__).resolve().parents[1]
 PAIRMUX = os.environ.get("PAIRMUX_BIN", "")
 pytestmark = pytest.mark.skipif(not PAIRMUX, reason="PAIRMUX_BIN is not set")
-
-# KT reads this when it is imported. A KT that a test starts has the same one: to another
-# it would be a session from elsewhere, which it does not trust.
-_HOME = os.environ.get("KTP_HOME") or tempfile.mkdtemp(prefix="ktp-", dir="/tmp")
-os.environ["KTP_HOME"] = _HOME
-os.environ["KT_CONFIG_DIR"] = f"{_HOME}/kt"
-
-from kohakuterrarium.packages.install import install_package  # noqa: E402
-from kohakuterrarium.terrarium import Terrarium  # noqa: E402
-from kohakuterrarium.testing.llm import ScriptedLLM, ScriptEntry  # noqa: E402
-
-
-@pytest.fixture(scope="session", autouse=True)
-def installed():
-    install_package(str(PACKAGE))
-    yield
-    shutil.rmtree(_HOME, ignore_errors=True)
 
 
 class Listening(ScriptedLLM):

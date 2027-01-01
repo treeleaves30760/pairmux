@@ -29,7 +29,7 @@ const (
 	watchUsage   = "pairmux watch [--interval 2s]"
 	tuiUsage     = "pairmux tui [--interval 1s]"
 	noteUsage    = "pairmux note <name> [text...]"
-	reportUsage  = `pairmux report <text...>`
+	reportUsage  = `pairmux report <text...> | --file F`
 	approveUsage = `pairmux approve <name> [--id ID]`
 	denyUsage    = `pairmux deny <name> [reason...] [--id ID]`
 	policyUsage  = `pairmux policy [show | check "<cmd>" | init]`
@@ -220,7 +220,8 @@ var commandHelp = map[string]*cmdHelp{
 	"note": {usage: noteUsage,
 		about: "Leave a message for the agent driving a terminal. It sees it in the notes of its next\nrun or peek, or wakes on it in wait --human / --note. With interactive stdin and stdout,\nomit the text to enter one line at a prompt. An empty line cancels."},
 	"report": {usage: reportUsage,
-		about: "From inside a pairmux terminal: leave a note on it in the layer that owns it, which the\nowner wakes on with wait <name> --note. Outside a terminal it fails."},
+		about: "From inside a pairmux terminal: leave a note on it in the layer that owns it, which the\nowner wakes on with wait <name> --note. Outside a terminal it fails.",
+		flags: []helpFlag{hf("file", "F", "read the report from file F (- for stdin) instead of the arguments")}},
 	"notify": {usage: notifyUsage, word: true, text: notifyHelp},
 	"approve": {usage: approveUsage,
 		about: "Run the command an approval policy held back on a terminal (or deliver the held send),\nand wake the agent waiting on it. A person only: refused in an agent context.",

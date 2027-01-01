@@ -7,7 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Any coding agent can work in a KohakuTerrarium team.** With the package `pairmux-terrarium` 0.2.0, a
+  creature can be OpenCode, Qwen Code, Codex, Claude Code, agy or what `alc` starts: in a pairmux terminal
+  that you can open at any time, with its own model, sign-in and rules. Its questions come to you as a card,
+  and a resumed session finds it in the same conversation. See the KohakuTerrarium guide.
+- `pairmux report --file F` takes the report from a file or stdin, so an agent can hand in an answer of many
+  lines without a shell changing it.
+
 ### Fixed
+
+- `tell` and `ask` say that a long message is a message. Newer agents (Qwen Code 0.36, Claude Code) tell
+  their model that a folded-up paste is material the user handed over, so a model could read a brief and do
+  nothing. pairmux now types one sentence beside it.
 
 - In zsh, a long command line with Chinese or other wide characters no longer shows up at the start of
   the command's output, and neither does one that ends in a space, in any shell.

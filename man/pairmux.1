@@ -531,6 +531,9 @@ begin its answer with DONE, BLOCKED or QUESTION.
 If the program requested bracketed paste, pairmux sends one paste and
 looks for the text or a paste marker on screen before pressing Enter.
 Without bracketed paste it types the text without checking the screen.
+When the input box folds the message up behind a paste marker, pairmux
+(v1.21.0+) types one sentence beside it, which says that the pasted text is
+the message: some agents take a pasted block for material that asks for nothing.
 Both
 .B tell
 and
@@ -873,6 +876,15 @@ envelopes expose unseen messages in
 .B "wait \-\-human"
 instead returns the message in
 .IR output .
+.TP
+.BR report " \fITEXT\fR.\|.\|. | \fB\-\-file\fR \fIF\fR"
+From inside a terminal, leave a note on it in the layer that owns it, which the
+owner wakes on with
+.BR "wait \-\-note" .
+.B \-\-file
+(v1.21.0+) takes up to 1 MiB from a file, or from standard input for
+.BR \- :
+an answer of many lines that no shell quoting has touched.
 .TP
 .BR export " \fINAME\fR \fB\-\-cast\fR|\fB\-\-html\fR [\fB\-o\fR \fIFILE\fR|\-] [\fB\-\-force\fR] [\fB\-\-cmd\fR \fIN\fR | \fB\-\-range\fR \fIA\fR:\fIB\fR] [\fB\-\-prev\fR]"
 Write a terminal's journal (live, dead or killed) as an asciicast v2 file or
