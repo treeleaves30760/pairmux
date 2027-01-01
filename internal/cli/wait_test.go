@@ -141,6 +141,40 @@ func TestPatternWatch(t *testing.T) {
 	}
 }
 
+// raw.log can be replaced or removed between two looks at it.
+func TestPatternWatchSurvivesAMissingLog(t *testing.T) {
+	j := &journal.Journal{Dir: t.TempDir()}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = os.WriteFile(j.RawPath(), []byte("text"), 0o600)
+				_ = os.Remove(j.RawPath())
+			}
+		}
+	}()
+	re := regexp.MustCompile("never")
+	polled := make(chan struct{})
+	go func() {
+		defer close(polled)
+		for range 20000 {
+			w := patternWatch{}
+			w.poll(j, re)
+		}
+	}()
+	select {
+	case <-polled:
+	case <-time.After(30 * time.Second):
+		t.Error("a poll did not return")
+	}
+	close(stop)
+	<-done
+}
+
 func TestNewNote(t *testing.T) {
 	note := func(text string) core.Event { return core.Event{Type: core.EvNote, Text: text} }
 	start := core.Event{Type: core.EvCmdStart, CmdID: 1}

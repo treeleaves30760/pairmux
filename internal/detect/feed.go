@@ -1,7 +1,7 @@
 package detect
 
 import (
-	"os"
+	"bytes"
 	"sync"
 
 	"github.com/treeleaves30760/pairmux/internal/journal"
@@ -38,10 +38,21 @@ func feedNew(j *journal.Journal, sc *Scanner, off *int64, visit func(Mark) bool)
 type markSearch struct {
 	from  int64
 	want  MarkKind
-	file  os.FileInfo
 	sc    *Scanner
 	off   int64
+	last  []byte // the bytes just before off, which a grown file still has
 	found bool
+}
+
+// continues reports whether the journal is the one s was reading, with more
+// written to it or not. A terminal created again under the same name has a new
+// file in the same place, and on Linux often with the old one's inode number.
+func (s *markSearch) continues(j *journal.Journal, from int64, want MarkKind) bool {
+	if s == nil || s.from != from || s.want != want {
+		return false
+	}
+	last, err := j.ReadRange(s.off-int64(len(s.last)), s.off)
+	return err == nil && bytes.Equal(last, s.last)
 }
 
 // markSearches keeps the last search of each journal, by directory, so that a
@@ -55,16 +66,11 @@ var markSearches = struct {
 // scanForMark reports whether a mark of kind want appears in raw.log at or
 // after offset from. It is read-only.
 func scanForMark(j *journal.Journal, from int64, want MarkKind) bool {
-	fi, err := os.Stat(j.RawPath())
-	if err != nil {
-		return false
-	}
 	markSearches.Lock()
 	defer markSearches.Unlock()
 	s := markSearches.m[j.Dir]
-	// A terminal created again under the same name has a new file here.
-	if s == nil || s.from != from || s.want != want || fi.Size() < s.off || !os.SameFile(s.file, fi) {
-		s = &markSearch{from: from, want: want, file: fi, sc: NewScanner(from), off: from}
+	if !s.continues(j, from, want) {
+		s = &markSearch{from: from, want: want, sc: NewScanner(from), off: from}
 		markSearches.m[j.Dir] = s
 	}
 	if !s.found {
@@ -74,6 +80,7 @@ func scanForMark(j *journal.Journal, from int64, want MarkKind) bool {
 			return false
 		}
 		s.found = found
+		s.last, _ = j.ReadRange(max(from, s.off-64), s.off)
 	}
 	return s.found
 }

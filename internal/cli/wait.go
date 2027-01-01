@@ -1449,6 +1449,9 @@ func (w *patternWatch) poll(j *journal.Journal, re *regexp.Regexp) (string, bool
 		return "", false
 	}
 	defer r.Close()
+	if r.Len() == 0 {
+		return "", false // raw.log went away or was replaced since Size
+	}
 	block := make([]byte, min(r.Len(), 1<<20))
 	for {
 		n, err := io.ReadFull(r, block)

@@ -104,7 +104,9 @@ func TestScanForMarkContinuesAndStartsOver(t *testing.T) {
 	write("more\x1b]133;D;1\x07")
 	check("the next command finished", next, true)
 
-	if err := os.Remove(path); err != nil {
+	// Emptied in place, which keeps the inode number as Linux does for a file
+	// created right after another was removed.
+	if err := os.Truncate(path, 0); err != nil {
 		t.Fatal(err)
 	}
 	write("a new terminal of the same name, with a longer first line than before ...")

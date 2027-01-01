@@ -566,14 +566,15 @@ func shapedRange(j *journal.Journal, from, to int64, cmd string, head, tail int)
 	return shape.RenderFrom(r, cmd, head, tail)
 }
 
-// shapedTail is shapedRange for the last n lines alone, without the marker for
-// the lines left out: the envelope's truncated field reports those.
+// shapedTail cleans raw.log bytes [from, to) the same way, keeps the last n
+// lines and reports how many it left out.
 func shapedTail(j *journal.Journal, from, to int64, cmd string, n int) (string, int) {
-	body, omitted := shapedRange(j, from, to, cmd, 0, n)
-	if omitted > 0 {
-		_, body, _ = strings.Cut(body, "\n")
+	r, err := j.OpenRange(from, to)
+	if err != nil {
+		return "", 0
 	}
-	return body, omitted
+	defer r.Close()
+	return shape.TailFrom(r, cmd, n)
 }
 
 // lastLines keeps the final n lines of s and reports how many were dropped.

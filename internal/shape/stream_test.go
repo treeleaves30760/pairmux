@@ -25,18 +25,33 @@ func streamPieces() []string {
 		"\x1b[32m", "\x1b[0m", "\x1b[K", "\x1b[?25h", "\x1b[2", "\x1b", "\x1b]0;a title\x07",
 		"\x1b]133;C\x07", "\x1b]133;D;0\x1b\\", "\x1b]8;;http://x", "\x1bPtmux;q\x1b\\", "\x1bc", "\x07",
 		core.SentinelBoundary, "\u200b", "$ python train.py", "python tra", "in.py", "   \n",
+		" 47% \r", "47%          \r", "eta 5m ", "\x1b%", "\x1b]0;a title cut short",
 	}
+}
+
+// longPieces are runs about as long as a string sequence may be before it is
+// given up, which decides what the text after an unterminated one is.
+func longPieces() []string {
+	return []string{strings.Repeat("y", stringPayloadCap-20), strings.Repeat("line\r\n", 300), strings.Repeat("z", 30)}
+}
+
+func randomOutput(rng *rand.Rand, pieces []string, n int) string {
+	var sb strings.Builder
+	long := rng.Intn(20) == 0
+	for range rng.Intn(n) {
+		if long && rng.Intn(4) == 0 {
+			sb.WriteString(longPieces()[rng.Intn(3)])
+		}
+		sb.WriteString(pieces[rng.Intn(len(pieces))])
+	}
+	return sb.String()
 }
 
 func TestStreamAgreesWithTheWholeOutput(t *testing.T) {
 	pieces := streamPieces()
 	rng := rand.New(rand.NewSource(7))
 	for round := range 15000 {
-		var sb strings.Builder
-		for range rng.Intn(25) {
-			sb.WriteString(pieces[rng.Intn(len(pieces))])
-		}
-		raw := sb.String()
+		raw := randomOutput(rng, pieces, 25)
 		if promptSPInString(raw) {
 			continue
 		}
@@ -72,14 +87,11 @@ func TestRenderFromAgreesWithRender(t *testing.T) {
 	pieces := streamPieces()
 	rng := rand.New(rand.NewSource(9))
 	for round := range 15000 {
-		var sb strings.Builder
+		raw := ""
 		if rng.Intn(2) == 0 {
-			sb.WriteString([]string{"$ python train.py\r\n", "\r\n$ python tra\r\nin.py\r\n"}[rng.Intn(2)])
+			raw = []string{"$ python train.py\r\n", "\r\n$ python tra\r\nin.py\r\n"}[rng.Intn(2)]
 		}
-		for range rng.Intn(40) {
-			sb.WriteString(pieces[rng.Intn(len(pieces))])
-		}
-		raw := sb.String()
+		raw += randomOutput(rng, pieces, 40)
 		if promptSPInString(raw) {
 			continue
 		}
@@ -101,6 +113,11 @@ func TestRenderFromAgreesWithRender(t *testing.T) {
 			t.Fatalf("round %d, cmd %q, head %d, tail %d: %q\n got %q, %d\nwant %q, %d",
 				round, cmd, head, tail, raw, got, gotOmitted, want, wantOmitted)
 		}
+		n := 1 + rng.Intn(4)
+		last := lines[max(0, len(lines)-n):]
+		if got, omitted := TailFrom(strings.NewReader(raw), cmd, n); got != strings.Join(last, "\n") || omitted != len(lines)-len(last) {
+			t.Fatalf("round %d: TailFrom(%d) of %q = %q, %d", round, n, raw, got, omitted)
+		}
 	}
 }
 
@@ -110,6 +127,7 @@ func TestStreamForgetsRedraws(t *testing.T) {
 		"\r 47%|█████     | 47/100 [00:10<00:12, loss=0.5]",
 		" 47% 12 MB/s          \r",
 		"\r\x1b[K\x1b[32m 47%\x1b[0m done",
+		" 47% \r", "\rDownloading 47%  ", "\x1b[32m47%\x1b[0m \r", "\reta 5m ",
 	} {
 		var s Stream
 		block := bytes.Repeat([]byte(frame), 1000)
@@ -131,5 +149,36 @@ func TestLinesStopsWhenTheCallerDoes(t *testing.T) {
 	}
 	if left, _ := io.Copy(io.Discard, r); left == 0 {
 		t.Fatal("Lines read everything for a caller that wanted one line")
+	}
+}
+
+// A '%' and a wide pad before the \r is what zsh writes after a line with no
+// end, so each such frame is a line, and none of them is held.
+func TestStreamGivesOutPaddedPercentFrames(t *testing.T) {
+	var s Stream
+	lines := 0
+	for range 200 {
+		lines += len(s.Add([]byte(strings.Repeat("47%          \r", 1000))))
+		if len(s.buf) > 100 {
+			t.Fatalf("%d bytes held", len(s.buf))
+		}
+	}
+	if lines != 200*1000-1 {
+		t.Fatalf("%d lines", lines)
+	}
+}
+
+// Text after a title sequence that never ends is output, whatever it is read in.
+func TestStreamAfterAnUnterminatedTitle(t *testing.T) {
+	raw := "\x1b]0;title cut short\r\nRESULT: 3 tests failed\r\n" + strings.Repeat("y", 5000)
+	for _, n := range []int{len(raw), 100, 21, 1} {
+		var s Stream
+		var got []string
+		for rest := []byte(raw); len(rest) > 0; rest = rest[min(n, len(rest)):] {
+			got = append(got, s.Add(rest[:min(n, len(rest))])...)
+		}
+		if text := strings.Join(append(got, s.Rest()...), "\n"); text != string(StripANSI(CollapseCR([]byte(raw)))) {
+			t.Fatalf("%d bytes at a time: %.80q", n, text)
+		}
 	}
 }

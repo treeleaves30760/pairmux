@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"iter"
+	"slices"
 	"strings"
 )
 
@@ -24,8 +25,8 @@ type Stream struct {
 	lineEnd int  // just past the last \n outside an escape sequence, or 0
 	redraw  int  // just past the last \r that later text has overwritten, or 0
 	cr      int  // just past a \r with no text after it yet, or 0
-	crKeeps bool // that \r may belong to a PROMPT_SP trailer, which ends a line
-	percent bool // a '%' after that \r may begin a trailer, which keeps the line
+	trailer bool // what follows that \r may still be part of a PROMPT_SP trailer
+	keep    bool // this line has a cut-off escape, so none of it is given up early
 }
 
 // Add takes the next piece of output and returns the lines it completed.
@@ -93,25 +94,31 @@ func (s *Stream) step() {
 				if end == len(b) {
 					return // it may have no end yet
 				}
+				if end == i+1 {
+					// Given up, on evidence a shorter stretch of buf does not
+					// show. A NUL is dropped later as the ESC would be.
+					b[i] = 0
+				}
 				s.scan = end
-			case 0x1b:
-				// A sequence cut short. What follows is read as text, but it can
-				// be a trailer, so the line before it is not given up.
-				s.scan, s.cr = i+2, 0
+			case 0x1b, '%':
+				// A sequence cut short, perhaps right before a trailer. The two
+				// then read as something else than each alone: leave this line
+				// to CollapseCR, whole.
+				s.scan, s.cr, s.keep = i+2, 0, true
 			default:
 				s.scan = i + 2
 			}
 		case '\n':
 			s.scan++
-			s.lineEnd, s.redraw, s.cr = s.scan, 0, 0
+			s.lineEnd, s.redraw, s.cr, s.keep = s.scan, 0, 0, false
 		case '\r':
 			s.scan++
-			s.cr, s.crKeeps, s.percent = s.scan, endsPromptSP(b[:i]), false
+			s.cr, s.trailer = s.scan, endsPromptSP(b[:i])
 		default:
 			if s.cr > 0 && c == '%' {
-				s.percent = true
-			} else if s.cr > 0 && (c != ' ' || !s.percent) {
-				if !s.crKeeps {
+				s.trailer = true // perhaps the start of one
+			} else if s.cr > 0 && (c != ' ' || !s.trailer) {
+				if !s.keep {
 					s.redraw = s.cr
 				}
 				s.cr = 0
@@ -124,19 +131,16 @@ func (s *Stream) step() {
 // promptSPTail is in every match of promptSPRe.
 var promptSPTail = []byte("        \r")
 
-// endsPromptSP reports whether a \r right after b can be one of a PROMPT_SP
-// trailer's (promptSPRe), which ends a line where any other \r redraws one:
-// the pad's, after an inverse '%' and spaces, or the last one, after "\r ".
+// endsPromptSP reports whether a \r right after b can be the one that ends the
+// pad of a PROMPT_SP trailer (promptSPRe), after an inverse '%' and spaces. A
+// " \r" after it then belongs to the trailer too.
 func endsPromptSP(b []byte) bool {
 	text := bytes.TrimRight(b, " ")
-	if len(text) == len(b) || len(text) == 0 {
+	if len(b)-len(text) < len(promptSPTail)-1 || len(text) == 0 {
 		return false
 	}
-	switch text[len(text)-1] {
-	case '%', 'm', '\r':
-		return true
-	}
-	return false
+	last := text[len(text)-1]
+	return last == '%' || last == 'm'
 }
 
 // Lines yields the lines of r as the package's text steps leave them: redraws
@@ -250,4 +254,27 @@ func RenderFrom(r io.Reader, cmd string, head, tail int) (string, int) {
 		kept = append(kept, last...)
 	}
 	return strings.Join(kept, "\n"), omitted
+}
+
+// TailFrom returns the last n lines of what Lines makes of r, and how many
+// lines came before them.
+func TailFrom(r io.Reader, cmd string, n int) (string, int) {
+	ring := make([]string, 0, max(n, 0))
+	count := 0
+	for line := range Lines(r, cmd) {
+		if len(ring) < n {
+			ring = append(ring, line)
+		} else if n > 0 {
+			ring[count%n] = line
+		}
+		count++
+	}
+	if count <= len(ring) {
+		return strings.Join(ring, "\n"), 0
+	}
+	at := 0
+	if n > 0 {
+		at = count % n
+	}
+	return strings.Join(slices.Concat(ring[at:], ring[:at]), "\n"), count - len(ring)
 }

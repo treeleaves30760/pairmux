@@ -516,7 +516,7 @@ func TestShapedTail(t *testing.T) {
 		n       int
 		want    string
 		omitted int
-	}{{2, "20%\n4", 2}, {4, "1\n2\n20%\n4", 0}} {
+	}{{2, "20%\n4", 2}, {4, "1\n2\n20%\n4", 0}, {3, "2\n20%\n4", 1}} {
 		if got, omitted := shapedTail(j, 0, -1, "job", tt.n); got != tt.want || omitted != tt.omitted {
 			t.Fatalf("shapedTail(%d) = %q, %d, want %q, %d", tt.n, got, omitted, tt.want, tt.omitted)
 		}
