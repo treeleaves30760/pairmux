@@ -7,30 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.0] - 2027-01-01
+
+For jobs that run for hours, and for agent frameworks that start pairmux over MCP. A job's log can
+grow without slowing every status check, and each MCP client can have terminals of its own that you
+can watch and take over. One order of commands that used to work is now refused; see Changed. The
+schema stays `pairmux.v1`.
+
 ### Added
 
 - **An MCP client can have a layer of its own.** `pairmux mcp serve --layer NAME` confines the client
-  to the terminals it opens, as an agent in a terminal called `NAME` already is: it cannot address
-  yours or another client's, and commands kept for a person refuse it. The layer outlives the client,
-  so one started again with the same name finds its terminals as it left them; a client that ends
-  everything it started, such as KohakuTerrarium, needs the layer opened from above first. `ls --tree`, `events`
-  and the TUI show these terminals as `NAME/<terminal>`, `kill NAME` ends the layer, and `prune`
-  reclaims it. `kill --all` leaves such layers running and names them. Without `--layer` nothing
-  changes.
-- A name is a terminal's or a layer's, not both. `new --name NAME` refuses a layer's name
-  (`E_EXISTS`), `mcp serve --layer` a terminal's, and `prune NAME` frees that of a layer that is no
-  longer used. So `new --name a/x` followed by `new --name a`, which used to work, is now refused:
-  create `a` first. Terminals opened by path with an earlier version keep their paths while they run.
-- `prune` keeps a dead terminal while anything still runs below it. Before, pruning a terminal that
-  had ended by itself left its sub-agents running where no listing showed them. `kill` now also ends
-  what runs below a dead terminal further down, and no longer touches the sub-agents of a live
-  terminal `p-q` when it ends `p` or its dead `p/q`.
-- `pairmux new --name NAME/TERMINAL` opens such a layer from above, and `ls --tree` now lists it.
-  Before, a terminal created under a name that no terminal had was left out of every listing.
-- A guide to [using pairmux with KohakuTerrarium](https://pairmux-docs.treeleaves30760.com/guides/kohakuterrarium).
+  to the terminals it opens, as an agent in a terminal already is: it cannot address yours or another
+  client's, and commands kept for a person refuse it. You see them as `NAME/<terminal>` in
+  `ls --tree`, `events` and the TUI. The layer outlives the client, so one started again with the same
+  name finds its terminals as it left them. A client that ends everything it started, such as
+  KohakuTerrarium, needs the layer opened by you first: `pairmux new --name NAME/home`.
+- `kill NAME` ends such a layer, `prune` reclaims its disk, and `prune NAME` also frees the name.
+  `kill --all` leaves these layers running and names them.
+- A guide to [using pairmux with KohakuTerrarium](https://pairmux-docs.treeleaves30760.com/guides/kohakuterrarium),
+  and a section on jobs that run for hours in the long-running commands guide: one `wait` that ends
+  when the job finishes, prints an error or goes still.
 
 ### Changed
 
+- **A name is a terminal's or a layer's, not both.** `new --name a/x` while nothing is called `a` now
+  opens a layer `a`, and a later `new --name a` is refused with `E_EXISTS`. It used to work: create
+  `a` first, or free the name with `pairmux prune a`. Terminals opened that way with an earlier
+  version keep their paths while they run.
 - **A long job's log no longer slows pairmux down.** While a command ran, every status check
   (`ls`, `peek`, `events`, `wait`, the TUI) read its whole output again, and a reply about a
   finished command held that output in memory about three times over. Output is now read in
@@ -40,8 +43,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   23 MB. `wait --pattern` also read everything since the wait began on every poll; it now reads
   each byte once. Replies are the same as before, except that `run --head 0 --tail 0` of a command
   with no output no longer reports a line left out, and `log --grep` of an empty log matches nothing.
-- The long-running commands guide has a section on jobs that run for hours: one `wait` that ends
-  when the job finishes, prints an error or goes still.
+
+### Fixed
+
+- `ls --tree`, `events` and the TUI list a terminal created as `NAME/TERMINAL` when no terminal is
+  called `NAME`. It was left out of every listing.
+- `prune` keeps a dead terminal while anything still runs below it. Pruning a terminal that had ended
+  by itself left its sub-agents running where no listing showed them.
+- `kill` also ends what runs below a dead terminal further down, and ending the dead terminal `p/q` no
+  longer ends the sub-agents of a live terminal `p-q`.
+
+### Known limits
+
+- The completion marks still carry no command id; see 1.18.0.
+- A `wait --pattern` looks at output from the moment it starts. What a job prints between two waits is
+  found with `log --grep`.
 
 ## [1.18.0] - 2026-12-31
 
@@ -1996,7 +2012,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.18.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.19.0...HEAD
+[1.19.0]: https://github.com/treeleaves30760/pairmux/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/treeleaves30760/pairmux/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/treeleaves30760/pairmux/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/treeleaves30760/pairmux/compare/v1.15.1...v1.16.0
