@@ -498,6 +498,12 @@ func NameLayer(root, backend, socket, name string) error {
 		return fmt.Errorf("state: invalid layer name %q", name)
 	}
 	dir := filepath.Join(SocketDirFor(root, backend, socket), namedLayersDir)
+	if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+		return nil
+	}
+	if at, other, taken := layerAlias(root, backend, socket, name, LayerNames); taken {
+		return fmt.Errorf("%w: %q would share the layer of %q on endpoint %q", ErrLayerTaken, name, other, at)
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("state: name layer: %w", err)
 	}
@@ -506,6 +512,34 @@ func NameLayer(root, backend, socket, name string) error {
 		return fmt.Errorf("state: name layer: %w", err)
 	}
 	return f.Close()
+}
+
+// ErrLayerTaken is a name whose layer another terminal or named layer already
+// has: ChildSocket joins with "-", which names may contain too, so "data" below
+// the layer "team" and "team-data" beside it are one endpoint.
+var ErrLayerTaken = errors.New("layer name is taken")
+
+// NamedLayerAlias reports whether the layer of name on socket is a named layer
+// somewhere else in the tree, and where.
+func NamedLayerAlias(root, backend, socket, name string) (at, other string, taken bool) {
+	return layerAlias(root, backend, socket, name, NamedLayers)
+}
+
+// layerAlias looks for another endpoint and name, among those names lists, that
+// ChildSocket joins to the same endpoint as socket and name.
+func layerAlias(root, backend, socket, name string, names func(root, backend, socket string) []string) (at, other string, found bool) {
+	socket = normalizedSocket(socket)
+	full := socket + "-" + name
+	for i := range len(full) {
+		if full[i] != '-' || i == len(socket) {
+			continue
+		}
+		at, other = full[:i], full[i+1:]
+		if ValidName(other) && mux.ValidSocketName(at) && slices.Contains(names(root, backend, at), other) {
+			return at, other, true
+		}
+	}
+	return "", "", false
 }
 
 // NamedLayers returns the names NameLayer recorded on an endpoint, sorted. The

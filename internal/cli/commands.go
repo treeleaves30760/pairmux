@@ -137,7 +137,13 @@ func (c *Ctx) cmdNew(args []string) int {
 		if rc, rejected := c.resolveTarget(&name); rejected {
 			return rc
 		}
+		if _, other, taken := state.NamedLayerAlias(c.StateDir, c.Mux.Backend(), c.Mux.SocketName(), name); taken {
+			return c.fail(output.CodeExists, fmt.Sprintf("%q would share its layer with %q, which is in use", name, other), "choose another name")
+		}
 		if err := c.nameUndrivenLayers(ref); err != nil {
+			if errors.Is(err, state.ErrLayerTaken) {
+				return c.fail(output.CodeExists, err.Error(), "choose another name")
+			}
 			return c.fail(output.CodeInternal, err.Error(), "check free space and permissions of the state directory")
 		}
 		releaseName, err = state.AcquireNameReservation(c.namespaceDir(), name)
@@ -1373,6 +1379,12 @@ func (c *Ctx) killAllNext(layers []string) []string {
 		"journals retained under " + c.namespaceDir(),
 		"pairmux prune reclaims dead-terminal disk when the history is no longer needed",
 		"pairmux ls",
+	}
+	// Not ended with the rest: these are other agents' terminals, and no terminal
+	// that was killed here was driving them.
+	if left := c.liveNamedLayers(c.Mux.SocketName(), nil); len(left) > 0 {
+		next = append([]string{fmt.Sprintf("still running: the layer(s) %s; end one with pairmux kill %s",
+			strings.Join(left, ", "), left[0])}, next...)
 	}
 	if line := layersNext(layers); line != "" {
 		next = append([]string{line}, next...)

@@ -15,7 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so one started again with the same name finds its terminals as it left them; a client that ends
   everything it started, such as KohakuTerrarium, needs the layer opened from above first. `ls --tree`, `events`
   and the TUI show these terminals as `NAME/<terminal>`, `kill NAME` ends the layer, and `prune`
-  reclaims it. Without `--layer` nothing changes.
+  reclaims it. `kill --all` leaves such layers running and names them. Without `--layer` nothing
+  changes.
+- A name is refused (`E_EXISTS`) when its layer would be one that is already in use: the terminal
+  `data` below the layer `team` and a layer `team-data` beside it share one endpoint name.
 - `pairmux new --name NAME/TERMINAL` opens such a layer from above, and `ls --tree` now lists it.
   Before, a terminal created under a name that no terminal had was left out of every listing.
 - A guide to [using pairmux with KohakuTerrarium](https://pairmux-docs.treeleaves30760.com/guides/kohakuterrarium).

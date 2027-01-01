@@ -2,8 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"testing"
 
+	"github.com/treeleaves30760/pairmux/internal/backend"
+	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/output"
 )
 
@@ -64,5 +67,27 @@ func TestTUINamesTheLayerNoTerminalShows(t *testing.T) {
 	a.filter = "s"
 	if got := a.rowName(below); got != "trainer/train/sub" {
 		t.Errorf("under a filter the row reads %q", got)
+	}
+}
+
+// The tool calls of a client with a layer must all use the parent's backend,
+// and must not report as the terminal the server was started in.
+func TestNamedLayerEnvironment(t *testing.T) {
+	for _, k := range []string{"PAIRMUX_SOCKET", ScopeEnv, backend.Env} {
+		t.Setenv(k, "")
+	}
+	t.Setenv(OwnerSocketEnv, "top")
+	t.Setenv(NameEnv, "lead")
+	c := &Ctx{StateDir: t.TempDir(), Mux: backend.OpenKind(mux.BackendBuiltin, "top-lead")}
+	if err := c.enterNamedLayer("kt"); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{
+		"PAIRMUX_SOCKET": "top-lead-kt", ScopeEnv: "top-lead-kt", backend.Env: mux.BackendBuiltin,
+		OwnerSocketEnv: "", NameEnv: "",
+	} {
+		if got := os.Getenv(k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
 	}
 }

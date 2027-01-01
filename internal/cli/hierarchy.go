@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/output"
@@ -117,6 +116,10 @@ func (c *Ctx) resolveTarget(name *string) (int, bool) {
 	}
 	socket := c.baseSocket()
 	for _, s := range segs[:len(segs)-1] {
+		if at, other, taken := state.NamedLayerAlias(c.StateDir, c.Mux.Backend(), socket, s); taken {
+			return c.fail(output.CodeNoTerminal, fmt.Sprintf("no terminal %q: that layer is %q on endpoint %q", ref, other, at),
+				"pairmux ls --tree"), true
+		}
 		socket = state.ChildSocket(socket, s)
 	}
 	leaf := segs[len(segs)-1]
@@ -143,7 +146,8 @@ func (c *Ctx) nameUndrivenLayers(ref string) error {
 	segs := strings.Split(ref, "/")
 	socket := c.baseSocket()
 	for _, name := range segs[:len(segs)-1] {
-		if !slices.Contains(state.LayerNames(c.StateDir, c.Mux.Backend(), socket), name) {
+		t, err := state.ResolveAt(c.layer(socket), c.StateDir, name)
+		if err != nil || !t.Alive {
 			if err := state.NameLayer(c.StateDir, c.Mux.Backend(), socket, name); err != nil {
 				return err
 			}

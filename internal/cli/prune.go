@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -111,6 +112,9 @@ func (c *Ctx) pruneSweep(olderThan time.Duration, dryRun bool) int {
 		}
 	}
 	for _, name := range state.NamedLayers(c.StateDir, c.Mux.Backend(), c.Mux.SocketName()) {
+		if slices.ContainsFunc(terms, func(t state.Terminal) bool { return t.Alive && t.Name == name }) {
+			continue // the history of a live terminal's sub-agents
+		}
 		for _, l := range c.orphanLayers(c.Mux.SocketName(), name, name+"/", 0) {
 			add(l.name, l.dir, l.layer)
 		}
@@ -128,15 +132,15 @@ func (c *Ctx) pruneSweep(olderThan time.Duration, dryRun bool) int {
 // orphanLayers returns the retained state of the layers a dead terminal used
 // to drive, deepest first: once their servers are gone (kill tears them down)
 // nothing lists them any more, so without this their journals would outlive
-// every view that could reclaim them. A layer whose server is still running is
-// left alone — its sub-agents are alive, and only kill may end them.
+// every view that could reclaim them. A layer that still runs, or leads to one
+// that does, is left alone — its sub-agents are alive, and only kill may end them.
 func (c *Ctx) orphanLayers(socket, name, prefix string, depth int) []pruneCandidate {
 	if depth >= maxLayerDepth {
 		return nil
 	}
 	child := state.ChildSocket(socket, name)
 	dir := state.SocketDirFor(c.StateDir, c.Mux.Backend(), child)
-	if !isDir(dir) || c.layer(child).HasSession() {
+	if !isDir(dir) || c.layerRuns(child, 0) {
 		return nil
 	}
 	var out []pruneCandidate

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
@@ -97,7 +98,7 @@ func (c *Ctx) walkNamedLayers(m mux.Mux, prefix string, depth int, terms []state
 		_ = c.walkLayer(c.layer(state.ChildSocket(m.SocketName(), name)), prefix+name+"/", depth, true, out)
 		for i := from; i < len(*out); i++ {
 			if (*out)[i].Depth == depth {
-				(*out)[i].Layer = name
+				(*out)[i].Layer = strings.TrimSuffix(name+"/"+(*out)[i].Layer, "/")
 			}
 		}
 	}

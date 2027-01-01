@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/treeleaves30760/pairmux/internal/backend"
 	"github.com/treeleaves30760/pairmux/internal/mcpserver"
 	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/state"
@@ -77,8 +78,16 @@ func (c *Ctx) enterNamedLayer(name string) error {
 		return err
 	}
 	child := state.ChildSocket(parent, name)
-	for _, kv := range [][2]string{{"PAIRMUX_SOCKET", child}, {ScopeEnv, child}} {
+	// The backend too: each tool call would otherwise choose one for itself, and
+	// could open the layer where the parent does not look.
+	for _, kv := range [][2]string{{"PAIRMUX_SOCKET", child}, {ScopeEnv, child}, {backend.Env, c.Mux.Backend()}} {
 		if err := os.Setenv(kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	// A terminal this server was started in is not the client's: no reports there.
+	for _, k := range []string{OwnerSocketEnv, NameEnv} {
+		if err := os.Unsetenv(k); err != nil {
 			return err
 		}
 	}
