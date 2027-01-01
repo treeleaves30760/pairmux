@@ -136,7 +136,7 @@ func (c *Ctx) pruneSweep(olderThan time.Duration, dryRun bool) int {
 // terminal yet, and what it opens later must still be found.
 func (c *Ctx) pruneNamedLayer(name string, olderThan time.Duration, dryRun bool) int {
 	layers, running := c.orphanLayers(c.Mux.SocketName(), name, name+"/", 0)
-	if running {
+	if running != "" {
 		return c.fail(output.CodeBusy, fmt.Sprintf("layer %q is running", name), fmt.Sprintf("pairmux kill %s first", name))
 	}
 	cands := filterPruneCandidates(layers, olderThan)
@@ -158,8 +158,8 @@ func (c *Ctx) pruneNamedLayer(name string, olderThan time.Duration, dryRun bool)
 func (c *Ctx) deadTerminal(t state.Terminal) []pruneCandidate {
 	layers, running := c.orphanLayers(c.Mux.SocketName(), t.Name, t.Name+"/", 0)
 	own := pruneCandidate{name: t.Name, dir: t.Dir}
-	if running {
-		own.skip = "a layer below it is running"
+	if running != "" {
+		own.skip = running + " is running"
 	}
 	return append([]pruneCandidate{own}, layers...)
 }
@@ -168,27 +168,27 @@ func (c *Ctx) deadTerminal(t state.Terminal) []pruneCandidate {
 // below it, deepest first: once their servers are gone (kill tears them down)
 // nothing lists them any more, so without this their journals would outlive
 // every view that could reclaim them. When any of them still runs it returns
-// none and says so: its sub-agents are alive, and only kill may end them.
-func (c *Ctx) orphanLayers(socket, name, prefix string, depth int) (layers []pruneCandidate, running bool) {
+// none and says where: its sub-agents are alive, and only kill may end them.
+func (c *Ctx) orphanLayers(socket, name, prefix string, depth int) (layers []pruneCandidate, running string) {
 	if depth >= maxLayerDepth {
-		return nil, false
+		return nil, ""
 	}
 	child := state.LayerSocket(c.StateDir, c.Mux.Backend(), socket, name)
 	dir := state.SocketDirFor(c.StateDir, c.Mux.Backend(), child)
-	if !isDir(dir) {
-		return nil, false
+	if !isDir(dir) || c.sharedLayer(socket, name) {
+		return nil, ""
 	}
 	if c.layer(child).HasSession() {
-		return nil, true
+		return nil, prefix + "*"
 	}
 	for _, n := range state.LayerNames(c.StateDir, c.Mux.Backend(), child) {
 		below, running := c.orphanLayers(child, n, prefix+n+"/", depth+1)
-		if running {
-			return nil, true
+		if running != "" {
+			return nil, running
 		}
 		layers = append(layers, below...)
 	}
-	return append(layers, pruneCandidate{name: prefix + "* (layer " + child + ")", dir: dir, layer: true}), false
+	return append(layers, pruneCandidate{name: prefix + "* (layer " + child + ")", dir: dir, layer: true}), ""
 }
 
 // pruneCandidate is one directory prune considered. A non-empty skip is the

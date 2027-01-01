@@ -80,6 +80,11 @@ func (c *Ctx) enterNamedLayer(name string) error {
 	if err := c.followNamedLayer(parent, name); err != nil {
 		return err
 	}
+	if kind := c.Mux.Backend(); !state.IsNamedLayer(c.StateDir, kind, parent, name) &&
+		!state.Known(c.StateDir, kind, parent, name) && c.unnamedLayerRuns(parent, name) {
+		return fmt.Errorf("--layer %s: terminals opened earlier as %s/<name> still run outside any layer; end them, or choose another name (they are listed by pairmux --socket %s ls)",
+			name, name, state.ChildSocket(parent, name))
+	}
 	if err := state.NameLayer(c.StateDir, c.Mux.Backend(), parent, name); err != nil {
 		if errors.Is(err, state.ErrLayerTaken) {
 			return fmt.Errorf("--layer %s: %w; choose another name, or free it with pairmux prune %s once that terminal is dead", name, err, name)
@@ -89,7 +94,7 @@ func (c *Ctx) enterNamedLayer(name string) error {
 	child := state.LayerSocket(c.StateDir, c.Mux.Backend(), parent, name)
 	// The backend too: each tool call would otherwise choose one for itself, and
 	// could open the layer where the parent does not look.
-	for _, kv := range [][2]string{{"PAIRMUX_SOCKET", child}, {ScopeEnv, child}, {backend.Env, c.Mux.Backend()}} {
+	for _, kv := range [][2]string{{"PAIRMUX_SOCKET", child}, {ScopeEnv, child}, {backend.Env, c.Mux.Backend()}, {layerEnv, parent + "/" + name}} {
 		if err := os.Setenv(kv[0], kv[1]); err != nil {
 			return err
 		}
@@ -121,7 +126,7 @@ func (c *Ctx) followNamedLayer(parent, name string) error {
 	}
 	if other == mux.BackendTmux {
 		if _, err := exec.LookPath("tmux"); err != nil {
-			return fmt.Errorf("layer %q was opened with tmux, which is not on this program's PATH; add tmux's folder to PATH, or set %s=builtin to use the built-in multiplexer instead", name, backend.Env)
+			return fmt.Errorf("layer %q was opened with tmux, which is not on this program's PATH; add tmux's folder to PATH, or set %s=builtin to use the built-in multiplexer instead; when nothing uses that layer any more, pairmux prune %s frees the name", name, backend.Env, name)
 		}
 	}
 	there := &Ctx{StateDir: c.StateDir, Mux: backend.OpenKind(other, parent)}

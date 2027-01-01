@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -68,10 +69,7 @@ func (c *Ctx) terminalDir(name string) string {
 // one that has been killed.
 func (c *Ctx) liveChildLayerOf(socket, name string) string {
 	child := state.LayerSocket(c.StateDir, c.Mux.Backend(), socket, name)
-	if !isDir(state.SocketDirFor(c.StateDir, c.Mux.Backend(), child)) {
-		return ""
-	}
-	if !c.layerRuns(child, 0) {
+	if !c.layerRuns(child, 0) || c.sharedLayer(socket, name) {
 		return ""
 	}
 	return child
@@ -88,6 +86,53 @@ func (c *Ctx) layerRuns(child string, depth int) bool {
 		slices.ContainsFunc(state.NamedLayers(c.StateDir, c.Mux.Backend(), child), func(name string) bool {
 			return c.layerRuns(state.LayerSocket(c.StateDir, c.Mux.Backend(), child, name), depth+1)
 		})
+}
+
+// sharedLayer reports that the layer endpoint of the dead terminal name on
+// socket is in fact in use by a live terminal elsewhere (state.JoinedTwins), so
+// that it is not name's to show, kill or wait for.
+func (c *Ctx) sharedLayer(socket, name string) bool {
+	if state.IsNamedLayer(c.StateDir, c.Mux.Backend(), socket, name) {
+		return false
+	}
+	twins := state.JoinedTwins(c.StateDir, c.Mux.Backend(), socket, name)
+	return len(twins) > 0 && !c.terminalRuns(socket, name) &&
+		slices.ContainsFunc(twins, func(t state.LayerRef) bool { return c.terminalRuns(t.Socket, t.Name) })
+}
+
+func (c *Ctx) terminalRuns(socket, name string) bool {
+	panes, err := c.layer(socket).ListManaged()
+	return err == nil && slices.ContainsFunc(panes, func(p mux.PaneInfo) bool { return p.Name == name && !p.Dead })
+}
+
+// layersElsewhere returns the named layers of this endpoint that run on the
+// backend this invocation does not use, and that backend. A client started
+// without tmux on its PATH opens them on the built-in one. It looks only when
+// the backend was chosen automatically: naming one is a decision.
+func (c *Ctx) layersElsewhere() (kind string, names []string) {
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv(backend.Env))); v != "" && v != "auto" {
+		return "", nil
+	}
+	kind = mux.BackendTmux
+	if c.Mux.Backend() == kind {
+		kind = mux.BackendBuiltin
+	}
+	socket := c.baseSocket()
+	if len(state.NamedLayers(c.StateDir, kind, socket)) == 0 {
+		return "", nil
+	}
+	there := &Ctx{StateDir: c.StateDir, Mux: backend.OpenKind(kind, socket)}
+	return kind, there.liveNamedLayers(socket)
+}
+
+// layerElsewhere is the other backend when the layer name runs there and is not
+// known here, else "".
+func (c *Ctx) layerElsewhere(name string) string {
+	kind, names := c.layersElsewhere()
+	if !slices.Contains(names, name) || slices.Contains(state.LayerNames(c.StateDir, c.Mux.Backend(), c.baseSocket()), name) {
+		return ""
+	}
+	return kind
 }
 
 // maxLayerDepth bounds how far killLayers will descend. Endpoint names strictly
@@ -109,16 +154,17 @@ func (c *Ctx) killLayers(socket, name string, depth int) []string {
 		return nil
 	}
 	child := state.LayerSocket(c.StateDir, c.Mux.Backend(), socket, name)
-	if !isDir(state.SocketDirFor(c.StateDir, c.Mux.Backend(), child)) {
+	if !isDir(state.SocketDirFor(c.StateDir, c.Mux.Backend(), child)) || c.sharedLayer(socket, name) {
 		return nil
 	}
 	cl := c.layer(child)
 	running := cl.HasSession()
-	below := state.NamedLayers(c.StateDir, c.Mux.Backend(), child)
+	// Dead terminals too: one that ended by itself leaves its layer running.
+	below := state.LayerNames(c.StateDir, c.Mux.Backend(), child)
 	if running {
 		if panes, err := cl.ListManaged(); err == nil {
 			for _, p := range panes {
-				if state.ValidName(p.Name) {
+				if state.ValidName(p.Name) && !slices.Contains(below, p.Name) {
 					below = append(below, p.Name)
 				}
 			}

@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/treeleaves30760/pairmux/internal/core"
 	"github.com/treeleaves30760/pairmux/internal/journal"
@@ -502,6 +503,20 @@ func NameLayer(root, backend, socket, name string) error {
 		return fmt.Errorf("state: invalid layer name %q", name)
 	}
 	dir := filepath.Join(SocketDirFor(root, backend, socket), namedLayersDir)
+	if IsNamedLayer(root, backend, socket, name) {
+		return nil
+	}
+	// The reservation `new` holds while it creates a terminal: the name cannot
+	// become both. Another client naming the same layer holds it only briefly.
+	release, err := AcquireNameReservation(SocketDirFor(root, backend, socket), name)
+	for deadline := time.Now().Add(5 * time.Second); errors.Is(err, ErrNameReserved) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		release, err = AcquireNameReservation(SocketDirFor(root, backend, socket), name)
+	}
+	if err != nil {
+		return fmt.Errorf("state: name layer %q: %w", name, err)
+	}
+	defer release()
 	if Known(root, backend, socket, name) {
 		return fmt.Errorf("%w: %q", ErrLayerTaken, name)
 	}
@@ -541,18 +556,40 @@ func IsNamedLayer(root, backend, socket, name string) bool {
 // named layer, or else what the terminal of that name drives or would drive.
 func LayerSocket(root, backend, socket, name string) string {
 	if IsNamedLayer(root, backend, socket, name) {
-		return namedLayerSocket(socket, name)
+		return NamedLayerSocket(socket, name)
 	}
 	return ChildSocket(socket, name)
 }
 
-// namedLayerSocket is a named layer's endpoint. Terminal names have no dot, so
+// NamedLayerSocket is a named layer's endpoint. Terminal names have no dot, so
 // it is never one that ChildSocket makes: ChildSocket joins with "-", which
 // names may contain, and "data" below a terminal "team" shares an endpoint with
 // what a terminal "team-data" drives. Clients that were promised a layer of
 // their own must not meet that way.
-func namedLayerSocket(parent, name string) string {
+func NamedLayerSocket(parent, name string) string {
 	return fitSocket(normalizedSocket(parent) + "." + name + ".layer")
+}
+
+// A LayerRef is a name on an endpoint.
+type LayerRef struct{ Socket, Name string }
+
+// JoinedTwins returns the other terminals, live or dead, whose layer has the
+// same endpoint as that of the terminal name on socket, because ChildSocket
+// joins them to the same text: "q" below "p", and "p-q" beside it.
+func JoinedTwins(root, backend, socket, name string) []LayerRef {
+	socket = normalizedSocket(socket)
+	full := socket + "-" + name
+	var twins []LayerRef
+	for i := range len(full) {
+		if full[i] != '-' || i == len(socket) {
+			continue
+		}
+		at, other := full[:i], full[i+1:]
+		if ValidName(other) && mux.ValidSocketName(at) && Known(root, backend, at, other) {
+			twins = append(twins, LayerRef{at, other})
+		}
+	}
+	return twins
 }
 
 // NamedLayers returns the names NameLayer recorded on an endpoint, sorted. The

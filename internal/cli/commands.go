@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -121,11 +120,17 @@ func (c *Ctx) cmdNew(args []string) int {
 	}
 
 	var releaseName func()
+	ref := name
+	c.opening = &[]state.LayerRef{}
 	if name == "" {
 		existing := append(c.existingNamesScoped(), state.NamedLayers(c.StateDir, c.Mux.Backend(), c.Mux.SocketName())...)
 		for {
 			name = state.NextAutoName(existing)
 			releaseName, err = state.AcquireNameReservation(c.namespaceDir(), name)
+			if err == nil && state.IsNamedLayer(c.StateDir, c.Mux.Backend(), c.Mux.SocketName(), name) {
+				releaseName()
+				err = state.ErrNameReserved
+			}
 			if errors.Is(err, state.ErrNameReserved) {
 				existing = append(existing, name)
 				continue
@@ -133,16 +138,14 @@ func (c *Ctx) cmdNew(args []string) int {
 			break
 		}
 	} else {
-		ref := name
-		if err := c.nameUndrivenLayers(ref); err != nil {
-			return c.fail(output.CodeInternal, err.Error(), "check free space and permissions of the state directory")
+		if first, _, path := strings.Cut(ref, "/"); path {
+			if kind := c.layerElsewhere(first); kind != "" {
+				return c.fail(output.CodeExists, fmt.Sprintf("the layer %q is running on the other backend, %s", first, kind),
+					fmt.Sprintf("%s=%s pairmux new --name %s", backend.Env, kind, ref))
+			}
 		}
 		if rc, rejected := c.resolveTarget(&name); rejected {
 			return rc
-		}
-		if state.IsNamedLayer(c.StateDir, c.Mux.Backend(), c.Mux.SocketName(), name) {
-			return c.fail(output.CodeExists, fmt.Sprintf("%q is a layer, not a terminal", ref),
-				fmt.Sprintf("open a terminal in it: pairmux new --name %s/<name>; or, when nothing uses it any more, free the name: pairmux prune %s", ref, ref))
 		}
 		releaseName, err = state.AcquireNameReservation(c.namespaceDir(), name)
 	}
@@ -153,6 +156,10 @@ func (c *Ctx) cmdNew(args []string) int {
 		return c.fail(output.CodeInternal, "reserve terminal name: "+err.Error(), "")
 	}
 	defer releaseName()
+	if state.IsNamedLayer(c.StateDir, c.Mux.Backend(), c.Mux.SocketName(), name) {
+		return c.fail(output.CodeExists, fmt.Sprintf("%q is a layer, not a terminal", ref),
+			fmt.Sprintf("open a terminal in it: pairmux new --name %s/<name>; or, when nothing uses it any more, free the name: pairmux prune %s", ref, ref))
+	}
 
 	pane, hasPane, err := c.findPane(name)
 	if err != nil {
@@ -227,6 +234,12 @@ func (c *Ctx) cmdNew(args []string) int {
 		metaShell = "" // Meta.Shell=="" marks a program terminal (run refuses it)
 	}
 
+	if err := c.openLayers(); err != nil {
+		if errors.Is(err, state.ErrLayerTaken) {
+			return c.fail(output.CodeExists, err.Error(), "pairmux ls")
+		}
+		return c.fail(output.CodeInternal, err.Error(), "check free space and permissions of the state directory")
+	}
 	if err := c.Mux.EnsureSession(); err != nil {
 		return c.muxErr(err)
 	}
@@ -1255,6 +1268,9 @@ func (c *Ctx) cmdLs(args []string) int {
 			next = append(next, "pairmux ls --tree   # include the terminals on layer "+strings.Join(named, ", ")+" (address them as "+named[0]+"/<name>)")
 		}
 	}
+	if kind, layers := c.layersElsewhere(); len(layers) > 0 {
+		next = append(next, fmt.Sprintf("%s=%s pairmux ls --tree   # layer %s runs on the other backend", backend.Env, kind, strings.Join(layers, ", ")))
+	}
 	if len(nodes) == 0 {
 		return c.emit(output.Envelope{Status: "ok", Next: append(next, "pairmux new")})
 	}
@@ -1324,11 +1340,13 @@ func (c *Ctx) cmdKill(args []string) int {
 	term, err := state.ResolveAt(c.Mux, c.StateDir, name)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
-			if slices.Contains(c.liveNamedLayers(c.Mux.SocketName()), name) {
-				return c.emit(output.Envelope{Status: "killed", Terminal: name, Next: []string{
-					layersNext(c.killLayers(c.Mux.SocketName(), name, 0)),
-					"pairmux prune reclaims their journals when the history is no longer needed",
-				}})
+			if state.IsNamedLayer(c.StateDir, c.Mux.Backend(), c.Mux.SocketName(), name) {
+				if killed := c.killLayers(c.Mux.SocketName(), name, 0); len(killed) > 0 {
+					return c.emit(output.Envelope{Status: "killed", Terminal: name, Next: []string{
+						layersNext(killed),
+						"pairmux prune reclaims their journals when the history is no longer needed",
+					}})
+				}
 			}
 			return c.noTerminal(name)
 		}
@@ -1376,7 +1394,15 @@ func (c *Ctx) killAllNext(layers []string) []string {
 	}
 	// Not ended with the rest: these are other agents' terminals, and no terminal
 	// that was killed here was driving them.
-	if left := c.liveNamedLayers(c.Mux.SocketName()); len(left) > 0 {
+	left := c.liveNamedLayers(c.Mux.SocketName())
+	if terms, err := state.ListAt(c.Mux, c.StateDir); err == nil {
+		for _, t := range terms {
+			if !t.Alive && c.liveChildLayerOf(c.Mux.SocketName(), t.Name) != "" {
+				left = append(left, t.Name)
+			}
+		}
+	}
+	if len(left) > 0 {
 		next = append([]string{fmt.Sprintf("still running: the layer(s) %s; end one with pairmux kill %s",
 			strings.Join(left, ", "), left[0])}, next...)
 	}

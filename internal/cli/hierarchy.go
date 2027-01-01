@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/treeleaves30760/pairmux/internal/output"
@@ -41,6 +40,9 @@ const (
 	OwnerSocketEnv = "PAIRMUX_OWNER_SOCKET"
 	// NameEnv is the terminal's own name in its owner's layer.
 	NameEnv = "PAIRMUX_NAME"
+	// layerEnv is "<endpoint>/<name>" of the layer `mcp serve --layer` serves,
+	// for the pairmux processes of its tool calls.
+	layerEnv = "PAIRMUX_LAYER"
 )
 
 // scopeExempt lists commands that never reach a terminal, plus report, which
@@ -117,7 +119,7 @@ func (c *Ctx) resolveTarget(name *string) (int, bool) {
 	}
 	socket := c.baseSocket()
 	for _, s := range segs[:len(segs)-1] {
-		socket = state.LayerSocket(c.StateDir, c.Mux.Backend(), socket, s)
+		socket = c.layerOn(socket, s)
 	}
 	leaf := segs[len(segs)-1]
 	if c.Mux.SocketName() != socket {
@@ -136,23 +138,44 @@ func (c *Ctx) resolveTarget(name *string) (int, bool) {
 	return 0, false
 }
 
-// nameUndrivenLayers records every layer on the way to ref that no terminal
-// stands for, so that listings show what `new --name layer/terminal` is about
-// to put there, and the path leads to them. An invalid path is left for
-// resolveTarget to refuse.
-func (c *Ctx) nameUndrivenLayers(ref string) error {
-	segs := strings.Split(ref, "/")
-	if slices.ContainsFunc(segs, func(s string) bool { return !state.ValidName(s) }) {
+// layerOn is the endpoint a path through name leads to from socket. For `new`
+// (see Ctx.opening), a name that is nobody's yet becomes a layer that no
+// terminal drives; openLayers records it once nothing can refuse the terminal
+// any more, and listings then show what is on it.
+func (c *Ctx) layerOn(socket, name string) string {
+	kind := c.Mux.Backend()
+	if c.opening == nil || state.IsNamedLayer(c.StateDir, kind, socket, name) ||
+		state.Known(c.StateDir, kind, socket, name) || c.unnamedLayerRuns(socket, name) {
+		return state.LayerSocket(c.StateDir, kind, socket, name)
+	}
+	*c.opening = append(*c.opening, state.LayerRef{Socket: socket, Name: name})
+	return state.NamedLayerSocket(socket, name)
+}
+
+// unnamedLayerRuns reports terminals that run below name on socket although no
+// terminal has that name and no record does: before 1.19.0 `new --name a/x` opened
+// them so, and --socket still can. Naming the layer now would lead paths past them.
+func (c *Ctx) unnamedLayerRuns(socket, name string) bool {
+	child := state.ChildSocket(socket, name)
+	return isDir(state.SocketDirFor(c.StateDir, c.Mux.Backend(), child)) &&
+		!c.sharedLayer(socket, name) && c.layer(child).HasSession()
+}
+
+func (c *Ctx) openLayers() error {
+	if c.opening == nil {
 		return nil
 	}
-	socket := c.baseSocket()
-	for _, name := range segs[:len(segs)-1] {
-		if !state.Known(c.StateDir, c.Mux.Backend(), socket, name) {
-			if err := state.NameLayer(c.StateDir, c.Mux.Backend(), socket, name); err != nil {
-				return err
-			}
+	refs := *c.opening
+	// A client with a layer records it again: prune may have taken the record
+	// while the client had no terminal open.
+	if parent, name, ok := strings.Cut(os.Getenv(layerEnv), "/"); ok &&
+		state.NamedLayerSocket(parent, name) == c.baseSocket() {
+		refs = append([]state.LayerRef{{Socket: parent, Name: name}}, refs...)
+	}
+	for _, r := range refs {
+		if err := state.NameLayer(c.StateDir, c.Mux.Backend(), r.Socket, r.Name); err != nil {
+			return err
 		}
-		socket = state.LayerSocket(c.StateDir, c.Mux.Backend(), socket, name)
 	}
 	return nil
 }

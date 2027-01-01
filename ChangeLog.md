@@ -21,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`E_EXISTS`), `mcp serve --layer` a terminal's, and `prune NAME` frees that of a layer that is no
   longer used.
 - `prune` keeps a dead terminal while anything still runs below it. Before, pruning a terminal that
-  had ended by itself left its sub-agents running where no listing showed them.
+  had ended by itself left its sub-agents running where no listing showed them. `kill` now also ends
+  what runs below a dead terminal further down, and no longer touches the sub-agents of a live
+  terminal `p-q` when it ends `p` or its dead `p/q`.
 - `pairmux new --name NAME/TERMINAL` opens such a layer from above, and `ls --tree` now lists it.
   Before, a terminal created under a name that no terminal had was left out of every listing.
 - A guide to [using pairmux with KohakuTerrarium](https://pairmux-docs.treeleaves30760.com/guides/kohakuterrarium).
