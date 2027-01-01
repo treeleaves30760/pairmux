@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.0] - 2027-01-02
+
+For jobs that run for hours and the agents that wait for them. If you use 1.19.0 with KohakuTerrarium,
+update: that version can lose jobs when KohakuTerrarium ends (see Fixed). The schema stays
+`pairmux.v1`.
+
 ### Added
 
 - **One wait for a job that runs for hours, with nothing missed.** `wait NAME --done --cmd ID` now
@@ -2039,7 +2045,8 @@ Codex terminals and fixing what broke.
   `E_TMUX`, `E_INTERNAL`).
 
 [#7]: https://github.com/treeleaves30760/pairmux/issues/7
-[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.19.0...HEAD
+[Unreleased]: https://github.com/treeleaves30760/pairmux/compare/v1.20.0...HEAD
+[1.20.0]: https://github.com/treeleaves30760/pairmux/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/treeleaves30760/pairmux/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/treeleaves30760/pairmux/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/treeleaves30760/pairmux/compare/v1.16.0...v1.17.0
