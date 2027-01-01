@@ -239,9 +239,17 @@ func Lines(r io.Reader, cmd string) iter.Seq[string] {
 			return true
 		}
 		block := make([]byte, streamBlock)
+		first := true
 		for {
 			n, err := io.ReadFull(r, block)
-			if n > 0 && !take(s.Add(block[:n])) {
+			from := 0
+			if first {
+				if from = afterEcho(block[:n], cmd); from > 0 {
+					echo = false
+				}
+				first = false
+			}
+			if n > 0 && !take(s.Add(block[from:n])) {
 				return
 			}
 			if err != nil {
