@@ -223,8 +223,8 @@ completion mark arrives. A second `run` then fails with `E_BUSY` and names that 
   still tell them apart: keep the `cmd_id` from the `run` reply.
 - `wait <name> --done --cmd <id>` returns that command's `exit_code` and output, even if it finished
   long ago and other commands have run since. Use `log <name> --cmd <id>` for its whole output.
-- `wait --pattern`, `--idle` and `--stable` are not tied to a command. Do not use them to decide
-  whose output you are reading.
+- `wait --pattern`, `--idle` and `--stable` without `--done --cmd <id>` are not tied to a command. Do
+  not use them to decide whose output you are reading.
 - `send` types into whatever is running and is not tracked as a command: it has no `cmd_id`.
 Truncated (a 300-line command, default head/tail):
 ```json
@@ -286,7 +286,7 @@ and `wait:false` for `tell`.
 
 ### wait — block until a condition
 ```text
-pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--done [--cmd ID]] [--note] [--human] [--notify] [--timeout 300s]
+pairmux wait <name>[,<name>...] [--all] [--turn [--until RE]] [--idle MS] [--stable MS [--ignore-rows ROWS] [--ignore RE]] [--pattern RE] [--done [--cmd ID [--after N]]] [--note] [--human] [--notify] [--timeout 300s]
 ```
 Give names or paths from one layer, separated by spaces or commas. Each distinct name
 counts once. By default the first outcome wins and `terminal` says which worker answered.
@@ -331,7 +331,8 @@ counts once. By default the first outcome wins and `terminal` says which worker 
   a row that matters can fire early. Replaces the default idle condition, like `--pattern`; no
   `output` — follow with `peek <name> --diff`. Not sampled while a command is pending approval.
 - `--pattern RE` — resolve when **new** output (produced after the wait starts) matches the RE2 regex.
-  It does **not** scan output already printed before the wait — see troubleshooting.
+  It does **not** scan output already printed before the wait, except with `--done --cmd ID` — see
+  troubleshooting.
 - `--done` — resolve with `status:"done"` and the `exit_code` when the running command finishes.
   v1.8.0+: a command that `run` left `running`/`awaiting-input` and that finished before the wait,
   with no `run` or `wait` having reported it, resolves the wait **at once** (no `duration_ms`). Once a
@@ -347,7 +348,13 @@ counts once. By default the first outcome wins and `terminal` says which worker 
   with its recorded `exit_code`, `duration_ms` and output (the last 20 lines, `truncated.get_full`
   points at `log --cmd ID`), and it does not consume or disturb a different pending command.
   Asking again returns the same result. An id the terminal never had is `E_BAD_ARGS`. `--cmd` without
-  `--done`, or with another condition or several names, is a usage error; only `--timeout` may accompany it.
+  `--done`, with several names, or with a condition other than the two below is a usage error.
+- `--done --cmd ID` with `--pattern RE` and/or `--stable MS` (v1.20.0+) — one wait for a job that runs
+  for hours: `done` when it ends, `pattern-found` when it printed a matching line, `stable` when the
+  screen holds still. The pattern is searched in everything command `ID` has printed, before the wait
+  too, but not in the command line. `pattern-found`, `stable` and `timeout` replies carry `after`;
+  `--after N` goes on from there, so each matching line is reported once and none is missed between two
+  waits. Follow `next`, which has it. Before v1.20.0 `--cmd` takes `--timeout` only. Over MCP: `command_id` and `after` on `pairmux_wait`.
 - `--note` — resolve on the next note (or an unseen note already waiting); unrelated completion or
   idle does not satisfy it. Use it for a worker's unsolicited `pairmux report` or a human's note.
   See [the recipe](collaboration.md#reporting-from-inside-a-pane).

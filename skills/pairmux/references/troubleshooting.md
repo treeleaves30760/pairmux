@@ -197,8 +197,8 @@ too. Which output is which?
 - `pairmux wait <name> --done --cmd <id>` returns that command's `exit_code` and output, even if it
   finished long ago and other commands ran since. `pairmux log <name> --cmd <id>` returns its whole
   output with `cmd_id` and, once its end is recorded, `exit_code`. Ids are per terminal and start again at 1 when a terminal is killed and created again under the same name, so an id is only meaningful for the terminal instance that gave it.
-- `wait --pattern`, `--idle` and `--stable` are not tied to a command. Do not use them to decide
-  whose output you are reading.
+- `wait --pattern`, `--idle` and `--stable` without `--done --cmd <id>` are not tied to a command. Do
+  not use them to decide whose output you are reading.
 - `send` types into whatever is running and is not tracked as a command; it has no `cmd_id`.
 
 ## `wait --pattern` returned `timeout` but the text is right there
@@ -215,7 +215,9 @@ Fixes:
 - If the readiness line **may already be present**, read it instead of waiting: check the `run`
   output, or `pairmux peek api` / `pairmux log api --grep "Serving HTTP"`. `new --cmd` returns a
   status, not startup output; read `peek`/`log` after creating the program.
-- Use `--pattern` only for a line you expect to appear in the **future** (a slow boot, a later log
+- For a command started with `run`, v1.20.0+: `pairmux wait api --done --cmd <id> --pattern "Serving HTTP"`
+  searches everything that command has printed. An older CLI answers `E_BAD_ARGS`.
+- Otherwise use `--pattern` only for a line you expect to appear in the **future** (a slow boot, a later log
   event). Start the `wait` before the event, then trigger it.
 
 ## A quiet command did not satisfy `wait --idle`
