@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   printed, before the wait too, but not in the command line itself. The reply has `after`, and
   `--after N` goes on from there: each match is reported once, and a long log is not read again. Over
   MCP, `pairmux_wait` has `command_id` and `after`.
+- **A KohakuTerrarium package, `pairmux-terrarium`.** A creature starts a job, ends its turn and is
+  woken when the job ends, prints a text or goes still, also when KT was closed or killed meanwhile. Its
+  plugin lets jobs go on when KT ends. Setup is in the
+  [guide](https://pairmux-docs.treeleaves30760.com/guides/kohakuterrarium).
 
 ### Fixed
 

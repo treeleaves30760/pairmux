@@ -1,0 +1,20 @@
+name: long-jobs
+description: Runs training and data jobs that take hours in pairmux terminals.
+system_prompt_file: prompts/system.md
+tool_format: native
+
+tools:
+  - name: read
+  - name: grep
+  - name: pairmux_watch
+    type: package
+  - name: delete_trigger
+
+plugins:
+  - name: pairmux_keep
+    type: package
+
+mcp_servers:
+  - name: pairmux
+    command: pairmux
+    args: ["mcp", "serve", "--layer", "long-jobs"]

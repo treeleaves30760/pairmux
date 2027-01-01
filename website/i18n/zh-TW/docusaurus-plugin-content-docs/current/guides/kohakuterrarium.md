@@ -33,38 +33,52 @@ pairmux attach trainer/train
 
 ## 跑好幾個小時的工作 {#jobs-that-run-for-hours}
 
-**在 creature 使用之前，先由你自己開好這一層**。在你自己的終端機執行：
+裝上 `pairmux-terrarium` 套件後，creature 啟動工作就可以結束這一回合，有事發生時才被叫醒，
+工作執行期間不花任何 token。需要 pairmux v1.20.0 或更新的版本：
 
 ```bash
-pairmux new --name trainer/home
+git clone --depth 1 https://github.com/treeleaves30760/pairmux
+kt install ./pairmux/integrations/kohakuterrarium
 ```
 
-creature 的 MCP 伺服器停止時，KT 會結束那個伺服器啟動的所有程式。如果這一層的第一個終端機是 creature
-開的，終端機和裡面的工作也會一起被結束。由你先開，這一層就屬於你，KT 停止、重新啟動或關閉 session 時，
-工作都會繼續跑。請讓 `home` 一直開著；電腦重新開機後要再做一次。
+可以先試試套件內附的 creature，直接告訴它要執行什麼：
 
-如果 KT 接著回報這一層「was opened with tmux, which is not on this program's PATH」（從 Dock 啟動 KT 時可能
+```bash
+kt ui @pairmux-terrarium/creatures/long-jobs
+```
+
+要加到你自己的 creature，就在它的 `config.yaml` 裡，除了上面的 MCP 伺服器，再加入這兩項：
+
+```yaml
+tools:
+  - name: pairmux_watch
+    type: package
+plugins:
+  - name: pairmux_keep
+    type: package
+```
+
+**`pairmux_watch` 會叫醒 creature 一次。** `pairmux_run` 回覆 `running` 之後，creature 帶著終端機名稱
+和回覆裡的 `cmd_id` 呼叫它：
+
+```json
+{"terminal": "train", "command_id": 1, "pattern": "Traceback|out of memory|loss=nan", "still_minutes": 10}
+```
+
+指令結束、某一行符合 `pattern`、畫面連續 `still_minutes` 分鐘沒有變化，或終端機已經不在時，
+creature 會收到一則訊息。`pattern` 和 `still_minutes` 可以不填。這項設定存在 KT 的 session 裡。KT 關閉、
+更新或被強制結束後，只要恢復那個 session，creature 就會得知這段期間發生的事；還在跑的工作也會繼續留意。
+
+**`pairmux_keep` 讓工作在 KT 結束後繼續跑。** KT 會結束 MCP 伺服器啟動的所有程式，包括這一層的第一個終端機，
+以及裡面所有的工作。這個 plugin 會從伺服器外面先開好第一個終端機 `home`。之後要不要結束工作由你決定：
+`pairmux kill trainer`。電腦重新開機後，工作不會留下來。
+
+不用這個 plugin 的話，請在 creature 使用之前自己開好這一層，重新開機後也要再做一次：
+`pairmux new --name trainer/home`。
+
+如果 KT 回報這一層「was opened with tmux, which is not on this program's PATH」（從 Dock 啟動 KT 時可能
 發生），表示它找不到 tmux。請在這個伺服器的設定加上
 `env: {PATH: "/opt/homebrew/bin:/usr/bin:/bin"}`，資料夾以 `which tmux` 顯示的為準。
-
-呼叫 pairmux 工具時，要等指令有結果才會返回，這段時間 creature 不能做別的事。所以啟動工作時只給很短的
-`timeout`，再用 KT 的背景執行功能來等待。
-
-1. 用 `pairmux_new` 工具開終端機：`{"name": "train"}`，再用 `pairmux_run` 啟動工作：
-   `{"terminal": "train", "command": "python train.py", "timeout": "30s"}`。
-   回覆 `running` 表示工作還在繼續跑。
-2. 用 KT 的 `bash` 工具等待，並設定 `run_in_background: true`：
-
-```bash
-pairmux --json wait trainer/train --done \
-  --pattern 'Traceback|out of memory|loss=nan' --stable 600000 --timeout 12h
-```
-
-`trainer` 是層的名稱。接著 creature 就可以結束這一回合。當工作完成、印出上面任何一段字樣，
-或畫面連續 10 分鐘沒有變化時，KT 會帶著結果叫醒它。各種結果的意思請看
-[長時間執行的指令](./long-running-commands.md)。把這兩個步驟寫進 creature 的 system prompt，它才會這樣做。
-
-背景等待則屬於 KT：重新啟動後，請叫 creature 檢查工作狀況，再重新等待。
 
 ## 安全須知 {#what-to-know-about-safety}
 
