@@ -364,6 +364,32 @@ and `install.ps1`), so the website was not rebuilt. No tag or artifact was
 rebuilt or overwritten after PyPI publication. The tagged `ChangeLog.md` dates
 the release 2026-12-02, the day it was published.
 
+**v1.18.0 published and accepted (2027-01-01).** Every command has an id a
+caller can see and ask by: `cmd_id` in replies, `E_BUSY` names the command that
+holds the terminal, `wait --done --cmd ID` and `exit_code` in `log --cmd`
+(PR #108, merge `d28543c`). PR #110 (merge `1d1ac69`) brought the embedded
+`SKILL.md` back to its 220-line limit; the two copies of `skills/pairmux/` are
+identical, and pairmux-skills v0.15.0 was released first. The changelog section
+is dated 2026-12-31, the day it was planned for; the tag was pushed on
+2027-01-01. The annotated tag is on merged-main commit `f54d81c` (PR #111),
+whose [CI 52781973575](https://github.com/treeleaves30760/pairmux/actions/runs/52781973575) and [Docs 52781973637](https://github.com/treeleaves30760/pairmux/actions/runs/52781973637)
+runs passed before tagging, the six `govulncheck` jobs among them, and so did
+[Tap credential 52781994784](https://github.com/treeleaves30760/pairmux/actions/runs/52781994784), dispatched beforehand. Locally, with Go
+1.26.12, every step of the validation passed on the release-preparation commit
+`d013038` itself. [Release run 53085798198](https://github.com/treeleaves30760/pairmux/actions/runs/53085798198) passed `validate`,
+`windows-smoke` and `publish` on its first attempt: nine GitHub assets, six
+PyPI wheels and the Homebrew cask (tap commit `6e0e6b4`). The release was
+published at 2027-01-01T04:12:20Z. `gh attestation verify` with the workflow,
+tag and commit named, as for v1.15.1 below, passed for each of the nine
+downloaded release assets and each of the six wheels downloaded from PyPI, and
+the four cask hashes match the verified archives. The installers did not
+change; the served `install.sh` and `install.ps1` were compared with `main` and
+found identical. [Published-release acceptance 53086879617](https://github.com/treeleaves30760/pairmux/actions/runs/53086879617),
+dispatched once PyPI named 1.18.0, passed all seven jobs on the first attempt.
+The manual clean-machine smoke tests of checklist step 8 were not run beyond
+what that workflow covers. No tag or artifact was rebuilt or overwritten after
+PyPI publication.
+
 **v1.17.0 published and accepted (2026-12-27).** One addition, for the time
 right after an update: `pairmux doctor` says when the built-in multiplexer that
 is running is another version than the `pairmux` that asks (PR #104, merge
