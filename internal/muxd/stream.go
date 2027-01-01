@@ -41,6 +41,9 @@ const (
 	opNewWindowHeld = "new-window-held"
 )
 
+// opServerEnv reads one variable of the server's own environment.
+const opServerEnv = "server-env"
+
 // streamBacklog bounds the output queued for one stream client before the
 // pane stops reading its program's output. A variable so tests can lower it.
 var streamBacklog = clientBacklog

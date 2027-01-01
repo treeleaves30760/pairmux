@@ -63,7 +63,7 @@ class Place:
         self.env = {
             "PAIRMUX_STATE_DIR": f"{self.short}/s",
             "PAIRMUX_SOCKET": Path(self.short).name,
-            "PAIRMUX_BACKEND": "builtin",
+            "PAIRMUX_BACKEND": os.environ.get("PAIRMUX_BACKEND", "builtin"),
             "PAIRMUX_TMPDIR": self.short,
             "PAIRMUX_NOTIFY": "off",
         }
@@ -507,3 +507,40 @@ def test_keep_without_a_layer(place):
     time.sleep(5)  # KT ends what is left behind a moment later
     there = {one["name"]: one["status"] for one in place.pairmux("ls")["terminals"]}
     assert set(there) == {"home", "train"} and "dead" not in there.values()
+
+
+def test_keep_two_at_once(place):
+    """Two terminals opened in one turn: neither may open the layer for KT."""
+    place.write(plugins=[{"name": "pairmux_keep", "type": "package"}])
+    job = f"{sys.executable} -c 'import time; time.sleep(600)'"
+
+    def both(tool, **args):
+        return ScriptEntry(
+            calls=[
+                (
+                    "mcp_call",
+                    {
+                        "server": "pairmux",
+                        "tool": tool,
+                        "args": {key: name, **args},
+                    },
+                )
+                for name in ("a", "b")
+                for key in ["name" if tool == "pairmux_new" else "terminal"]
+            ]
+        )
+
+    async def run():
+        llm = Listening(
+            [both("pairmux_new"), both("pairmux_run", command=job, timeout="1s"), "ok"]
+        )
+        engine = await place.start(llm)
+        try:
+            await only(engine).run("train")
+        finally:
+            await engine.shutdown()
+
+    asyncio.run(run())
+    time.sleep(5)  # KT ends what is left behind a moment later
+    for name in ("a", "b"):
+        assert place.pairmux("peek", f"trainer/{name}").get("status") == "running"

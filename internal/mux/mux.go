@@ -117,6 +117,10 @@ type Mux interface {
 	AtomicJournal() bool
 
 	EnsureSession() error
+	// ServerEnv is the value of a variable in the environment the endpoint's
+	// server was started with: "" when it has none, when no server runs, or when
+	// it cannot tell (a built-in server started by an older pairmux).
+	ServerEnv(name string) string
 	NewWindow(r NewWindowReq) (string, error)
 	PipePaneAppend(paneID, file string) error
 	SendLiteral(paneID, text string) error

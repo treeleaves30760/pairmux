@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A job in a layer that you opened now does go on when KohakuTerrarium ends.** 1.19.0 said so, but on
   Linux, and on macOS for programs that are not part of the system, such as Python from Homebrew, KT
   still found the job by a variable it had inherited, and ended it. Terminals opened in such a layer no
-  longer get that variable. A layer that KT itself opened first still ends with it.
+  longer get that variable, nested ones included. A layer that KT itself opened first still ends with it.
 - The end of a command line wider than the terminal no longer shows up as the first line of the
   command's output, in shells that redraw such a line (bash before 4.4, such as macOS `/bin/sh`, and
   zsh).

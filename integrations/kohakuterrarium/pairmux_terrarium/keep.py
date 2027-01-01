@@ -12,7 +12,7 @@ from typing import Any
 from kohakuterrarium.modules.plugin.base import BasePlugin, PluginBlockError
 from kohakuterrarium.utils.logging import get_logger
 
-from pairmux_terrarium.client import PairmuxError, pairmux_of
+from pairmux_terrarium.client import Pairmux, PairmuxError, pairmux_of
 
 logger = get_logger(__name__)
 
@@ -28,6 +28,7 @@ class PairmuxKeep(BasePlugin):
     def __init__(self) -> None:
         super().__init__()
         self._agent: Any = None
+        self._opening = asyncio.Lock()
 
     async def on_load(self, context: Any) -> None:
         self._agent = context.host_agent
@@ -40,16 +41,31 @@ class PairmuxKeep(BasePlugin):
             _, pairmux = await asyncio.to_thread(
                 pairmux_of, self._agent, str(args.get("server") or "")
             )
-            there = (await pairmux.ask("ls")).get("terminals") or []
-            if all(one.get("status") == "dead" for one in there):
-                await pairmux.ask("new", "--name", HOME)
-                logger.info("First pairmux terminal opened", server=args.get("server"))
+            async with self._opening:
+                await _open(pairmux)
+        except PairmuxError as exc:
+            raise PluginBlockError(
+                f"no terminal was opened, for its jobs would end with KT: {exc}"
+            ) from exc
+        return None
+
+
+async def _open(pairmux: Pairmux) -> None:
+    """Open the first terminal, or wait for the one that somebody is opening."""
+    for _ in range(40):
+        there = (await pairmux.ask("ls")).get("terminals") or []
+        if any(one.get("status") != "dead" for one in there):
+            return
+        try:
+            await pairmux.ask("new", "--name", HOME)
         except PairmuxError as exc:
             if exc.code != "E_EXISTS":
-                raise PluginBlockError(
-                    f"no terminal was opened, for its jobs would end with KT: {exc}"
-                ) from exc
-        return None
+                raise
+            await asyncio.sleep(0.25)
+        else:
+            logger.info("First pairmux terminal opened")
+            return
+    raise PairmuxError(f"the terminal {HOME!r} exists but does not run")
 
 
 __all__ = ["PairmuxKeep"]

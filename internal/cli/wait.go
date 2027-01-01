@@ -1551,7 +1551,11 @@ func (w *patternWatch) poll(j *journal.Journal, re *regexp.Regexp, limit int64) 
 	if w.echo != "" {
 		return "", false // perhaps the command line, half written
 	}
-	return w.match(w.text.Rest(), re, false)
+	hit, ok := w.match(w.text.Rest(), re, false)
+	if ok && w.exact {
+		w.off -= int64(w.text.Held()) // lines nobody has seen yet
+	}
+	return hit, ok
 }
 
 // searched is where another wait can go on with nothing missed, 0 when that is

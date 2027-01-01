@@ -42,8 +42,15 @@ jobs:
         run: |
           "$RUNNER_TEMP/kt/bin/kt" --version
           "$RUNNER_TEMP/kt/bin/kt" validate integrations/kohakuterrarium
-      - name: Test it with this pairmux
+      - name: Install tmux
+        run: |
+          if command -v tmux; then exit 0; fi
+          if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update && sudo apt-get install -y tmux; fi
+      - name: Test it with this pairmux, on both backends
         run: |
           go build -o "$RUNNER_TEMP/pairmux" ./cmd/pairmux
           cd integrations/kohakuterrarium
-          PAIRMUX_BIN="$RUNNER_TEMP/pairmux" "$RUNNER_TEMP/kt/bin/python" -m pytest -q --show-capture=no tests
+          for backend in tmux builtin; do
+            PAIRMUX_BACKEND=$backend PAIRMUX_BIN="$RUNNER_TEMP/pairmux" \
+              "$RUNNER_TEMP/kt/bin/python" -m pytest -q --show-capture=no tests
+          done

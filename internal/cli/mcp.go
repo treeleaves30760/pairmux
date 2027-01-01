@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -37,12 +38,8 @@ func (c *Ctx) cmdMCP(args []string) int {
 	if dash == 1 {
 		// A reply, not a session: always the envelope a tool call returns.
 		c.JSON = true
-		if len(once) == 0 {
-			return c.usage(mcpUsage, "name a pairmux command after --")
-		}
-		switch once[0] {
-		case "mcp", "attach", "watch", "tui", "ui":
-			return c.usage(mcpUsage, once[0]+" gives no single reply")
+		if err := mcpCommand(once); err != nil {
+			return c.usage(mcpUsage, err.Error())
 		}
 	}
 	if seen["layer"] {
@@ -84,6 +81,23 @@ func (c *Ctx) cmdMCP(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// mcpCommand refuses what is not a command that a tool of the server runs, each of
+// which gives one reply.
+func mcpCommand(args []string) error {
+	if len(args) == 0 {
+		return errors.New("name a pairmux command after --")
+	}
+	switch cmd := args[0]; {
+	case cmd == "events" && !slices.Contains(args, "--wait"):
+		return errors.New("events needs --wait here, for one reply")
+	case !slices.Contains([]string{"new", "run", "peek", "wait", "send", "ask", "tell", "log", "ls", "events", "kill", "note", "report", "doctor"}, cmd):
+		return fmt.Errorf("%q is not a command of an MCP client", cmd)
+	case isHelpRequest(args):
+		return errors.New("help is no reply: pairmux help " + cmd)
+	}
+	return nil
 }
 
 // enterNamedLayer moves this process, and every tool call it will run, onto the

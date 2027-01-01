@@ -1882,8 +1882,8 @@ pairmux mcp serve [--layer NAME] [-- COMMAND ARGS...]
 `-- COMMAND ARGS...` (v1.20.0+) serves nothing. It runs one pairmux command as the client of that
 server would, in the same layer and with the same limits, prints the JSON reply and exits. An
 integration adds it to the command line its client is configured with, and needs no rules of its own:
-`pairmux mcp serve --layer trainer -- wait train --done --cmd 1`. `mcp`, `attach`, `watch` and `tui`
-are refused.
+`pairmux mcp serve --layer trainer -- wait train --done --cmd 1`. Only the
+commands that the server's tools run are accepted (`events` with `--wait`), so each call gives one reply.
 
 `--layer NAME` (v1.19.0+) gives the client a [layer](guides/agent-hierarchy.md#an-agent-outside-pairmux)
 of its own below the endpoint it is started on. It can drive the terminals it opens there and

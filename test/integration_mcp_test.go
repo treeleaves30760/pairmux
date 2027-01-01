@@ -4,6 +4,7 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ func TestMCPLayerLeavesClientMark(t *testing.T) {
 		if !strings.Contains(out, `"done"`) {
 			t.Fatalf("run: %s", out)
 		}
-		return strings.Contains(out, "<the-client>") || strings.Contains(out, `\u003cthe-client`)
+		return strings.Contains(out, "-client")
 	}
 	if !marked(opened, "first") {
 		t.Error("the terminal that opened the layer lost the client's mark")
@@ -36,6 +37,47 @@ func TestMCPLayerLeavesClientMark(t *testing.T) {
 	t.Setenv("KT_STARTED_AS", "the-client")
 	if marked(startMCP(t, e, "--layer", "given"), "job") {
 		t.Error("a terminal in a layer that a person opened has the client's mark")
+	}
+	// A nested layer counts by itself, also while nothing runs in the one above.
+	if err := os.Unsetenv("KT_STARTED_AS"); err != nil {
+		t.Fatal(err)
+	}
+	pmx1(t, e, "new", "--name", "deep/jobs/home")
+	defer pmx(t, e, "kill", "deep")
+	t.Setenv("KT_STARTED_AS", "the-client")
+	deep := startMCP(t, e, "--layer", "deep")
+	if marked(deep, "jobs/one") || marked(deep, "jobs/one/two") {
+		t.Error("a terminal below a nested layer that a person opened has the client's mark")
+	}
+	t.Setenv("KT_STARTED_AS", "another-client")
+	if marked(startMCP(t, e, "--layer", "own"), "second") {
+		t.Error("a terminal has the mark of a client that did not open the layer")
+	}
+}
+
+// A person and a client open the same layer at the same moment. The server of one
+// of them holds the terminals, and that one alone decides.
+func TestMCPLayerOpenedTogether(t *testing.T) {
+	e := newEnv(t, bashShell)
+	for i := range 6 {
+		layer := fmt.Sprintf("both%d", i)
+		t.Setenv("KT_STARTED_AS", "the-client")
+		theirs := pmxAsync(t, e, "mcp", "serve", "--layer", layer, "--", "new", "--name", "job")
+		if err := os.Unsetenv("KT_STARTED_AS"); err != nil {
+			t.Fatal(err)
+		}
+		mine := pmxAsync(t, e, "new", "--name", layer+"/home")
+		theirs()
+		mine()
+		t.Setenv("KT_STARTED_AS", "the-client")
+		pmx1(t, e, "mcp", "serve", "--layer", layer, "--", "new", "--name", "later")
+		has := func(name string) string {
+			return pmx1(t, e, "run", layer+"/"+name, "echo \"<$KT_STARTED_AS>\"").Output
+		}
+		if first, later := has("job"), has("later"); first != later {
+			t.Errorf("the client's terminals differ: %s, then %s", first, later)
+		}
+		pmx(t, e, "kill", layer)
 	}
 }
 
@@ -125,7 +167,7 @@ func TestMCPServeOneCommand(t *testing.T) {
 		if out := as("peek", "mine"); !strings.Contains(out, "E_NO_TERMINAL") {
 			t.Errorf("%v: peek at a terminal above: %s", layer, out)
 		}
-		for _, args := range [][]string{{"--socket", "other", "ls"}, {"approve", "job"}, {"mcp", "serve"}, {"attach", "job"}, {}} {
+		for _, args := range [][]string{{"--socket", "other", "ls"}, {"approve", "job"}, {"mcp", "serve"}, {"attach", "job"}, {"events"}, {"--", "mcp", "serve"}, {"--", "attach", "job"}, {"help"}, {"ls", "--help"}, {"version"}, {}} {
 			if out := as(args...); !strings.Contains(out, `"ok":false`) {
 				t.Errorf("%v: %v: %s", layer, args, out)
 			}

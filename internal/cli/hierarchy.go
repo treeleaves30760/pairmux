@@ -1,13 +1,12 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/treeleaves30760/pairmux/internal/mux"
 	"github.com/treeleaves30760/pairmux/internal/output"
 	"github.com/treeleaves30760/pairmux/internal/state"
 )
@@ -126,6 +125,7 @@ func (c *Ctx) resolveTarget(name *string) (int, bool) {
 		before = joined
 		joined = state.ChildSocket(joined, s)
 		socket = c.layerOn(socket, s)
+		c.above = append(c.above, socket)
 		if c.opening == nil || len(*c.opening) == 0 {
 			joined = socket
 		}
@@ -174,42 +174,49 @@ func (c *Ctx) unnamedLayerRuns(socket, name string) bool {
 }
 
 // clientMark is how KohakuTerrarium knows the programs it has to end along with
-// an MCP server it started: each of them inherits this variable.
+// an MCP server it started: each of them inherits this variable, whose value is
+// that client's own.
 const clientMark = "KT_STARTED_AS"
 
-// clientMarkFile is in the state directory of an endpoint whose multiplexer
-// server was started with the mark, and so ends with that client.
-const clientMarkFile = ".client-mark"
+// ensureSession starts the endpoint's server when none runs, and decides whether
+// the new terminal gets the mark of the client that opens it. Whoever opened an
+// endpoint decides how long its terminals live: when that was not this client, its
+// end must not reach into them, and when it was, they all end with it. The servers
+// are asked, for they know what they were started with: a record could be stale.
+func (c *Ctx) ensureSession() error {
+	c.leaveClientMark()
+	if err := c.Mux.EnsureSession(); err != nil {
+		return err
+	}
+	c.leaveClientMark() // another command may have started it
+	return nil
+}
 
-// leaveClientMark keeps the mark out of a new terminal, and of a server started
-// for it, on an endpoint that runs already without it. Whoever opened the endpoint
-// decides how long its terminals live: when that was not this client, its end must
-// not reach into them, and when it was, they all end with it.
+// leaveClientMark drops the mark when somebody else opened the endpoint, or, while
+// it does not run, the nearest one above it on the path that does.
 func (c *Ctx) leaveClientMark() {
-	if os.Getenv(clientMark) == "" {
+	mark := os.Getenv(clientMark)
+	if mark == "" {
 		return
 	}
-	base := &Ctx{StateDir: c.StateDir, Mux: c.layer(c.baseSocket())}
-	if _, err := os.Stat(filepath.Join(base.namespaceDir(), clientMarkFile)); errors.Is(err, fs.ErrNotExist) && base.Mux.HasSession() {
-		_ = os.Unsetenv(clientMark)
+	above := append([]string{c.baseSocket()}, c.above...)
+	for _, m := range append([]mux.Mux{c.Mux}, c.layers(above)...) {
+		if m.HasSession() {
+			if m.ServerEnv(clientMark) != mark {
+				_ = os.Unsetenv(clientMark)
+			}
+			return
+		}
 	}
 }
 
-// ensureSession starts the endpoint's server when none runs, and notes whether
-// it has the mark of a client.
-func (c *Ctx) ensureSession() error {
-	c.leaveClientMark()
-	if !c.Mux.HasSession() {
-		note := filepath.Join(c.namespaceDir(), clientMarkFile)
-		if os.Getenv(clientMark) == "" {
-			if err := os.Remove(note); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		} else if err := errors.Join(os.MkdirAll(c.namespaceDir(), 0o700), os.WriteFile(note, nil, 0o600)); err != nil {
-			return err
-		}
+// layers opens the endpoints named, last first.
+func (c *Ctx) layers(sockets []string) []mux.Mux {
+	out := make([]mux.Mux, 0, len(sockets))
+	for _, s := range slices.Backward(sockets) {
+		out = append(out, c.layer(s))
 	}
-	return c.Mux.EnsureSession()
+	return out
 }
 
 func (c *Ctx) openLayers() error {
